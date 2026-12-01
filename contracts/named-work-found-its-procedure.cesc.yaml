@@ -16,7 +16,7 @@ purpose: >
   across versions, covers closes that went through dotdiw, whichever tracker
   answered; a step closed in the tracker itself, outside dotdiw, is invisible
   to it, so a story can be incomplete through no fault of the work. The
-  tracker refuses to close a root while an item poured in its run is open,
+  tracker refuses to close an unconditional root while an item poured in its run is open,
   so a molecule closes after every step of it; the log, which sees only the
   closes that went through dotdiw, must show one of them before it. Each
   molecule's close says whether the log showed every step of it closed by
@@ -26,6 +26,14 @@ purpose: >
   come, so its story is incomplete. A pour is attributed to the create
   that surfaced its formula, failing that to the most recently named work; a
   pour the log cannot place is exactly what this contract exists to refuse.
+  This story does not model choices or revisions. A conditional run may
+  complete with unselected steps still open; that is not evidence of an early
+  close. The log preserves its actual everyStepClosed value and marks it
+  conditional; this contract excludes conditional pours and closes from its
+  completion story. A valid discovery prefix is not a completion certificate.
+  Nor do earlier step_closed events prove completion
+  after reopening. Choice correctness and revision-bound completion require
+  the actual run records; this log does not attest either.
 sourceSemanticStack:
   products:
     - productId: product.dotdiw
@@ -157,6 +165,9 @@ eventClasses:
     count:
       perCase: zeroOrOne
     predicates:
+      - field: conditional
+        op: notEquals
+        value: true
       - field: formulaId
         op: exists
       - field: moleculeId
@@ -193,6 +204,9 @@ eventClasses:
     count:
       perCase: zeroOrOne
     predicates:
+      - field: conditional
+        op: notEquals
+        value: true
       - field: everyStepClosed
         op: equals
         value: true
@@ -212,6 +226,9 @@ eventClasses:
     count:
       perCase: zeroOrOne
     predicates:
+      - field: conditional
+        op: notEquals
+        value: true
       - field: everyStepClosed
         op: notEquals
         value: true

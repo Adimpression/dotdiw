@@ -1,0 +1,61 @@
+Formula choices — eleven-finding follow-up
+Date: 2026-11-25
+Branch: formula-choices
+HEAD at start: 97aecff7bd6749773c7a0009f5830c7fd809702c
+Starting working tree already contained the preceding review fixes. They were preserved.
+Starting tracked-source digest: 73a294b94b1906262130f45002806d24b0fac6145f353177b61ffbd356e9c59f
+
+Reproduction
+All eleven reported defects reproduced before production edits, using an isolated copy of the starting tracked working tree. The initial 19 adapter regression instances also ran the unaffected adapters as controls. Three explicit-choice reopening instances and three interrupted-write/confirmed-effect instances were then checked against the saved starting implementation. Baseline failures were assertions, with no setup errors or skips. The final retry tests cover interruption both before withdrawal and after withdrawal but before reopening.
+
+Fixes and regression mapping
+1. Invalidation propagates in waves. Every actual reopening or choice withdrawal becomes a new change whose consumers are checked; traversal stops when no state changes. This applies to local, Beads and Jira, including explicit choice reopening. Tests: ChoiceScenario.test_eleven_invalidation_cascades_through_three_consuming_runs and test_eleven_explicit_reopening_propagates_to_a_consuming_run, inherited by all three adapters.
+2. Canonical Beads add-need and Jira's shared dependency writer invalidate consuming choices after a confirmed new edge. Internal fresh-pour edges retain their guarded construction sequence. Test: ChoiceScenario.test_eleven_adding_a_need_invalidates_completed_work_on_both_write_paths, covering adapter and CLI writes.
+3. Jira dependency closure includes the guard of a foreign calling step, as ReadRun does. Test: ChoiceScenario.test_eleven_a_foreign_call_has_the_same_ready_basis_on_read_and_write.
+4. A relevant Beads status-only adapter update writes its revision with the native field update. An open/in_progress/open round trip remains a changed basis with a frozen tracker timestamp. Test: BeadsFormulaChoices.test_eleven_status_only_aba_changes_a_verification_sources_revision.
+5. Forwarded Beads dependency writes compare actual needs before and after the native command. An existing edge receives no new revision and leaves valid completed work unchanged. A retry can nevertheless finish interrupted invalidation without revising the existing edge again, even after withdrawal was already saved. Tests: BeadsFormulaChoices.test_eleven_retrying_a_forwarded_dependency_preserves_completed_work and test_eleven_retry_finishes_invalidation_without_revising_an_existing_edge; Jira has the same interrupted-retry control.
+6. Every public Beads update reads its target and rejects guards, including status-only updates. Close recovery uses the optional restore-status extra, owned by ForwardToTheTracker, from a captured non-guard item whose closure constraints require restoration. The captured records include items already closed before the command. It retains exact-ID batch recovery when a receipt is unreadable or the aggregate was deleted, without a public guard-check bypass. Tests: BeadsFormulaChoices.test_eleven_status_only_update_cannot_reopen_a_released_guard, JourneyAnnotations.test_status_recovery_is_owned_by_forwarding_and_rejects_guard_snapshots, and the existing recovery/interrupted-write controls, including recovery of an ordinary parent task.
+7. Jira partial-pour recovery searches immutable run metadata rather than the current parent and hydrates only matching members. A created step remains a member after reparenting and journal expiry. Test: JiraFormulaChoices.test_eleven_a_moved_partial_member_survives_journal_expiry.
+8. One committed-write selector drives both Jira claim values and their revision digest. Unfinished multipart groups contribute to neither. A completed retry contributes its full value and retires the old choice. Test: JiraFormulaChoices.test_eleven_an_incomplete_value_group_does_not_invalidate_a_choice.
+9. Local close invalidates choice consumers after recording the close and before aggregate completion, so closing a verification-source step reopens stale selected work. Test: FormulaChoices.test_eleven_closing_a_verification_source_reopens_the_selected_work.
+10. ReadRun follows external prerequisites, a calling step's explicit child needs, and guards, without importing the rest of the foreign run. Renaming an independent foreign sibling changes neither the consumer basis nor its ETag. Test: ChoiceScenario.test_eleven_a_foreign_independent_sibling_changes_neither_basis_nor_etag, on all three adapters.
+11. Jira uses search metadata for dependency discovery and hydrates reached choice runs, avoiding ordinary unrelated downstream reads. A saved edit followed by a necessary invalidation failure returns the confirmed item and identifies the saved edit. Tests: JiraFormulaChoices.test_eleven_ordinary_edits_do_not_walk_unreadable_downstream_work and test_eleven_postwrite_invalidation_failure_identifies_the_saved_edit.
+
+Contract and adapter boundaries
+The native POA source and adapter documentation describe cascading invalidation, the dependency closure used by run reads, committed write groups, confirmed partial effects and public update/recovery separation. IDL is natively derived; the application generator attaches only the governed manifests. Final verification compares the complete native-plus-manifest result with submitted artifacts and regenerates disposable copies without rewriting the checkout. No new public operation was added for recovery.
+POA's native annotation checker covers its governed Python-file bindings. The source tests cover the extensionless dotdiw executable's actual bodies, helpers and adapter entries, including restore-status, as they do for its existing bodies; no unresolvable extensionless locator was retained in the native manifest.
+Public Beads updates retain the documented native ID-resolution race between lookup and write. Exact-ID close recovery remains batch-based. Jira discovery still has its documented native-search/recent-write-journal consistency limits. Tests use the Jira stub rather than a live Jira site.
+
+Verification commands
+uv run --locked --with grpcio --with protobuf python -I suites.py fast
+uv run --locked --with grpcio --with protobuf python -I suites.py bd
+DOTDIW_POA=$HOME/shared/common/poa uv run --locked --with grpcio --with protobuf python -I test_promise.py TheSort TheCalls TheDoor JourneyAnnotations NativeJourneyAnnotations NativeOperationContracts TheGrpcProjection
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy
+
+Additional verification
+Product, Praxis, source and IDL validation; native check and sweep; exact full native-plus-manifest freshness; disposable-copy regeneration with no drift; journey conformance; gRPC projection; CESC validation/check and eight trace replays.
+POA SHA256: 823936d8df7d25419c09c8573157fa5950e2ad6c26388292073ee4c07a4bdf7f
+All 995 existing mutation targets are unique after retargeting eleven stale entries; all retargeted replacements parse. The mutation harness was not run. As prescribed by mol-answer-a-review, the all suite and full deliberate-break run belong to the pull-request stage.
+The first broad invocation selected an environment without gRPC dependencies and was stopped. Only the final dependency-complete, hash-checked run recorded below counts as clean suite proof.
+Detailed logs: $TMPDIR/dotdiw-review-eleven/
+
+The first dependency-complete full run exposed an overly narrow recovery gate: it restored roots and calls but refused an ordinary task aggregating open work. The gate was corrected to accept captured task/root records and still refuse guards or a closed target status. The existing close-over-open-work test reproduces that regression. That candidate run and its partial final partition are retained separately; a complete final run follows the correction.
+
+Final result
+576 fast tests and 359 Beads tests passed: 935 total, no failures, errors or skips. All 25 new adapter regression instances are included, plus the new recovery ownership/guard test. Every test ID belongs to exactly one suite partition; inventory equality was checked.
+The corrected source also passes 41 explicit POA/binding/journey/gRPC checks, native Product/Praxis/model/IDL validation, native derivation and full manifest freshness, disposable-copy regeneration with no drift, sweep, CESC and all eight replays. Ruff format/check, mypy and git diff --check pass.
+The full mutation harness and all suite were not run; their pull-request-stage requirement remains unchanged. All 995 existing mutation targets are unique; the eleven retargeted replacements parse.
+All 96 tracked source files were hashed before and after every partition. Source remained unchanged.
+Final tracked-source digest: 1842befb87903996fd2b145d103a907445eb0c34cae3156940cb512c1f6a3e84
+Key source hashes:
+  dotdiw: 9ca4c231798fef01ed7803cb2568c14c5da0fc9564faf7c7c4672db661aff024
+  trackers/jira.py: ee56ce8998ffc99f9b42ca1e6b99371a5ae4b9c66cfa000dbcf1d5116357f552
+  poa/product-model.yaml: 134cbec10320920be3c492d5567f5eede283a3f34e478315b148232378412432
+  operation-idl.json: 913dd88ca1789fe8b1615d529c61dc649a29504e99378c6fbfc397dfef231fea
+  implementation-bindings.json: 79332dfa79329e4c75407a3c442e6c693dd3ddf0c09aa3e709e57f99e98ed3bd
+  poa/grpc-field-number-registry.json: 0d5323776f52a1fea952bb9f45398a2e71cb9b2fd4e4963f646a31957cf80e3a
+
+Environment: Python 3.12.16 via the locked uv dev environment, with grpcio and protobuf. Jira coverage uses the stub, not a live site.
+Branch and HEAD remain formula-choices / 97aecff7bd6749773c7a0009f5830c7fd809702c. Changes are uncommitted. No commit, push, PR or release was made.

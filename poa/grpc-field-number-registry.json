@@ -1,5 +1,31 @@
 {
   "messages": {
+    "AddNeedRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "workRef": 4,
+        "tracker": 5,
+        "root": 6,
+        "id": 7,
+        "needs": 8
+      },
+      "reserved": []
+    },
+    "AddNeedResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "edge": 5,
+        "reason": 6,
+        "exitCode": 7,
+        "tracker": 8
+      },
+      "reserved": []
+    },
     "AdoptARepositoryRequest": {
       "fields": {
         "correlationId": 1,
@@ -78,6 +104,41 @@
       },
       "reserved": []
     },
+    "AnswerThroughTheTrackerRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerAdapterRef": 3,
+        "workRef": 4,
+        "trackerRef": 5,
+        "moleculeRef": 6,
+        "operation": 7,
+        "request": 8,
+        "tracker": 9,
+        "root": 10
+      },
+      "reserved": []
+    },
+    "AnswerThroughTheTrackerResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "response": 5,
+        "reason": 6,
+        "exitCode": 7
+      },
+      "reserved": []
+    },
+    "ArtifactNotFoundError": {
+      "fields": {
+        "message": 1,
+        "targetRefs": 2,
+        "blocking": 3
+      },
+      "reserved": []
+    },
     "CheckTrackerRequest": {
       "fields": {
         "correlationId": 1,
@@ -100,6 +161,19 @@
         "passed": 6,
         "reason": 7,
         "exitCode": 8
+      },
+      "reserved": []
+    },
+    "ChoiceRecord": {
+      "fields": {
+        "key": 1,
+        "basis": 2,
+        "outcome": 3,
+        "reopen": 4,
+        "pending": 5,
+        "verifiedBasis": 6,
+        "retired": 7,
+        "requiresReopen": 8
       },
       "reserved": []
     },
@@ -139,7 +213,10 @@
         "steps": 3,
         "verifyUsing": 4,
         "open": 5,
-        "etag": 6
+        "etag": 6,
+        "calls": 7,
+        "choice": 8,
+        "items": 9
       },
       "reserved": []
     },
@@ -160,7 +237,39 @@
         "values": 6,
         "claim": 7,
         "open": 8,
-        "etag": 9
+        "etag": 9,
+        "within": 10
+      },
+      "reserved": []
+    },
+    "CloseItemRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "workRef": 4,
+        "moleculeRef": 5,
+        "tracker": 6,
+        "root": 7,
+        "id": 8,
+        "closeReason": 9,
+        "keepOpen": 10,
+        "restoreCopyReason": 11
+      },
+      "reserved": []
+    },
+    "CloseItemResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "item": 5,
+        "closedIds": 6,
+        "blockedBy": 7,
+        "reason": 8,
+        "exitCode": 9,
+        "tracker": 10
       },
       "reserved": []
     },
@@ -209,11 +318,64 @@
       },
       "reserved": []
     },
+    "ConformanceFailedError": {
+      "fields": {
+        "message": 1,
+        "targetRefs": 2,
+        "blocking": 3
+      },
+      "reserved": []
+    },
     "ConventionProblem": {
       "fields": {
         "kind": 1,
         "where": 2,
         "what": 3
+      },
+      "reserved": []
+    },
+    "CreateItemRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "workRef": 4,
+        "tracker": 5,
+        "root": 6,
+        "title": 7,
+        "priority": 8,
+        "parent": 9,
+        "description": 10,
+        "verifyUsing": 11,
+        "step": 12,
+        "claim": 13,
+        "run": 14,
+        "values": 15,
+        "id": 16,
+        "within": 17,
+        "calls": 18,
+        "replacesDeletedIds": 19,
+        "replaceRecordedOnly": 20,
+        "allocationToken": 21,
+        "resumeAllocation": 22,
+        "allocationNativeId": 23,
+        "replacedNativeIds": 24
+      },
+      "reserved": []
+    },
+    "CreateItemResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "item": 5,
+        "madeId": 6,
+        "reason": 7,
+        "exitCode": 8,
+        "tracker": 9,
+        "nativeId": 10,
+        "allocationPending": 11
       },
       "reserved": []
     },
@@ -289,6 +451,40 @@
       },
       "reserved": []
     },
+    "DescribeTrackerRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerAdapterRef": 3,
+        "tracker": 4,
+        "root": 5
+      },
+      "reserved": []
+    },
+    "DescribeTrackerResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "info": 5,
+        "reason": 6,
+        "exitCode": 7,
+        "path": 8,
+        "storeId": 9,
+        "tracker": 10,
+        "actor": 11
+      },
+      "reserved": []
+    },
+    "DriftDetectedError": {
+      "fields": {
+        "message": 1,
+        "targetRefs": 2,
+        "blocking": 3
+      },
+      "reserved": []
+    },
     "FindAHeldProcedureRequest": {
       "fields": {
         "correlationId": 1,
@@ -313,7 +509,8 @@
         "formula": 8,
         "formulas": 9,
         "formulaCount": 10,
-        "exitCode": 11
+        "exitCode": 11,
+        "reason": 12
       },
       "reserved": []
     },
@@ -321,7 +518,16 @@
       "fields": {
         "description": 1,
         "verifyUsing": 2,
-        "steps": 3
+        "steps": 3,
+        "choice": 4
+      },
+      "reserved": []
+    },
+    "FormulaChoice": {
+      "fields": {
+        "options": 1,
+        "needs": 2,
+        "chooser": 3
       },
       "reserved": []
     },
@@ -349,7 +555,9 @@
         "title": 2,
         "needs": 3,
         "claim": 4,
-        "description": 5
+        "description": 5,
+        "formula": 6,
+        "whenChoice": 7
       },
       "reserved": []
     },
@@ -428,6 +636,14 @@
       },
       "reserved": []
     },
+    "InvalidCliUsageError": {
+      "fields": {
+        "message": 1,
+        "targetRefs": 2,
+        "blocking": 3
+      },
+      "reserved": []
+    },
     "LearnTheConventionsRequest": {
       "fields": {
         "correlationId": 1,
@@ -465,6 +681,38 @@
         "formulas": 5,
         "formulaCount": 6,
         "exitCode": 7
+      },
+      "reserved": []
+    },
+    "ListItemsRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "workRef": 4,
+        "tracker": 5,
+        "root": 6,
+        "scope": 7,
+        "parent": 8,
+        "run": 9,
+        "limit": 10,
+        "sourceGoneIds": 11,
+        "migrationInventory": 12
+      },
+      "reserved": []
+    },
+    "ListItemsResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "items": 5,
+        "reason": 6,
+        "exitCode": 7,
+        "tracker": 8,
+        "choiceContext": 9,
+        "runRoot": 10
       },
       "reserved": []
     },
@@ -566,6 +814,14 @@
         "reason": 9,
         "exitCode": 10,
         "assigneesLeft": 11
+      },
+      "reserved": []
+    },
+    "MigrationRequiredError": {
+      "fields": {
+        "message": 1,
+        "targetRefs": 2,
+        "blocking": 3
       },
       "reserved": []
     },
@@ -674,6 +930,40 @@
       },
       "reserved": []
     },
+    "OpenQuestionBlockedError": {
+      "fields": {
+        "message": 1,
+        "targetRefs": 2,
+        "blocking": 3
+      },
+      "reserved": []
+    },
+    "OpenTrackerRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "trackerAdapterRef": 4,
+        "tracker": 5,
+        "root": 6,
+        "prefix": 7
+      },
+      "reserved": []
+    },
+    "OpenTrackerResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "reason": 5,
+        "path": 6,
+        "exitCode": 7,
+        "created": 8,
+        "tracker": 9
+      },
+      "reserved": []
+    },
     "PourProcedureRequest": {
       "fields": {
         "correlationId": 1,
@@ -701,7 +991,62 @@
         "stepRefs": 9,
         "reason": 10,
         "tracker": 11,
-        "verifyUsing": 12
+        "verifyUsing": 12,
+        "calls": 13,
+        "guardRef": 14,
+        "choice": 15
+      },
+      "reserved": []
+    },
+    "PourStepsRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "moleculeRef": 4,
+        "formulaRef": 5,
+        "tracker": 6,
+        "root": 7,
+        "title": 8,
+        "steps": 9,
+        "description": 10,
+        "verifyUsing": 11,
+        "choice": 12
+      },
+      "reserved": []
+    },
+    "PourStepsResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "rootId": 5,
+        "stepIds": 6,
+        "reason": 7,
+        "exitCode": 8,
+        "tracker": 9,
+        "guardId": 10
+      },
+      "reserved": []
+    },
+    "PouredCall": {
+      "fields": {
+        "step": 1,
+        "stepRef": 2,
+        "within": 3,
+        "formulaRef": 4,
+        "stepRefs": 5,
+        "verifyUsing": 6,
+        "choice": 7
+      },
+      "reserved": []
+    },
+    "ProjectionFailedError": {
+      "fields": {
+        "message": 1,
+        "targetRefs": 2,
+        "blocking": 3
       },
       "reserved": []
     },
@@ -729,6 +1074,59 @@
       },
       "reserved": []
     },
+    "ReadyItemsRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "workRef": 4,
+        "tracker": 5,
+        "root": 6
+      },
+      "reserved": []
+    },
+    "ReadyItemsResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "items": 5,
+        "reason": 6,
+        "exitCode": 7,
+        "tracker": 8,
+        "nativeIds": 9
+      },
+      "reserved": []
+    },
+    "RecordChoiceRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "workRef": 4,
+        "root": 5,
+        "tracker": 6,
+        "id": 7,
+        "outcome": 8,
+        "basis": 9,
+        "reopen": 10
+      },
+      "reserved": []
+    },
+    "RecordChoiceResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "item": 5,
+        "reason": 6,
+        "exitCode": 7,
+        "tracker": 8
+      },
+      "reserved": []
+    },
     "RecordClaimRequest": {
       "fields": {
         "correlationId": 1,
@@ -751,6 +1149,59 @@
         "item": 5,
         "reason": 6,
         "exitCode": 7
+      },
+      "reserved": []
+    },
+    "RecordTheChoiceRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "root": 4,
+        "tracker": 5,
+        "id": 6,
+        "outcome": 7,
+        "basis": 8,
+        "reopen": 9,
+        "json": 10
+      },
+      "reserved": []
+    },
+    "RecordTheChoiceResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "run": 5,
+        "reason": 6,
+        "exitCode": 7
+      },
+      "reserved": []
+    },
+    "RecordValuesRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "workRef": 4,
+        "tracker": 5,
+        "root": 6,
+        "id": 7,
+        "values": 8
+      },
+      "reserved": []
+    },
+    "RecordValuesResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "item": 5,
+        "reason": 6,
+        "exitCode": 7,
+        "tracker": 8
       },
       "reserved": []
     },
@@ -899,6 +1350,50 @@
       },
       "reserved": []
     },
+    "RunCall": {
+      "fields": {
+        "item": 1,
+        "step": 2,
+        "within": 3,
+        "formula": 4,
+        "status": 5,
+        "steps": 6,
+        "verifyUsing": 7,
+        "open": 8,
+        "choice": 9
+      },
+      "reserved": []
+    },
+    "RunChoice": {
+      "fields": {
+        "options": 1,
+        "needs": 2,
+        "chooser": 3,
+        "prerequisiteItems": 4,
+        "prerequisitesMet": 5,
+        "basis": 6,
+        "status": 7,
+        "outcome": 8,
+        "pending": 9,
+        "evidencePending": 10
+      },
+      "reserved": []
+    },
+    "RunStep": {
+      "fields": {
+        "item": 1,
+        "eligible": 2
+      },
+      "reserved": []
+    },
+    "SchemaValidationError": {
+      "fields": {
+        "message": 1,
+        "targetRefs": 2,
+        "blocking": 3
+      },
+      "reserved": []
+    },
     "ShipATrackerRequest": {
       "fields": {
         "correlationId": 1,
@@ -941,6 +1436,39 @@
         "path": 6,
         "text": 7,
         "exitCode": 8
+      },
+      "reserved": []
+    },
+    "ShowItemRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "workRef": 4,
+        "tracker": 5,
+        "root": 6,
+        "id": 7,
+        "allocationToken": 8,
+        "allocationNativeId": 9,
+        "readRelationshipIds": 10
+      },
+      "reserved": []
+    },
+    "ShowItemResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "item": 5,
+        "children": 6,
+        "reason": 7,
+        "exitCode": 8,
+        "tracker": 9,
+        "nativeId": 10,
+        "allocationToken": 11,
+        "nativeParentId": 12,
+        "nativeNeedIds": 13
       },
       "reserved": []
     },
@@ -1043,6 +1571,13 @@
       },
       "reserved": []
     },
+    "TrackerEdge": {
+      "fields": {
+        "id": 1,
+        "needs": 2
+      },
+      "reserved": []
+    },
     "TrackerInfo": {
       "fields": {
         "name": 1,
@@ -1052,7 +1587,11 @@
         "source": 5,
         "nativeNeeds": 6,
         "checkTarget": 7,
-        "extras": 8
+        "extras": 8,
+        "nests": 9,
+        "choices": 10,
+        "replacesDeletedMembers": 11,
+        "recoverableAllocations": 12
       },
       "reserved": []
     },
@@ -1075,7 +1614,39 @@
         "claim": 15,
         "run": 16,
         "values": 17,
-        "etag": 18
+        "etag": 18,
+        "within": 19,
+        "calls": 20,
+        "guard": 21,
+        "whole": 22,
+        "choice": 23,
+        "whenChoice": 24,
+        "choiceNeeds": 25,
+        "choiceRecords": 26,
+        "revision": 27,
+        "evidencePending": 28,
+        "inactiveCallNeeds": 29,
+        "unverifiedMembership": 30,
+        "choiceEvidenceRevision": 31,
+        "ownsRun": 32,
+        "nativeChildren": 33,
+        "choiceOwnerIdentity": 34
+      },
+      "reserved": []
+    },
+    "TrackerStep": {
+      "fields": {
+        "id": 1,
+        "title": 2,
+        "needs": 3,
+        "claim": 4,
+        "key": 5,
+        "within": 6,
+        "calls": 7,
+        "description": 8,
+        "verifyUsing": 9,
+        "choice": 10,
+        "whenChoice": 11
       },
       "reserved": []
     },
@@ -1126,6 +1697,48 @@
         "hooksReplaced": 10,
         "exitCode": 11,
         "tracker": 12
+      },
+      "reserved": []
+    },
+    "UnsupportedCommandError": {
+      "fields": {
+        "message": 1,
+        "targetRefs": 2,
+        "blocking": 3
+      },
+      "reserved": []
+    },
+    "UpdateItemRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "workRef": 4,
+        "tracker": 5,
+        "root": 6,
+        "id": 7,
+        "title": 8,
+        "status": 9,
+        "priority": 10,
+        "parent": 11,
+        "assignee": 12,
+        "dropNeeds": 13,
+        "dropParent": 14,
+        "reconfirmDeletedIds": 15
+      },
+      "reserved": []
+    },
+    "UpdateItemResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "item": 5,
+        "reason": 6,
+        "exitCode": 7,
+        "tracker": 8,
+        "confirmedDeletedIds": 9
       },
       "reserved": []
     },
@@ -1208,6 +1821,14 @@
         "left": 8,
         "reason": 9,
         "exitCode": 10
+      },
+      "reserved": []
+    },
+    "WriteNotAllowedError": {
+      "fields": {
+        "message": 1,
+        "targetRefs": 2,
+        "blocking": 3
       },
       "reserved": []
     },

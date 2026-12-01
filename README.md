@@ -160,8 +160,12 @@ from any of them or its root: each claim filled from its own
 values, and `verify-using` filled from them, where `{{ tag.name }}` reads the
 `tag` step's `name`, split at the last dot. A value fills `verify-using` only
 when it is simple -- letters, digits and `. _ : / @ + -` -- and a placeholder
-with no value stays as written and is named open; `--json` prints the run as
-data. Under the beads tracker the values go on the step's own issue in one
+with no value stays as written and is named open. If two members in the
+same call supply different values for that slot, it also stays open, even
+after one member closes. When an instruction substitutes several values
+from one step, a single member must supply them together. Each member's claim
+still shows its own value.
+`--json` prints the run as data. Under the beads tracker the values go on the step's own issue in one
 write. bd reads an id it no longer holds as the one issue whose id begins with
 it, so a step deleted as that write runs may have its values written to that
 issue instead, and the command then fails naming it. A claim the formula cannot
@@ -479,9 +483,9 @@ owns only what is its own.
 - `carrier.yaml`, `reliant-enactments/` -- who may stand in the product's
   position, and one real occasion of reliance.
 - `poa/product-model.yaml` and `operation-idl.json` -- the governed source and
-  the operation algebra derived from it: fifty-five operations, each traced
+  the operation algebra derived from it: fifty-seven operations, each traced
   to its source duty, journey or step, with changes bound to lawful lifecycle
-  transitions; eleven operations form the
+  transitions; eleven required operations and an optional choice operation form the
   tracker interface an adapter answers. Its gRPC projection is what
   `dotdiw serve` serves, and `test_promise.py` holds the descriptor served
   to the proto POA generates, field for field, and to
@@ -584,6 +588,134 @@ those lines may be read as the promise kept. It is local, append-only, never
 transmitted, and never in the repository. A step closed outside dotdiw never
 reaches it, and the contract says so. Off, it writes nothing.
 
+## Choices in a run
+
+A formula can declare one choice. `choice.options` lists outcomes,
+`choice.needs` lists preparation steps, and `choice.chooser` names the external
+supplier: `human`, `ai` or `map`. Add `when-choice = "send"` to a step to enable
+it only for `send`; its ordinary `needs` still apply. Choices on called formulas
+belong to their own calling-step items.
+
+```toml
+[choice]
+options = ["send", "revise", "hold"]
+needs = ["prepare-reply"]
+chooser = "human"
+```
+
+After preparation finishes, `dotdiw choice <root> --json` exposes
+`prerequisitesMet`, the resolved `verifyUsing`, a `basis` token, and each
+step's `eligible` flag. Evaluate those instructions for that revision, then
+record the supplied outcome:
+
+```bash
+dotdiw choice <root> send --basis <basis>
+```
+
+Dotdiw records an outcome; it does not run verification, make an AI judgment,
+interpret a result map, or authenticate a human selection. An outcome never
+completes the enabled step. Only selected branches count toward completion;
+unselected steps stay open. A missing, pending, stale or conflicting choice
+enables no branch. A basis ties a selection to the actual prerequisite records,
+not merely to their current values. It also binds every step value used to
+resolve the verification instructions, even outside `choice.needs`. Those inputs
+must be available independently of the choice: a verification source conditional
+on that outcome, or depending on one of its branches, is refused during formula
+checks and pouring. Otherwise closing that source would invalidate its own choice
+and prevent the run from finishing.
+
+Write revisions are independent of timestamp precision and start before the
+first selection. Reopening and re-closing preparation, or changing an input
+and changing it back, cannot restore an old basis. Choice reads include the ordinary
+prerequisite closure, including tasks outside the run. Ordinary runs need no
+external records to render their claims and verification instructions. Adding dependencies
+also checks virtual waits on preparation and verification sources, including
+through enclosing conditional calls. Pour checks retain dependencies across call
+scopes, so neither entry point can create a choice-dependent verification cycle.
+An explicit dependency must close even if a choice in another run leaves that
+step unselected. Only a run's implicit branch obligations may be excluded.
+Dependencies inside those excluded branches do not become obligations of a
+consumer that depends on the completed call.
+
+A revised draft stays in the same run. Reopening a preparation step or changing
+its recorded values withdraws the old choice and resets its conditional work
+and consumers, including runs that depend on an external prerequisite. Refused
+updates and repeated existing dependencies preserve the accepted choice.
+Removing an already absent dependency advances no revision; a retry repairs
+only outstanding invalidation.
+Every item reopened by invalidation is checked for consumers in turn, across
+runs, until no further work changes. Adding a dependency and closing a
+verification source use this same rule. An incomplete multipart value write
+changes neither the values used for checking nor their revision.
+Repair retries continue through work an earlier attempt already reopened.
+A close that reopens its own target after invalidating the choice reports that
+result; it never reports the open item as completed. Failed Jira close repair
+publishes no closure IDs from its earlier snapshot and creates no witness event
+for an item that may have reopened.
+`dotdiw choice <root> --reopen --basis <basis>` also reopens the
+declared preparation. Complete it again, read a fresh basis, check again, and
+choose again. Independent calls retain their choices. Repeating the same
+outcome for its unchanged basis changes nothing; replacing it requires reopening.
+
+Native close options that claim or suggest the next item are refused while
+an open item is held by a choice: the tracker cannot choose by these rules.
+Close without those options, then use dotdiw's choice-aware `ready`. Forwarded
+reopens and updates invalidate and reopen the same work as record-based writes.
+
+Use Local or Jira for new formulas with choices. The Beads adapter reports
+`choices=false` and refuses a choice anywhere in a new pour before creating
+the root or any steps. Ordinary Beads formulas can still be poured.
+
+For an existing Beads run, `dotdiw choice <root> --json` returns its decision,
+evidence basis, steps and claims. A worker can still reopen the decision and
+select an outcome against a fresh basis. On bd 1.3.4 the selected step can
+finish while the root remains open because an unselected native child is open.
+`tracker check` checks the capability the adapter reports.
+`formula new --from` refuses to capture a choice run, and migration refuses a
+source containing choice runs; neither silently drops their rules. The witness
+log's existing CESC story proves discovery and closes of unconditional runs;
+it does not establish choice correctness, verification results, or revision
+history. Read the actual run records for its current choices and eligibility.
+
+### Finishing an existing Beads choice on bd 1.3.4
+
+A maintainer can finish a flat run or a called formula whose selected work
+is complete. This is a native-store maintenance operation. Obtain exclusive
+write access across all checkouts, native `bd` clients, services and sync
+jobs sharing that store. Keep it through inspection, closure and restoration.
+If another writer can still act, leave the run open. A dotdiw checkout lock
+alone cannot exclude a native writer.
+
+1. Point `bd` at the same store as dotdiw. Its `BEADS_DIR` is
+   `~/.dotdiw/<workspace-key>/.beads`; get the key with
+   `git config --local --get dotdiw.workspace`. Read
+   `dotdiw choice "$root" --json`. Save the filled outcome, basis, claims
+   and resolved instructions for each affected choice. Identify alternatives
+   whose `whenChoice` differs from their owner's filled outcome, including
+   the work within those alternatives. An open or ineligible step alone
+   does not establish which branch it belongs to.
+2. Inspect `bd show "$alt" --json` and, for a called formula,
+   `bd show "$caller" --json`. Match the complete returned IDs and the
+   alternative's immutable `run`, `within` and branch. Record the exact
+   edges and types before removing anything. There are two possible edges:
+
+   | Native edge in the current dependency list | Remove temporarily | Restore |
+   | --- | --- | --- |
+   | The excluded item's `parent-child` edge to this pour's root | `bd dep remove "$alt" "$root"` | `bd dep add "$alt" "$root" --type=parent-child` |
+   | The enclosing active call's generated `blocks` dependency on an excluded item poured directly within it | `bd dep remove "$caller" "$alt"` | `bd dep add "$caller" "$alt" --type=blocks` |
+
+   Run a removal only when both endpoints and the type match. If the
+   alternative now has another parent, keep that link. Preserve explicit
+   prerequisites, other sign-offs, guards, pins and waits. Leave a disputed
+   edge in place. A flat formula needs only the first row.
+3. Use ordinary `dotdiw close` on completed calls, then on completed
+   downstream work and the root. If a genuine blocker remains, leave the
+   affected work open. Restore every removed edge from your saved list on
+   success, refusal or interruption before admitting another writer. Verify
+   the restored links by key and type. Reread the run and compare its
+   selections, bases and claims. The excluded items stay open and retain
+   their formula membership.
+
 ## Choosing a tracker
 
 Nothing changes unless you choose one. A new adoption uses `local`, the store
@@ -630,7 +762,8 @@ metrics and no commands beyond the tracker's own, `list`, `ready`, `show`,
 and anything else it refuses by name.
 
 A tracker not built into dotdiw is one file, `<name>.py`, exposing a table,
-`TRACKER`, that holds the eleven operations of the interface as callables.
+`TRACKER`, that holds the eleven required operations as callables and may
+answer the optional choice operation.
 `dotdiw tracker new <name>` writes the file to start from. dotdiw finds it in
 `~/.dotdiw/trackers/`, or in `share/dotdiw/trackers/` beside the `bin/` it runs
 from, where a package named `dotdiw-tracker-<name>` installs it.
@@ -726,7 +859,10 @@ nothing else in dotdiw does.
 Clients call at once, and one may change an item between another's read and
 its write. So every item a read answers carries an ETag, a digest of the item
 as the tracker holds it, the same through `show`, `list` and `ready`; and a
-run read back carries one over every item poured in it. A write gives back,
+run read back carries one over its root and every item poured in it, plus the
+external records used for a choice run's choice and eligibility. Independent
+siblings of a foreign calling step are outside that read: the calling step's
+own child needs and guard determine its contribution. A write gives back,
 in `etags`, the ETags it rests on, and takes effect only if each still
 matches. Otherwise nothing is written and the call fails with `ABORTED`, as
 AIP-154 has it, and the client reads again and decides again. The compare and
@@ -763,6 +899,10 @@ from that tracker runs, since it would read that half made -- from this
 checkout, or, under a tracker loaded from a file, from any checkout under the
 home on the same store; another Jira site's project of the same key is no part
 of it, nor is another project, whose checkouts reach none of this one's issues.
+If a Jira migration loses the create reply or fails while saving a claim,
+rerun the same migration. It verifies the original allocation receipt and
+finishes that issue. Other checkouts sharing the dotdiw home withhold it
+from ready, close and onward migration until it is settled.
 An item the move made and has not finished that the target then says it
 holds none of stays made too, since Jira says so of an issue its caller
 cannot see: the next run writes nothing more until it can be read, or until

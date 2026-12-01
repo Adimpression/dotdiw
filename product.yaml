@@ -120,6 +120,15 @@ boundaries:
     whyItMatters: >
       Where formulas are kept and where work is tracked are two choices, each
       made on its own and each changed without touching the other.
+  - boundaryId: boundary.external-choice
+    statement: >
+      A formula may declare a choice. Dotdiw records an allowed outcome for
+      the prerequisite revision supplied by a caller, separately from step
+      completion. It does not execute verification, an AI chooser or a map,
+      authenticate the chooser, or establish that the check was performed.
+    whyItMatters: >
+      A stored selection controls eligibility; it is not evidence that the
+      selected action is justified or that the enabled work was done.
 possibleCarriers:
   - carrierId: carrier.dotdiw-cli
     name: The dotdiw command
@@ -180,7 +189,18 @@ evidenceOrProof:
       `dotdiw check` names every value of a formula's verify-using that it
       cannot read, every value longer than one line, and every file of this
       repository that a value names and git does not track.
+  - evidenceId: evidence.choice-held-to-its-preparation
+    statement: >
+      The run read exposes prerequisitesMet, a basis token, the recorded
+      outcome and each step's eligibility. A stale or incomplete choice
+      enables no branch; unselected steps remain open after run completion.
 falseSuccessRisks:
+  - riskId: risk.choice-reused-for-another-revision
+    statement: >
+      A selection made for one prerequisite revision enables action on a
+      different revision, or the selection is counted as completing that action.
+    whatItWouldCounterfeit: >
+      A current check and completed work, although only an older outcome was recorded.
   - riskId: risk.silence-read-as-nothing-applies
     statement: >
       `dotdiw create` prints nothing although a formula in its reach applies,
@@ -635,6 +655,30 @@ promiseChanges:
       steps, which would then drift from the procedure they copied, and the
       job stays one run, whose completion and means to prove cover all of
       it.
+  - changeId: change.choices-follow-the-checked-revision
+    summary: >
+      A formula can declare one choice and outcome-dependent steps. The
+      Local and Jira adapters accept new choice runs and keep each instance's
+      definition, exact prerequisite IDs and append-only choice records.
+      Beads reports choices=false and refuses new choice pours before writing.
+      Existing Beads runs retain their evidence, selections and explicit reopen
+      operation. On bd 1.3.4 open alternatives can hold the native parent after
+      the selected work finishes. A caller supplies an
+      allowed outcome with the basis it checked; only matching steps become
+      eligible, subject to their ordinary needs, and their completion stays
+      separate. A revision reopens preparation and the choice in the same
+      run, invalidating conditional work and its consumers. Pending,
+      conflicting or stale selections enable nothing. Interface 4 gains an
+      optional choices capability; old adapters keep ordinary pours and
+      refuse choice pours before writing. Capture and migration refuse to
+      drop choice semantics. The existing discovery witness story does not
+      establish choices or revision history.
+    compatibility: additive
+    rationale: >
+      A checked draft can call for sending, revision or a hold. The recorded
+      outcome must enable the appropriate work for that draft, without
+      pretending that work is already complete or approving a revised draft
+      using the previous check.
 openQuestions:
   - questionId: question.hundreds-of-formulas
     question: >

@@ -154,6 +154,15 @@ minimumReview:
         Another client may change the work between a read and a write. A write
         on what no longer is overwrites that change, or leaves the work
         inconsistent.
+    - dutyId: duty.check-the-current-choice-basis
+      statement: >
+        After a choice's preparation finishes, read its resolved verification
+        instructions and basis, perform the check, and supply that basis with
+        the selected outcome. Reopen preparation and the choice within the
+        same run when the draft is revised; read and check the new basis.
+      whyItMatters: >
+        A recorded outcome enables work for one revision; it neither proves
+        that revision suitable nor completes the action it enables.
   proof:
     - evidenceId: evidence.create-first-in-the-log
       statement: >
@@ -177,6 +186,11 @@ minimumReview:
       statement: >
         A title surfaces a registered provider's formulas under its name as a
         suffix, beside the formulas in local storage.
+    - evidenceId: evidence.choice-and-work-are-separate
+      statement: >
+        The tracker keeps the choice and each conditional step separately.
+        Its run read shows the prerequisite basis and current eligibility;
+        unselected steps remain open and a revision withdraws the old outcome.
   betrayal:
     - riskId: risk.work-begun-by-editing
       statement: >
@@ -211,6 +225,10 @@ minimumReview:
       statement: >
         A client writes with no ETags, or retries an ABORTED write as it was,
         and another client's change is overwritten. Every call succeeds.
+    - riskId: risk.choice-without-a-current-check
+      statement: >
+        A chooser records an outcome without checking the current prerequisite
+        basis, or treats that outcome as proof that its enabled action was done.
   topGaps:
     - >
       The maintainer's praxis -- what dotdiw may do to a repository on
@@ -390,11 +408,11 @@ praxisModel:
           - transitionId: transition.work-procedure-poured-to-done
             fromState: procedure-poured
             toState: done
-            lawfulWhen: Every step of the molecule is closed in an order its needs allow.
+            lawfulWhen: Every applicable step of the molecule is closed in an order its needs and current choices allow.
             authorizedBy:
               - duty.read-what-surfaces
             requiredProof:
-              - The tracker shows each step closed, none before the steps it needs.
+              - The tracker shows each applicable step closed after its needs, with each choice held to its prerequisite basis.
             betrayalRisk: >
               Steps are closed in one batch at the end, so the tracking shows
               a procedure followed that was not.
@@ -541,7 +559,7 @@ praxisModel:
         status: draft
 metadata:
   createdAt: "2026-11-01"
-  updatedAt: "2026-11-23"
+  updatedAt: "2026-11-25"
   authors:
     - The dotdiw maintainers
     - The agent working in this repository on 2026-11-01, as bearer
@@ -560,3 +578,7 @@ metadata:
     providers, whoever writes one, hooks one in or keeps formulas in one, the
     duty to register a provider under its name and the duty to migrate a
     local formula whose id clashes.
+    On 2026-11-25 the maintainer requested per-run choices and conditional
+    steps and specified that revised drafts reopen preparation and the choice
+    in the same run. The added duty, proof and betrayal record that instruction;
+    they do not claim another formation or human recognition session.
