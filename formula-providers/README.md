@@ -65,6 +65,32 @@ answers an empty list for a store that is gone.
   provider's formula in the form a file takes, so what it prints pours with
   its claims.
 
+## Choices
+
+An optional formula `choice` object carries `options` (a nonempty list of
+unique outcome names), `needs` (step IDs), and `chooser` (`human`, `ai` or `map`).
+A step's optional `whenChoice` names an outcome. These are the same fields as
+TOML's `[choice]` and `steps.when-choice`. A prerequisite cannot depend on its
+own choice, directly or through ordinary needs. Invalid declarations are
+refused before any tracker write. Formula show preserves them.
+
+For a provider with title and description fields, keep this literal section
+in the formula description, before the final `Verify using:` section:
+
+```text
+Choice:
+Options: send, revise, hold
+Needs: prepare-reply
+Chooser: human
+```
+
+Keep `When choice: send` in a conditional step's description, beside its
+`Step ID:` and `Needs:` lines. This comma-separated form cannot represent an
+outcome containing a comma; use the structured fields for such names. Each
+called formula retains its own choice and uses its own step IDs. The provider
+stores declarations and placeholders; run values and choices live in the tracker.
+Dotdiw does not execute checks, AI selection or result maps.
+
 ## How dotdiw holds a provider
 
 **Found, the home first.** `~/.dotdiw/formula-providers/<module>.py`, looked

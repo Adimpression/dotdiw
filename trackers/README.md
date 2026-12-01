@@ -59,7 +59,8 @@ The table does not say which of the three an adapter is.
 
 **1. Start from the file dotdiw writes.** `dotdiw tracker new <name>` writes
 `<name>.py` in the current directory, or in the one given with `--at`. It holds
-the eleven operations, each raising until you fill it, each docstring saying what
+the eleven required operations and an optional `record_choice` stub, each
+raising until you fill it, each docstring saying what
 it takes and answers, and the table at the end. Keep that shape: one function
 per operation, the table at the end, nothing printed anywhere. `jira.py` is a
 whole adapter to read beside it.
@@ -105,10 +106,11 @@ otherwise the one project or board the check may fill; without one the check
 refuses to run. `extras` names what the adapter offers beyond the interface;
 a simple adapter offers nothing.
 
-`operations` holds the eleven operations of the interface by their ids, and
-nothing else, each a callable of exactly one parameter named `request`.
+`operations` holds the eleven required operations by their ids, and may also
+hold `operation.record-choice`, each a callable of exactly one parameter named
+`request`.
 `extras` holds callables of one `request` by name for what the interface does
-not cover. dotdiw calls four by name: `forward`, with every command it does
+not cover. dotdiw calls these by name: `forward`, with every command it does
 not own and does not refuse, and, for a close, a `mark` and the ids it is
 `marked` to answer for: the close runs under a session of its own that the
 tracker keeps, and the answer names, as `markedIds`, those ids that closed
@@ -135,8 +137,36 @@ choice was written is answered by the one adapter holding a store there. An
 adapter may keep nothing under the workspace: a checkout that chose it counts as
 adopted.
 
-Registration refuses a table that lacks an operation, offers one outside the
-eleven, whose callables take anything but `request`, whose info lacks a name or a
+The optional `restore-status` extra serves close recovery in
+`ForwardToTheTracker`. It takes the observed record as `item` and the
+nonclosed `status` to restore, with the workspace scope. The controller only
+supplies the item whose closure constraints require restoration, including an
+ordinary task aggregating open work; the extra rejects guards and closed target
+statuses. Beads restores through its exact-ID batch without needing the
+failed close receipt to become readable first. An adapter without the extra
+uses `update-item` for recovery. Public Beads updates, including status-only
+updates, read and reject guards and write a relevant revision with their
+fields in the same native update, except status-only writes. Those use the
+exact-ID batch and its native issue revision, so deleting the target never
+redirects its status to a child. A choice-relevant status-only write is refused
+before changing anything if that Beads build exposes no native issue revision.
+Other updates retain the native ID-resolution limitation described below.
+List, show, children and ready read consistent native revision tokens for choice
+members and actual prerequisites, combined with the existing metadata receipts.
+They derive that relevance from metadata and avoid detailed hydration of unrelated
+ordinary history. Run and call membership are indexed once for this lookup.
+A list rechecks filters after each newer revision read, then applies its limit.
+Later candidates fill vacancies left by moved or closed items. Show also checks
+the parent on each hydrated child record.
+
+The optional `read-for-recovery` extra reads closure facts when the native
+revision receipt cannot be read. It exists to repair a failed close and cannot
+prove success or authorize work. Recovery uses the snapshot actually observed,
+including a new root found after a concurrent reparent, and never guesses a
+record from its ID alone.
+
+Registration refuses a table that lacks a required operation, offers one outside the
+interface, whose callables take anything but `request`, whose info lacks a name or a
 version, or whose interface is one this dotdiw does not support.
 
 **3. Answer in records.** Each operation takes one dict and returns one. The
@@ -278,6 +308,46 @@ it:
   closes with bd's own close, under a session bd keeps on what it closes,
   so that an item bd closed in the place of one deleted as the close ran is
   named in `closedIds`, and as closed in its place, and the close fails.
+  A Jira retry checks completion, then confirms the issue's project, closed
+  status and missing reason by native ID before adding the comment. Migration
+  can request `restoreCopyReason` on an already closed ordinary copy. It
+  may restore the source reason while a child is open. The close still
+  reports the blocker. Migration settles the verified closed copy when the
+  two reasons match, including when both are absent. If the source later
+  closes with a different reason, migration keeps and reports the reason
+  already saved on the verified copy. A changed dependency seen on the
+  final read before a normal close comment requires a fresh completion check.
+
+  Jira returns its site-scoped numeric issue ID as `nativeId` on CreateItem
+  (including a failure after allocation) and ShowItem. Migration saves it
+  alongside the mapped key. Before resuming writes it verifies the identity
+  of each copy it will use, including a previously copied parent. A reused
+  key or a historical mapping without a verifiable allocation ID stops the
+  retry before it changes the destination. If two allocations shared a display
+  key, recovery resolves their current keys by native ID before clearing the
+  hold. This also applies to `--source-gone`. A child uses the native ID
+  recorded for its source parent.
+  A migration uses each newly allocated native ID immediately for its children,
+  memberships and dependency endpoints. An unfinished copy stays held under its
+  current key, including after its former key is reused. Deletion recovery reads
+  the copies it will replace, reparent or relink and their required references.
+  Jira stores a migration allocation token on the issue in the create request.
+  The journal saves the original submission and records when it is dispatched.
+  A retry can send a request still marked prepared. After dispatch, an
+  incomplete response keeps the allocation on hold until its receipt is visible.
+  Retry verifies that receipt on the same native issue and brings the copy up
+  to date with the source.
+  If the connection fails before the create can be sent, rerun migration.
+  If Jira allocated the copy and a claim write failed, rerun migration to
+  finish that same issue, including after a rename. If both source and copy were deleted, supply both deletion confirmations. Dotdiw verifies the absence of the allocated native issue before clearing the hold. Ready, close, and onward migration check the token
+  or native ID while initialization is outstanding. If the source has gone,
+  `--source-gone SOURCE_ID` settles a verified allocation with the values
+  it currently holds. An unverifiable submitted allocation stays on hold.
+  ReadyItems can supply `nativeIds` in the same order as its items. Jira supplies them so a hold check can match each ready row to the issue that qualified. Without this list, a native-identity hold check can verify rows whose public ID is also their native ID. CreateItem verifies each owner before reporting success, and each claim property write checks the target project. A failed Jira create or pour identifies its allocations by their current keys when
+  verifiable, and otherwise by native ID. A created member's run must record
+  that allocation in its current role. For nested work, the member and its
+  native dependency must identify the same caller. A disagreement returns
+  a partial receipt with the allocation's identity.
   Completed names `closedIds`, and the record keeps its reason. A close the tracker did not make is a
   failure, not a completion. Closing the last step of a poured root may
   close the root too, and the root of the run the step was poured in,
@@ -342,12 +412,9 @@ it:
   takes nothing off. Given `dropParent`, it takes the item from under its
   parent, to stand under none; a `parent` given with it is refused, and a
   `parent` given empty is none given. A tracker that will not take an item
-  from under its parent answers `unsupported`. Where the tracker writes an
-  item in parts, ask first what can be asked before anything is written --
-  the way to the status -- and write first the parts it may refuse once
-  asked, putting back each already written where a later one is refused, as
-  the Jira adapter does with the person, the parent, the fields and the
-  status, so that a refusal writes nothing; take needs off last. A move uses both on what it
+  from under its parent answers `unsupported`. For a multi-request update, validate what the tracker can check up front.
+  Keep fields in one native write when possible. Report each accepted effect
+  if a later request fails. A move uses both on what it
   made and has not finished, where the source no longer shows the need or
   the parent; it stops, saying to take a need off by hand, where the item
   still has it after, and keeps a parent the tracker keeps, saying so.
@@ -465,7 +532,7 @@ and print nothing. `jira.py` reads `JIRA_SITE`, `JIRA_EMAIL` and
 the file where it sits, one result per operation, without installing it and with
 nothing written beside it. The scenario fills the check target: under `scratch`,
 a workspace made for the run and removed afterwards, never live work. Fix each
-failing operation until eleven of eleven pass. Once the file is installed,
+failing operation until twelve of twelve pass. Once the file is installed,
 `dotdiw tracker list` shows its path and `dotdiw tracker check <name>` runs the
 same scenario. A tracker over a network is checked against a stub of its API, as
 `../test_jira.py` does for Jira, or against the one project or board it declares
@@ -475,6 +542,412 @@ for the check.
 tracker use <name>` on an adopted one, and `dotdiw tracker migrate <from>
 <name>` to move the work there, each item's description and means with it; then
 a day of create, pour, ready and close through it.
+
+### Optional choices (interface 4)
+
+Set `info.choices` to true in both the registration table and describe result,
+and implement `operation.record-choice` before accepting choice pours. Without
+that capability dotdiw rejects them before invoking `pour-steps`; ordinary
+formulas remain compatible. The starter leaves the capability off. Its optional
+stub can remain unimplemented until enabled. Add it with
+`operations["operation.record-choice"] = record_choice`.
+
+The shipped Beads adapter declares `choices=false`. Neither a top-level
+choice nor one inside a called formula can create items on Beads. Existing
+choice owners continue to expose their records and accept checked decisions
+and explicit reopens. A missing owner or an ordinary issue cannot acquire
+a choice through this recovery path.
+
+A choice pour keeps the root's `choice` and each calling step's own choice;
+each `whenChoice` stays on its actual step. Bind `choiceNeeds` to the exact
+tracker IDs of that instance's declared prerequisites. Show and list return
+these records and `choiceRecords`. The read path computes eligibility beside
+the stored item, preserving the item's ETag. `record-choice` takes `id`, the
+observed `basis`, and either `outcome` or `reopen`. Reject an unknown outcome,
+incomplete preparation, stale basis or an attempted replacement. A repeated
+selection is idempotent. Explicit reopening resets preparation and conditional
+work in the same run; changing a prerequisite invalidates old selections.
+
+Keep an opaque `revision` with relevant writes, independent of timestamps,
+from before the first outcome. Include each verification source's revision
+as well as its value in the basis. A value round trip or a quick reopen and
+close must not restore an old token. Read external prerequisite records by
+ID too, holding each ID whole; another item returned for it is missing. Read
+and write must use the same dependency closure, including a foreign calling
+step's own child needs and guard. Its independent siblings are excluded from
+the consumer's run ETag. Carry choice
+prerequisites and scoped verification sources into live dependency-cycle checks.
+Pour preflight checks the entire flattened graph, including dependencies across
+call scopes and waits inherited from enclosing conditional calls. Reopening an aggregate does
+not reset its independent children; only actual consumers are redone. The
+conformance scenario checks a revision before any outcome has been recorded.
+
+Close, ready and aggregate completion must respect choices at every enclosing
+call. Only selected branches count toward completion; inactive items remain
+open. Ordinary needs still hold. Reopen affected downstream work when a basis
+changes, including changes to external prerequisites consumed by other runs.
+Propagate each actual reopening or choice withdrawal to its own consumers,
+until no further state changes. Dependency additions and verification-source
+closes participate too. Native edge retries that change nothing advance no
+revision, including alternative dependency spellings. An interrupted repair
+replays its intended frontier once per attempt, including items already opened
+by the first attempt, so downstream runs cannot be skipped. Explicit needs must
+close even when another choice leaves their step unselected; only implicit
+aggregate obligations may exclude inactive branches. A close reports only items
+it still knows to be closed after invalidation, and reports its own reopened
+target as blocked rather than completed. Jira error responses never publish
+closure IDs from a snapshot taken before repair. Those IDs drive witness events;
+an acknowledged transition is insufficient to certify final closure. A failed
+post-write read exposes no stale current item, and its message still names the
+accepted effect, including a close whose comment failed or a removed parent.
+
+Jira's existing recent-write journal records confirmed dependency additions
+and removals. Search and receipts are hints. If they disagree at an endpoint
+actually reached during invalidation, an exact native read settles its links.
+This excludes a removed edge still in search while preserving one another
+client restored. Other endpoints and unrelated runs are not hydrated just to
+reconcile the journal. Retrying removal records observed absence even when no
+native link remains to delete.
+
+Beads checks the native relationship type, removes the requested blocking
+edges and applies a combined parent change in one batch. If the parent is
+refused or another writer has replaced a blocking edge with a different
+relationship, the batch rolls back. An unrelated dependency stays intact.
+Direct and forwarded dependency additions take the same workspace lock.
+Each Jira dependency request publishes its proposed edge on the waiting issue
+before the last cycle check and the native write. Other dotdiw clients can see
+it across workspaces. Before a native POST starts, a failed read releases the
+proposal. Settlement is recorded separately from deletion of the proposal.
+A late PUT cannot override that settlement, and a failed cleanup can be retried.
+The originating home recovers stopped cleanup even after its intent was deleted.
+Known completed requests remove the intent, projection, settlement and lease.
+An unknown reservation PUT retains its cancellation barrier until Jira shows
+that publication; a stopped process alone cannot establish its outcome.
+The originating home can retire a stopped attempt only when its durable
+record proves no POST began. Once submitted, a timeout leaves the reservation
+in place, since the request can still finish on Jira. Such an uncertain request
+can require manual reconciliation after its server outcome has been established.
+
+An incomplete Jira value group contributes neither values nor
+revision entries; both readers use the same set of complete writes.
+A refused update must preserve its revision; adding an existing dependency
+must not advance one. Already-absent dependency removals change neither timestamp nor revision.
+All three adapters preserve the revision when the supplied fields and dependencies
+already have their requested values. Jira commits field edits with their revision.
+A static verification instruction needs no lookup of step values. Instructions with
+placeholders share one source record for all slots on the same step.
+
+Beads holds its workspace graph lock while checking and writing a new dependency
+or parent and while reading and removing blocking dependencies. A second removal
+reads the edge under that lock. A committed removal triggers choice repair even
+if its revision write or the subsequent read-back fails. Acknowledged field
+edits also repair choices after a failed read-back. Retrying an unchanged relevant
+edit finishes stale repair while preserving a valid current choice. A mixed edit batches supported fields and structural changes.
+Jira advertises a proposed child on its destination before the final cycle check.
+Every in-flight move has its own reservation. Jira commits the acknowledgement
+with the parent field. The next move of that child from the originating dotdiw
+home can settle an abandoned attempt, including a move to a different parent.
+A completed move retires the former parent's reservation. Every parent value
+sent to a transition takes the same reservation, including an explicitly supplied
+current parent. A durable phase records when a parent request is submitted.
+A timed-out request keeps its reservation until Jira exposes that exact write's
+acknowledgement. A detach or a move elsewhere cannot retire the unknown write.
+A separate cancellation property prevents a late reservation PUT from restoring
+a proposal abandoned before submission.
+Jira also acknowledges a duplicate link with HTTP 201. A link's native ID
+identifies its addition in the revision. Every visible incoming blocking link
+contributes its ID before any proposal metadata is published. The ID is recorded
+durably before the add completes. An acknowledged add with an empty read-back
+fails and retires the pre-request basis; it cannot claim a recorded addition. Concurrent duplicate
+requests contribute the same ID. Removing a genuinely added link through
+another Jira client cannot restore the earlier basis. A retry of an existing
+native link checks the committed graph, so a pending reverse proposal does
+not refuse that valid link.
+An earlier selection remains accepted only when its existing basis already
+identifies the current native links. Equal endpoint fields cannot prove that
+an unrecorded native link was the one the worker saw. Upgrade never writes a
+receipt certifying a replacement basis. Pending and conflicting legacy choices
+keep their blocking behavior through a read projection. A fresh outcome cannot
+bypass either state, even after a prerequisite edit. On observing a stale
+legacy decision, the adapter records a withdrawal even when all work is open.
+It reopens completed or in-progress work for that decision. A blocked branch
+is already unfinished. A workflow or permission refusal skips the affected
+issue and lets the reader see its actual status. Recording a withdrawal needs
+write permission. A read-only account can still inspect the run.
+A selected step reopened with a still-valid choice reopens its aggregate too.
+
+A legacy attempt on an older basis stops holding the run once a later decision
+on revised evidence has been published. Reading a repaired child reapplies the
+parent's current choice records, including an unsuperseded pending decision.
+Repair reaching a dependent run checks that run's own withdrawal before moving
+its work. The withdrawal keeps the affected item IDs until propagation succeeds,
+so a retry can reach a dependent even after the original run has reopened.
+If Jira denies a downstream withdrawal, the read still succeeds. A later read
+of the source retries that withdrawal before marking propagation complete.
+
+During selection, explicit reopening and migration, each native reopen registers a ticket on the target and
+acknowledges it in the transition itself. A worker selecting a fresh outcome
+waits for an outstanding transition. After a lost response, the recorded
+acknowledgement allows selection to resume. An unconfirmed submitted
+transition can still reach Jira after a gateway 503, so its ticket continues to hold the choice until Jira acknowledges that write.
+Once Jira acknowledges a reopen, selection can proceed even if the user lacks
+permission to delete the settled repair ticket. A failed ticket registration never submits a transition. Its originating home
+releases the local lock and recognizes a late registration by its origin ID.
+
+A proposed dependency leaves the evidence revision intact. The adapter marks
+the submission phase before sending the native link request. If the edge is
+absent while that request remains unresolved, its input and affected choice
+report `evidencePending`. A saved outcome stays in history. Readiness,
+completion and selection wait, including a repeated selection and the
+read-back after publishing a new one. A new outcome stays pending until its writer
+registers the write on its inputs and confirms the outcome on the choice owner.
+The selecting account needs permission to write issue properties on those inputs,
+including prerequisites in another run.
+A choice writer registers on the affected inputs before it checks pending
+dependency proposals. If the dependency writer cannot read the owner of an active registration, it waits. A later confirmed choice on a different basis supersedes a stopped admission on an older revision. A dependency writer publishes its proposed edge before
+checking those registrations. If they overlap, the refused operation can be
+retried. A successful choice has a durable authorization on its owner. A
+staged choice that returned choice-waiting still requires a worker retry after
+the proposal settles. The proposal stores the edge in a fixed-size record.
+Jira records settlement on the input before collecting its registration. If
+settlement was interrupted, a reader with access to both issues can finish it
+from the durable admission. A dependency writer can then proceed with access
+to the input alone. Retries of a completed selection preserve work already closed.
+When two workers publish on the same basis, both callers receive the shared
+outcome if they agree. If they disagree, both receive `choice-conflicted`.
+A choice retry can clean
+up a stopped preflight, including an intent whose acknowledgement was lost.
+An independent confirmed edit to a prerequisite still invalidates the basis. After Jira
+closes the last step and its aggregates, the adapter checks their required
+choices and each item's last observed status before returning closure witnesses.
+Ready, run eligibility and close check required calls and explicitly required
+roots and conditional steps, including the choices authorizing their prerequisites.
+A Jira run listing can supply those external evidence records in choiceContext.
+Its unfiltered whole-run listing returns the root in `runRoot`, including on
+runs without choices. Jira confirms the collected versions of the members and
+their choice evidence, and reads the root again. If a version changes, dotdiw
+retries the listing once. A missing root or a second change fails the read.
+A Jira pour records the original step keys on its root. A fresh checkout can
+read the steps and their claims by key while Jira search catches up. The flat
+root records its original step count when created. Until every original key is
+published, a complete listing reports the unfinished pour. A complete
+listing checks that the issue named as guard is a guard belonging to that run.
+A migrated root retains its native task type and owns the calls added to it.
+A step that also owns a run uses its own issue key for those calls. An open required call holds that step in ReadRun, ReadyItems and CloseItem even while search omits the call. When an
+issue requires a particular calling step, independent sibling calls stay
+outside that lookup. Before treating a plain upstream step as unrelated to a required call, Jira reads the issue by key. A matching role digest or stale search result cannot establish its current role.
+A legacy root that knows a member's key still requires the exact issue to name the same run. Before certifying closure, guarded roots and task-owned runs check their ordinary active members by recorded membership. Local checks a task's own open audits in Ready even in a workspace containing only ordinary formulas. Native Beads reports task ownership from its members’ run IDs so ReadRun can make the same check. A closed review step still requires the approval it depended on. The basis includes the identity and revision of each active required member. Adding and finishing an inspection between reads invalidates an outstanding token, including before the first vote. The worker can select again using the revised basis.
+A disagreement between the root and a member about its role holds dependent
+work until their records agree. An empty optional `calls` value is omitted.
+
+During `tracker migrate` recovery, `--deleted` identifies the missing target
+keys. A target advertising `replacesDeletedMembers` accepts those keys in
+`CreateItem.replacesDeletedIds`. Jira publishes the new member and retires the
+deleted keys in one update to the root, which makes the replacement visible
+across checkouts. A strict replacement requires recorded membership on that
+root. Migration sets `replaceRecordedOnly` because a stopped creation may
+have received a key before publishing its membership. A replacement can
+reconcile an earlier checkout's matching local receipt for that key. The
+replacement never suppresses current issue or search evidence or an original
+role on the root. An unconfirmed marker from an older writer cannot retire
+a call when its issue becomes unreadable. Repeating `tracker migrate` with
+`--deleted OLD` lets Jira confirm a prior-format replacement against the old
+membership, the live mapped replacement, and the operator's deletion report.
+For a replacement chain, confirm every previously unconfirmed deleted key with `--deleted`. Jira verifies the path through the live mapped issue and stops there. A restored predecessor that belongs to the run appears in its complete inventory again. If Jira returns 403 or 404 for a previously replaced member, a full run listing fails and names the run and that issue. This can happen after a genuine deletion. ReadRun then has no ETag to issue, and CompareWhatWasRead cannot confirm a prior token. A parent-filtered listing still shows visible children. Replacing a caller also maps the enclosing call recorded on a child's receipt.
+A recent edit in the original checkout cannot put the retired key back into the run.
+
+Migration compares the native IDs of the destination parent and Blocks prerequisites when deciding which edges to add, keep or remove. It reads the resulting relationships again before settling the copy. A resumed Jira allocation uses the parent, owner and caller identified on its original receipt. Both CreateItem and formula pour record the nested member's caller by native ID. ShowItem resolves its current key from the Blocks link after a rename.
+
+When the operator confirms deletion of a member, migration supplies its saved native ID with the last reported key. Jira matches the earlier membership role by that ID and records which allocation replaced it. A full listing resolves each generation by native ID and returns each live member once under its current key. The run ETag covers them all, including when one acquires another member's former key.
+
+Restoration can leave multiple members with the same step ID in one call. Each retains its own claim. If their recorded values for a verification slot disagree, the placeholder stays open. Equal recorded values can fill the slot. Closing a member leaves its value in this comparison.
+
+An exact source issue read can reveal run ownership that Jira search omitted, even after the move settled the target copy. Newly discovered work moves with its claims while the settled copy keeps its target edits.
+Migration reads each visible run owner's complete inventory before writing
+to the destination. A recorded member omitted by project search is copied
+with its claim. An unfinished inventory stops the move before any copy.
+A resumed move can omit an unavailable ordinary member whose target copy it
+already recorded and whose removal the operator confirmed with `--source-gone`.
+A completed pour can migrate after its released guard has been removed.
+Migration resolves a listed guard by key. A guard repurposed as a task moves with its own members and their claims. The actual guard state takes precedence over the search row. An open guard still holds the move. Local storage derives task ownership from
+recorded run membership, including for roots copied as ordinary tasks.
+
+A complete run listing repeats its membership query, including steps added after the pour. If search or the reading home’s journal explicitly names a run member, its exact issue must be readable. A complete read also requires the guard named by the root. Its failure names the guard. An unavailable issue mentioned solely by an old parent hint is omitted for both 403 and 404. Reordering Jira labels or dependency links leaves the version unchanged. ReadRun resolves claims and verification
+instructions with the root from that listing. Showing a current or historical
+Jira item and listing its children by parent both return the visible children.
+The parent listing uses the parent query and recent writes in that scope, then confirms each child’s visibility and current parent by key. It includes withdrawals already observed by this home. A recorded run identity takes precedence over older journal entries that only named the native parent. Ready checks the current ownership of apparently independent tasks in batches, including when both a new member and the ownership change are missing from search. For dependent work it checks the branch’s own dependencies alongside the evidence for its choice. Close confirms the evidence before transitioning delivery. For a run owner or a run member, Jira checks children named by parent search or the workspace’s recent writes against their exact issue records before a Done transition and on a repeat close. A closed delivery step still waits on a new sign-off. A recent confirmed create also holds closure when search omits the child and an exact read returns 403 or 404, even if the child belongs to another run. A sign-off moved between two required steps holds its exact parent. A fresh checkout also reads the destination's recorded child IDs, so a move from outside the run is visible during search lag. An inactive alternative placed under delivery holds delivery only if there is also an explicit dependency. When the issue is hidden, the run’s recorded role can still establish that exclusion. An unavailable child still named by search holds the close even when search says Done. In scoped evidence, `nativeChildren` carries additional native child IDs. A full run ETag covers native child IDs on every poured member, including inactive alternatives. A claim using a token from before a sign-off was attached fails its comparison. The existing selection still applies when its own evidence is unchanged. The item ETag stays comparable across show, list and ready. An open sign-off holds the delivery, its aggregate, and a downstream choice that requires that aggregate, even when Jira already marks delivery Done. A child moved elsewhere releases its former parent unless it independently remains required there. The batched ready check recognizes legacy runRoot owners. A dependency on one call excludes the retired predecessors of independent sibling calls. A member’s exact state takes precedence over stale search results in either direction. RecordChoice confirms the evidence before it records a pending vote or acknowledges a retry. A downstream check also searches the excluded upstream branches for a moved sign-off and uses the exact parent. An unreadable sign-off holds its destination while a submitted move awaits confirmation. A later move retires the earlier destination ticket even if its acknowledgement arrives late. A standalone parent can start work while a native child is open, including when another run requires that parent. Closing the parent checks the child's own branch.
+
+Jira reconciles a sign-off's exact parent across active and inactive branches before checking closure or comparing a run ETag. Show and parent listings use the same destination receipts on standalone tasks. A successful parent edit or transition publishes its acknowledgement before read-back. A refusal of the parent-changing request releases its proposed destination even if the child is now unreadable. A later failure editing another field retains the acknowledged move. A standalone parent can resolve an older child-only receipt through an original or later-added role on the child’s run. A downstream dependency on a single step (including an unconditional step in an ordinary formula) or its whole run uses the other branches’ indexed children and move receipts to find a moved sign-off. A direct close of an ordinary step checks the same sibling scope. Jira checks current parent fields even for formula members still indexed under their original run or call. The exact parent determines whether that sign-off is required.
+
+Jira looks up recorded members' current parents in batches. For an omitted or renamed key, it requests `fields=parent` on the original key. This includes previously replaced issues that could have been restored as sign-offs. A 403 or 404 can hide a live issue. If the current parent of a member or predecessor remains unknown, approval and closure wait for evidence that resolves it. This can also hold work after a genuine deletion. A historical replacement receipt alone cannot establish its current state. A renamed sign-off is checked under its current key. The reading home retains the last exact parent of a renamed sign-off across retries and later commands. It still holds the parent when both keys become unreadable and ordinary search hints expire. Showing an item, listing its parent, reading a run or checking closure saves the first exact parent in the reading checkout. A confirmed rename of the parent preserves the relationship. Parent listings capture the checkout journal before requesting their parent from Jira. Each exact read records a new observation, including one that confirms the same parent. A parent-only projection has an unknown update time. When overlapping reads disagree and their timestamps cannot order the move, the checkout keeps both possible parents across retries. Work requiring either waits until a subsequent exact read of that child settles its parent. When Jira supplies only a parent key, the adapter verifies its current native ID by exact lookup. An unavailable identity remains an unresolved relationship across journal rewrites. The adapter rereads the child by identity. To infer the parent ID from a key, the adapter must see the same native parent ID before and after that child read. The child read that establishes the relationship supplies its timestamp. A child projection without an update time leaves the confirmation undated. An older attached receipt whose timestamp source is unknown also remains undated. If the child recheck names a different parent by key alone, the previously observed holder and the holder returned by the new lookup remain candidates. Before publishing an inferred parent ID, the checkout also checks for other holders it observed during verification, even when the key has returned to its initial holder. An exact parent ID on one child is also a possible holder for an unresolved sibling using that key, in either read order. An exact lookup of the parent key records its holder even if the child has since detached. If a child recheck cannot confirm a key-only parent, the holders known at the start and those found during the lookup remain possible parents. A native parent ID returned directly during a disputed child recheck also identifies a possible parent for other sign-offs. When reads overlap, the checkout retains each holder whose observation it cannot order. A subsequent lookup can settle the key's current holder. A parent lookup that returns a renamed issue keeps its numeric ID as a possible parent under the former key. Confirming the attachment still requires evidence from the child. If a child's key now resolves to another issue, the checkout retains that issue's identity before looking up the original child by ID. Exact lookups and bulk rows also retain any explicit parent key and numeric ID as a possible holder for sign-offs that name that key. A bulk row identifies the issue and parent it reports even when the requested key remains unreadable. Only an individually resolved key can establish which request a renamed row answers. A verified former key on a listed issue or in an older journal connects unresolved sign-offs to that issue’s native ID. Key-only aliases still require independent verification. When closing a leaf or refreshing a recently written issue in a project listing, the checkout also retains the parent identity present in the exact issue response. A historical sign-off holds each possible parent by native ID through renames. These candidates do not authenticate the historical child or its original parent. Recovery still requires the historical evidence for that receipt. Authenticating the child transfers the unresolved historical parent key and the receipt’s possible parent IDs to that child while its current parent remains unverified. A later confirmed attachment or detachment settles the hold. Exact issue reads while refreshing project listings retain both the issue and parent identities, including when a redirect excludes the row from the result. Close retains those identities from its confirmation reads as well. A full response with an older revision for the same native issue cannot publish a superseded holder after a newer observation. When an older journal records a verified former spelling, a read that begins with it keeps that possible holder through a concurrent key reassignment. When two observations of a child disagree and their revisions cannot be ordered, a directly reported native parent ID remains available to unresolved siblings. Older journals can hold this identity only in another child's conflict. Reading them recovers those candidates before fresh observations can clear the conflict. An unresolved child's hold continues until its own relationship is verified. The first read of an older journal joins unresolved child keys with their recorded holders before deciding whether work can close. Older journals recorded arrival order alone. When they name multiple holders for a disputed key, each remains a candidate until a fresh observation establishes the current holder. Rejecting an older child revision preserves the newer holder evidence. Every candidate stays held until a fresh child read settles the relationship. The resulting conflict has no timestamp, including when an older journal dated it from the first read. A fresh exact child observation settles the relationship. A parent listing can share those lookups across children. If the final lookup fails or shows reassignment, directly observed parent IDs on the children remain valid and inferred IDs for that key stay disputed. An unresolved relationship retains any later verified ID of its possible parent through renames. When another issue occupies a disputed child’s key, listing and closure check both the occupant and the recorded child by native ID in the same request. Both possible parents follow their recorded native IDs through renames and key reuse. If the disputed child is unavailable by key, the adapter reads its recorded native ID and verifies the returned ID before settling its current parent. Agreement from an older in-flight read cannot date a newer parent-only observation. A reused parent key holds children only when its currently verified native ID matches their recorded parent ID. A receipt inherited from a key-only journal continues to hold its parent until the historical identity is verified. Jira's native issue ID identifies the child across renames, so an unrelated issue that acquires a former key has its own parent and membership. If the key changes during a parent listing, the adapter confirms the child under the new key and checks its project and parent. After successive renames, all former keys refer to the last verified key and parent. A confirmed move or detachment releases the former parent even if Jira search still lists the child there. An open renamed child is reported under its current key, and a confirmed closed child satisfies that parent check. Parent views return each visible child once under its current key. Filtering by parent and run uses the requested run's membership even when the parent belongs to another run, and consults the checkout journal when search omits a child's owning run. The first filtered listing resolves receipt keys and uses confirmed membership, including an empty run, before loading a child's full issue. Parent listings save their exact observations in one journal update. A failed identity lookup on a potentially matching issue fails the filtered listing, even if search still describes an unrelated former occupant. Only a full source migration inventory with `migrationInventory=true` can use `sourceGoneIds` to omit an unavailable member.
+
+An exact read in a project or run listing saves the relationship between the child and its parent. A delayed response can supply a missing ID for a sign-off already waiting on that key. Its older revision cannot move a child back to its former parent. The checkout verifies the returned project before saving a scoped observation.
+
+Exact listing reads that contain only a parent key verify its native identity and retain the relationship across renames.
+
+If an already-closed issue changes key before its reason comment, Jira checks its children under the new key before writing the comment.
+
+Close addresses the Jira transition, revision and reason comment by the native ID it checked. Immediately before submitting the transition, the adapter reads that ID to check the current project and key. The check and the transition are separate Jira requests. A move out of the project seen by the check stops the close. A rename, changed dependency evidence or loss of the checked native parent ID during workflow lookup triggers a fresh blocker check before Done. Updates to unrelated Jira app properties leave the close eligible. The checkout retains native parent identities from this read. Automatic closure uses the parent ID when Jira includes it on the child. When the child has no native parent ID or its parent identifies a different issue, the stored run's candidate owner must attest the child's membership before automatic closure. A former run key can redirect to the verified native parent when its inventory names the child. For nested work, each attempt to close a caller through a native Blocks link checks that the caller still has that link. A reused key in the stored within field cannot authorize a second closure. If Jira reassigns the issue key, the confirmation follows the original ID and reports its current key. Automatic closure of a calling step or root verifies its native ID as well.
+
+Jira records the run owner’s native ID on newly poured steps and guards and on items created in a run. Reading by step resolves the owner and verifies that the run lists that step before returning an ETag. A renamed choice run lists its own guard and steps under the current run key. Adding a matching native parent filter keeps the same matching steps. For older issues, the adapter uses the available owner, membership and native parent evidence to resolve a former key. A read that cannot verify membership fails without a run ETag.
+
+
+An older checkout can retain a sign-off under a single key with no native issue ID. The current occupant of that key may be a different issue. To recover that receipt, obtain a trusted historical Jira issue export from when the sign-off belonged to the recorded parent. It must include the child's `id`, `self`, `key` and `fields.parent.key`. Include `fields.parent.id` when the receipt records it. The receipt keeps its original observation time across journal rewrites. The adapter checks the issue’s creation date in both the export and the live response when supplied. At least one must supply it. An issue created after the receipt cannot be its historical child. When the export includes a Jira changelog, recovery checks which key the issue held at the receipt time. Recovery accounts for the most-recent window of an expanded changelog and the oldest-first pages of the issue changelog endpoint. A partial page must establish the key at the receipt time, including any changes sharing that timestamp. A new archive binding needs evidence of the issue’s key at the receipt instant, even if the archived and current spellings agree. A live issue unchanged since the receipt, a snapshot at that instant, or a verified history covering it can establish the binding. An archive preceding a loss and later return of the key cannot establish ownership during the gap. An operator with an audit record can confirm the original ID if the archive leaves that date uncertain. If the live issue under that numeric ID already held a different key at its last update on or before the receipt date, recovery refuses the binding. A contradictory key change or a page that cannot establish that key leaves the receipt available for recovery with better evidence. Run the installed adapter from the affected checkout with the saved export.
+
+```sh
+python3 ~/.dotdiw/trackers/jira.py recover-parent /path/to/historical-issue.json
+```
+
+An operator who has confirmed the original numeric ID from a historical audit record can supply it directly. Give the site, the child and parent keys on the receipt, your operator identity and a durable reference to the audit record. The checkout saves the original confirmation with the binding. Use this form if an earlier adapter already replaced the original receipt time with a journal rewrite time.
+
+```sh
+python3 ~/.dotdiw/trackers/jira.py recover-parent --site https://team.atlassian.net --original-id 10019 --receipt DEMO-8 DEMO-2 \
+  --confirmed-by operator-17 --audit-ref AUD-473
+```
+
+Both forms match the historical site, child key and parent to the receipt and read the original issue by numeric ID. Every successful retry reads the bound numeric ID again and saves its current parent. A later retry preserves the identity and audit reference of the original confirmer. An unknown historical parent ID stays unknown until historical evidence supplies it. A still-open child under the recorded parent continues to block it. Use the adapter file from the installed package if it lives elsewhere. If the historical identity or the live issue cannot be verified, the receipt continues to hold its parent.
+
+Beads enforces native close checks on each target. Dotdiw only forwards force when the worker supplies it. Beads 1.3.4 can refuse a parent while an unselected child remains open, even after the selected work is complete. In a mixed batch, a refusal leaves a failing exit status while independent later targets can still close with their own reasons. Each target sees prerequisites already closed earlier in that batch. A live waits-for names the spawner in the CLI and in the operation’s blockedBy list.
+
+Local and Beads use the same scope. An open sign-off on a completed step keeps its run open. Adding that sign-off changes the run ETag, and the sign-off keeps its own membership. On Jira, an unselected child keeps its branch condition even when moved beneath an ordinary run.
+A nested step needs a readable caller before Jira can close it, even when the
+step has no explicit prerequisites.
+Missing choice evidence on a historical item suspends its authorization.
+Jira records the identities of calls and verification sources on the poured root.
+A missing required call holds its consumers. An older run whose missing member has
+no recoverable role also holds its consumers. A known inactive sibling can be archived.
+A completed upstream decision must still match its own inputs to satisfy an explicit
+dependency. Jira follows native dependency links across projects for this check.
+Local, Beads and Jira follow choice holds through completed handoffs. A required
+wrapper must have completed its active ordinary steps and calls, and their dependencies must still
+authorize the work. Open alternatives excluded by a filled choice do not hold its
+caller. A consumer's run ETag includes the external evidence it relies on.
+For a consumer read, Jira resolves the foreign choices before loading their
+selected branches. It can use the step roles on older issues to skip an
+inaccessible alternative. A returned issue key must match the requested
+dependency for the issue to satisfy it in ReadRun, ready or close. An external call keeps its native dependency IDs. Its
+`inactiveCallNeeds` list identifies children omitted from this read because the
+call selected another branch. An explicit dependency elsewhere still applies.
+A missing or forbidden required member holds its run, including siblings of
+the enclosing call. Independent items remain available in the project queue.
+A wrapper from an older Jira writer can lack a complete inventory of calls.
+Its surviving issues cannot prove that every required call still exists.
+Such a wrapper reports `unverifiedMembership` and cannot satisfy a consumer.
+A direct dependency on an intact sibling call uses that call's own membership.
+Jira keeps each verified conditional role on an older root that already names
+the member. A subsequent reader can use it even when search hides the issue.
+If the role was never recorded and the issue is already hidden, its role
+remains unknown and work that depends on it waits. A known inactive
+alternative may be archived. Its selected sibling can still close. An
+explicit inventory of the run reports the missing issue. A missing root holds its
+surviving steps before any closing transition. The choice basis also
+includes the identities and revisions of prerequisites reached through calls in
+ordinary wrappers. Comparing decisions written on different machines uses the
+recorded authorizations. When the old basis leaves two upstream authorizations
+indistinguishable, the worker needs a fresh decision. An earlier signed
+wrapper decision can cover its verified calls and their poured children. An
+independent prerequisite added behind one of those calls requires a new choice.
+Migration checks a chain against its original votes, then binds each decision
+to its verified work, starting with the upstream decision. A first field edit
+through dotdiw after upgrade cannot bind an older vote to that edit. For an
+older vote that omitted a field, a direct Jira edit before the first upgraded
+observation can be indistinguishable from the field the worker saw, when Jira
+supplies the same revision evidence. An observed change to
+a native summary or blocking link retires the vote even if the original
+value returns. A project can record this observation on a foreign prerequisite.
+A reader that lacks Jira write permission keeps the withdrawal in its dotdiw
+home and publishes it when permission allows. Until publication, an independent
+home has only the evidence visible in Jira.
+A scoped Jira read records the evidence for an outstanding choice token.
+A later observation of changed work retires that token, including while a
+worker is publishing a vote, after reopening, and while replacing a stale
+vote. This also applies to a token issued before the observation history
+began. When a read-only home publishes a delayed observation, the next read
+checks the stored vote against all published observations, including a shorter independent
+history. Ready and a refused ordinary close also record the evidence they evaluated. A selection
+from an older writer can keep its verified basis when observation resumes on unchanged work.
+Earlier Jira writers signed only the observations at the greatest depth.
+When two different observations share a depth, a vote signed with the old
+digest needs a fresh selection on upgrade. The stored token cannot establish
+whether an independent shorter history reached the worker before approval.
+This includes votes submitted after both clients synchronized. A linear
+history keeps its existing migration rules, and a vote already signed over
+the complete history remains valid on unchanged work.
+A hidden prerequisite or missing enclosing call holds the
+choice. People who can read the root can still show it and its visible children.
+Restoring access to unchanged work restores eligibility. An editor can finish
+a migration whose receipt a read-only user could not publish.
+
+The worker's submitted token stays in `ChoiceRecord.basis`. A migration
+can add `verifiedBasis` for work it authenticated. A withdrawn vote
+carries `retired: true`. An unresolved historical publication or conflict
+carries `requiresReopen: true` until a worker explicitly reopens the choice.
+
+Beads saves its initial native inventory before fetching exact issue records.
+A retry uses that inventory and the complete saved revision map. A changed
+issue cannot authenticate a historical vote against its new contents.
+Acknowledgement followed by an unavailable issue read retains the lease for
+retry. A successful read can identify the native link or establish its
+absence. An identified link contributes the same ID before and after its
+receipt is saved, including a duplicate link already checked by a worker.
+Recovery retains the Jira site and issue when upgrading a lease, so a second
+interruption can be retried from the originating home.
+A field edit publishes one revision with the edit. Its later repair preserves a
+valid selection made against those already-visible fields.
+Post-write cycle reports use committed relationships. Pending proposals participate
+only in admission. Each discovered child is checked against its exact parent.
+Parent recovery files include the normalized Jira site and the child key.
+If a native writer
+introduces a cycle, dotdiw reports the existing link ID, preserves the link and
+repairs stale choices. The same applies on retry. A caller can use an explicit
+dependency removal to resolve the conflict.
+Each Jira link removal records the native link ID before deleting it. That receipt
+retires a choice basis only once the link is gone.
+
+Jira submits an assignee with the other editable fields. A workflow transition
+receives the explicitly requested fields its screen accepts, including supplied
+values that already match the issue. Remaining fields go in the following
+edit. A required parent travels in the transition even when the request also
+removes dependencies. An edge that makes this parent unsafe is removed first,
+and the graph is checked again. A later failure identifies those saved removals.
+When the transition's parent is optional, an unsafe parent and all dependency
+removals wait until the transition succeeds. Unrelated removals always follow it. Both paths report an unknown assignee
+as `assignee-not-found`. If Jira
+keeps a required parent after accepting a revision, stale choices reopen.
+If a later write fails, the response identifies the
+issue and reports its current state when Jira can read it.
+
+An existing decision from the original format keeps its outcome when its
+recorded inputs still match. A new read supplies the current versioned
+basis for the next write. On first access to an older Beads workspace,
+dotdiw captures native issue revisions under the store in
+`.beads/dotdiw-legacy-choice-revisions.json`. The first upgrade of choices
+that depend on calls records their verified work in
+`.beads/dotdiw-choice-work-bases.json`. Keep both files with the store. A run omitted from one Beads listing can
+be migrated when it becomes visible. Local reports a busy store if the first
+upgrade read times out on a writer. Retry after the writer finishes.
+A changed native revision retires the earlier decision, even if the fields
+return to their previous values. Jira identifies legacy claim groups in the
+issue properties. Local uses the revision recorded on subsequent writes.
+Keep different runs and independent calls separate. Never infer that
+verification was performed from a stored outcome.
+
+Local commits the state change atomically. Beads and Jira append a unique
+pending choice record before resetting work, publish that same record only
+afterward, and read it back. Pending writes enable no branch; a retry resumes
+the existing record. Concurrent incompatible published outcomes for one basis
+are conflicted, enabling nothing until an explicit reopening. Jira reads the
+run's recorded member IDs directly to hold these rules across search lag.
+Publish members as each create succeeds. A scoped read also discovers members by immutable run metadata and the recent-write journal. This covers interrupted pours and later additions, including members that have moved under a different parent. A consumer checks later calls on its prerequisite run before choosing or closing. For both ordinary and choice runs, CreateItem obtains a Jira issue key and writes its scope on the root before attaching the issue to the run. If that publication fails, the response names the created issue in `madeId`. A consumer that can see the root entry before the issue metadata arrives holds the decision. A complete listing names the run and issue when the two records disagree or a recorded caller is inaccessible. A reader that verifies an older member also records its scope. If the reader cannot write to the root, its dotdiw home keeps that evidence for later reads. Execution can exclude an unavailable child of a confirmed inactive call, while a complete run listing still requires that child. Scoped lists retain the shared parent-key
+normalization, open-first order and limit. Ordinary list and ready records
+include the same revision as show, including after the recent-write cache expires.
+Jira uses search metadata to discover consumers and hydrates only reached
+choice runs. An ordinary edit does not fetch an unreadable ordinary dependent
+just to find out whether it has a choice. If a confirmed edit is followed by a
+failure invalidating required choice work, the failure names the saved issue
+and includes its confirmed record.
+The shared conformance scenario now has twelve checks: the twelfth exercises
+choices, or verifies that an adapter without the capability refuses the operation.
 
 ## Shipping it
 
@@ -489,7 +962,7 @@ A tracker ships as a package.
 - **The place.** A package installs the file under `share/dotdiw/trackers/`.
   A copy in your home directory overrides it while you try a change, and
   copying the file to `~/.dotdiw/trackers/` works with no package at all.
-- **The proof.** Compatible means `dotdiw tracker check` passes eleven of eleven.
+- **The proof.** Compatible means `dotdiw tracker check` passes twelve of twelve.
   There is no central list of trackers to join. Run the check by path in your
   CI.
 - **The interface.** `info.interface` in the table holds the number of the

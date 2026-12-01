@@ -1,0 +1,185 @@
+Formula choices -- review fixes -- 2026-11-25
+
+Reviewed base: 97aecff7bd6749773c7a0009f5830c7fd809702c (formula-choices).
+This record covers the subsequent working-tree fixes, not the historical
+full-suite and mutation proof recorded in formula-choices.txt.
+
+Findings and regressions
+
+1. Native Beads auto-claim bypassed choice eligibility. Refuse close options
+   that select or suggest a next item while open choice-gated work exists.
+   Nothing closes or starts on that refused command. Close without the option,
+   select the checked outcome and use dotdiw's choice-aware ready instead.
+   Regression: BeadsFormulaChoices.test_review_auto_claim_never_starts_a_step_held_by_a_choice.
+
+2. Beads pass-through reopens and updates bypassed choice invalidation.
+   Advance relevant revisions, read back the forwarded changes and reopen
+   their affected conditional work and ancestors. Relevant updates and
+   completions share one revision policy, while status-only recovery remains
+   read-free. Cover both reopen and update --status open. Ordinary unrelated
+   forwarding retains its behavior.
+   Regression: BeadsFormulaChoices.test_review_forwarded_preparation_reopens_its_completed_work.
+
+3. Reset traversal treated an aggregate's synthetic child dependency as
+   permission to descend into all of its children. Track upward invalidation
+   separately from calls whose descendants actually consume changed work.
+   Local, Beads and Jira retain the completed sibling and its exact basis
+   when the other nested call is selected or explicitly reopened.
+   Regression: ChoiceScenario.test_review_nested_siblings_keep_their_completed_work_and_basis.
+
+4. A basis used timestamps and current verification values without a durable
+   revision before the first outcome. Bind write receipts in prerequisite
+   snapshots and verification-input candidates. Local stores a receipt in the
+   same transaction. Beads records relevant updates and eligible open-item
+   closes; guards and already-closed items are excluded, and its batch status
+   recovery remains read-free. Jira combines an update receipt with immutable
+   claim-write property IDs, preserving concurrent value-write atomicity
+   without another request. Rejected assignments create no revision receipt.
+   Existing Local choice stores acquire the column on the first write, not
+   on a read. Failed remote writes may conservatively retire a basis.
+   Regressions: FormulaChoices.test_review_reopening_before_the_first_selection_changes_a_frozen_clock_basis
+   (new and pre-revision schemas),
+   BeadsFormulaChoices.test_review_status_round_trip_changes_a_basis_with_a_frozen_tracker_clock
+   (canonical and forwarded writes, clock frozen before the first selection),
+   and ChoiceScenario.test_review_verification_value_round_trip_never_restores_an_unselected_basis
+   (all three adapters, verification input outside choice.needs).
+
+5. ReadRun built the choice from only the requested run's members. Read its
+   ordinary prerequisite closure by ID too, using the same records as the
+   write. Jira also fetches dependencies by ID on global ready, so search
+   results cannot omit their revisions when the recent-write cache expires.
+   Those external tasks participate in the basis, not run membership.
+   The basis just displayed can be submitted successfully on every adapter.
+   Regressions: ChoiceScenario.test_review_external_prerequisites_have_the_same_read_and_write_basis
+   and JiraFormulaChoices.test_review_external_choice_stays_ready_after_the_recent_write_cache_expires.
+
+6. ShowFormula and FindAHeldProcedure omitted propagated choice failures.
+   Declare bad-choice and choice-unsupported in both native response shapes.
+   Derive the IDL and Python from the POA source through the unchanged
+   generator. Append new fields without moving any released wire number:
+   FindAHeldProcedureResponse.reason is 12; TrackerItem.revision is 27.
+   Refresh the governed interface digest, retaining optional interface-4
+   compatibility. Live Local and Beads gRPC return the declared failure.
+   Regressions: ServedOverGrpc.test_review_invalid_choice_show_is_declared_in_its_native_contract
+   and test_review_invalid_choice_journey_returns_a_declared_failure_over_grpc.
+
+7. Live cycle checks omitted the virtual conditional-step -> choice-needs
+   edges. Include those waits at the command boundary and in each adapter's
+   add-need implementation. The CLI and direct adapter operation both refuse
+   preparation -> selected branch, including descendants of conditional
+   calls, leave the edge absent and preserve a usable run.
+   Regressions: ChoiceScenario.test_review_live_edges_cannot_make_preparation_depend_on_its_choice
+   and test_review_live_edges_count_the_choices_of_enclosing_calls.
+
+8. Capture checked for children before checking the recorded run's choice.
+   Inspect run/within membership and choices first. A detached sole member
+   cannot turn a choice run into an empty placeholder formula.
+   Regression: ChoiceScenario.test_review_capture_refuses_a_detached_only_member_of_a_choice_run.
+
+9. A scoped Jira read hydrated unrelated project history first. Fetch the
+   requested root, its recorded members, guard and dependencies before any
+   project-wide expansion. An unrelated run's 503 cannot fail this read.
+   Regression: JiraFormulaChoices.test_review_one_choice_never_reads_an_independent_runs_members.
+
+10. Local ready decoded the full tracker for each candidate choice owner.
+    Pass its already loaded record map to the blocker checks. The same 40
+    results remain when 2,000 closed historical tasks are added; record reads
+    grow linearly, bounded by 4,000 extra reads, rather than 82,000.
+    Regression: FormulaChoices.test_review_ready_reads_history_once_instead_of_once_per_choice.
+
+The shared adapter conformance scenario now checks a preparation revision
+before the first choice exists and rejects its former basis after re-closing.
+
+Reproduction and regression safeguards
+- All ten findings reproduced on the reviewed base before production edits:
+  24 regression instances failed (9 Local/gRPC, 6 Jira, 9 Beads/gRPC), no skips.
+  Counts of failures can exceed test counts because of subtests. The two
+  gRPC journey failures were INTERNAL, as reported.
+- The final suite contains 32 review regression instances. A further common
+  case preserves a filled choice and completed work on repeated close.
+- Broader verification exposed revision hooks on pure native closes and
+  ordinary unrelated forwarding/adapter updates and the Jira guard-close
+  sequence. Existing pour-guard and pass-through tests
+  reproduced those regressions before the hook was narrowed. Focused tests
+  then passed, including duplicate close and both forwarded reopen forms.
+- The pre-revision Local schema also reproduced the frozen-clock failure;
+  that case is now included in the existing regression.
+- The nested-call form of the cycle reproduced on all three adapters before
+  extending the check to enclosing choices; all three focused cases then passed.
+- Jira's external-dependency case also reproduced after the recent-write cache
+  expired. Both the corrected ready behavior and unrelated-run isolation passed
+  their focused tests before the final suite run.
+- A complete affected-suite run exposed three more existing regression cases:
+  Beads root recovery with an unreadable close receipt, Jira interrupted
+  overlapping value writes, and rejected Jira assignments. Their original
+  assertions were retained. The corrections preserve Beads' read-free batch
+  path and reuse Jira's immutable claim-write IDs for value revisions.
+- The frozen Beads clock reproduced the pre-selection status ABA on the
+  reviewed baseline through both canonical and forwarded operations.
+- Earlier interrupted/failed suite attempts are not counted as final proof.
+
+Verification commands and scope
+- Use the locked project dev environment (including PyYAML), with grpcio and
+  protobuf added for the live wire tests. Select the qualified binary via
+  DOTDIW_POA, for example $HOME/shared/common/poa.
+- Reproduce affected suites with:
+  uv run --locked --with grpcio --with protobuf python -I suites.py fast
+  uv run --locked --with grpcio --with protobuf python -I suites.py bd
+- Follow the artifact steps of check-promise-artifacts.formula.toml for
+  Product/Praxis validation, native POA derivation, generation, conformance,
+  sweep, CESC replays and the read-only freshness/projection checks.
+- Follow answer-a-review.formula.toml: neither the all suite nor the full
+  deliberate-break harness is run for this review. Two existing mutation
+  search strings were retargeted; all 995 targets still resolve exactly once.
+  This is a target audit, not a new claim that the mutations were executed.
+
+Product boundary
+- Dotdiw still records externally supplied outcomes and controls eligibility.
+  It does not evaluate verify-using, select an outcome, authenticate a human,
+  or implement the paid check.chat decision product.
+- Hosted adapter verification uses the local Jira HTTP stub. It does not
+  claim testing against a production Jira site.
+
+Final verification
+- 888 affected tests passed: 543 fast and 345 Beads; zero skips. Three fast
+  partitions and six Beads partitions covered each suite's complete inventory
+  exactly once. All 32 review regression instances passed. Every partition
+  verified unchanged source before and after execution.
+- Six selected native operation-contract, journey-annotation and gRPC
+  projection tests passed. The runtime descriptor matches POA's compiled
+  projection and every released field retains its number.
+- Product, Praxis, native model and IDL validation pass. Native derivation
+  with all project manifests applied in memory exactly matches the submitted
+  IDL. Generation in disposable copies produces no drift and does not repair
+  the checkout. Native journey conformance checks 81 bindings with zero issues.
+- IDL conformance and the reverse sweep with CESC pass. CESC validation,
+  semantic checks and all eight trace expectations pass. Both semantic JSON
+  statuses and process exit codes were checked.
+- Ruff format/lint pass across 50 Python sources; strict mypy passes all nine
+  configured modules. Diff whitespace and added-line credential/personal-data
+  checks pass. The mutation target audit resolves all 995 entries once;
+  no deliberate-break execution is claimed for this review.
+
+Toolchain
+- python: 3.12.16
+- ruff: 0.17.3
+- mypy: 2.4.1
+- grpcio: 1.85.4
+- protobuf: 7.36.2
+- PyYAML: 6.0.3
+- beads: bd version 1.3.4 (Homebrew)
+- Qualified POA SHA-256: 823936d8df7d25419c09c8573157fa5950e2ad6c26388292073ee4c07a4bdf7f
+
+Source identity
+- Reviewed branch: formula-choices. Fixes are uncommitted.
+- Content digest of the 96 tracked files frozen for the final suite run
+  (this new results file and pre-existing untracked documents excluded):
+  2db04faf96e3795452c565ae40be8bbe48327a082493126335ee714241b4d92e
+  Algorithm: SHA-256 of sorted UTF-8 rows of relative path, NUL, file SHA-256,
+  newline. Key implementation/artifact digests:
+  dotdiw: 0741472182372538c891f7a147d692eb0add302ec39257e02d1616c7a7e9287a
+  trackers/jira.py: b1785cc0a8424fa4347a3a854744b6158eee8ffb999b30e80dac1ffe01e4f89a
+  poa/product-model.yaml: 12f4cc3b428f41e8c1744f1b979eee4edbf48d47e7f8061af99dfcab72270f40
+  operation-idl.json: 0e04af5f5768676d3d91258e6310ac52ce4fb7793f5e098edf5ae5f26c8156f1
+  implementation-bindings.json: 79332dfa79329e4c75407a3c442e6c693dd3ddf0c09aa3e709e57f99e98ed3bd
+  poa/grpc-field-number-registry.json: 0d5323776f52a1fea952bb9f45398a2e71cb9b2fd4e4963f646a31957cf80e3a
