@@ -1,0 +1,145 @@
+Formula choices -- eight follow-up findings -- 2026-11-25
+
+Base commit: 97aecff7bd6749773c7a0009f5830c7fd809702c (formula-choices).
+The control tree is the working tree after the preceding ten review fixes,
+saved before these edits; it is not the base commit alone. Previous fixes and
+unrelated user files are retained. No commit or push is part of this review.
+
+1. External prerequisites and run ETags
+   Local and Beads examine choice owners across runs. Jira follows reverse
+   Blocks links to consuming runs, then reads their recorded members and
+   prerequisite closure. A stale selection withdraws and reopens its owner,
+   conditional work, downstream consumers and root. Independent runs retain
+   their completion and exact choice. A run ETag now includes the external
+   records used for choice and eligibility, including missing prerequisites.
+   CompareWhatWasRead composes the governed ReadRun query, so the read and
+   comparison use the same records even before the first outcome exists.
+   Tests: ChoiceScenario.test_followup_external_reopen_invalidates_all_consuming_runs_only
+   and test_followup_external_change_retires_a_run_etag_before_any_selection,
+   on Local, Beads and Jira.
+
+2. Interrupted Jira membership
+   Publish the root's member IDs after each successful step create. For an
+   unfinished pour, also recover its own children and recent journaled members
+   across the create-to-publish interruption window. Completed scoped reads
+   retain direct recorded membership and do not hydrate independent runs.
+   Tests: JiraFormulaChoices.test_a_partial_choice_pour_exposes_no_eligible_preparation
+   now checks that every reported created step is actually returned;
+   test_followup_partial_members_are_recoverable_when_registry_write_is_refused
+   checks recovery after membership-property refusal and journal expiry.
+
+3. Refused updates
+   Beads writes the fields and relevant revision together in its native
+   update, through the adapter and the forwarded CLI, including leading flags.
+   Jira advances its receipt after the requested native writes succeed.
+   A rejected native field preserves the accepted choice and receipt.
+   The exact Jira bad-assignee rejection already passed on this control tree;
+   it remains a positive control. A rejected overlong title reproduced the
+   reported revision defect and fails before the receipt-order correction.
+   Tests: ChoiceScenario.test_followup_refused_update_keeps_a_filled_choice_and_its_revision;
+   BeadsFormulaChoices.test_followup_refused_forwarded_update_keeps_the_accepted_choice;
+   JiraFormulaChoices.test_followup_refused_assignee_preserves_the_accepted_choice
+   and test_followup_refused_native_field_preserves_the_accepted_choice.
+   This supersedes the preceding review record's allowance for a definite
+   native refusal to retire a basis. Remote partial writes and outages remain
+   failures, not evidence that an update completed atomically across requests.
+
+4. Idempotent local edges
+   Use SQLite's affected-row count. A duplicate dependency inserts nothing,
+   changes no timestamp or revision and does not reset a completed run.
+   Test: FormulaChoices.test_followup_repeating_an_existing_need_preserves_a_completed_run.
+
+5. Jira read consistency
+   Request dotdiw.revision in search results as well as the owned property.
+   Ordinary list and ready records retain the same revision and usable ETag
+   as show after the recent-write journal expires.
+   Test: JiraFormulaChoices.test_followup_ordinary_list_and_ready_etags_compare_after_cache_expiry.
+
+6. Whole dependency IDs
+   ReadRun applies shown_by_its_id to external prerequisites. A tracker that
+   returns a surviving child for a deleted ID cannot satisfy that need.
+   Test: AStepsRun.test_followup_a_dependency_returned_under_another_id_cannot_satisfy_a_choice.
+
+7. Ordinary run availability
+   A run without choices renders its own claims and verification instructions
+   without fetching external dependencies that its result does not use.
+   Test: AStepsRun.test_followup_an_ordinary_run_does_not_read_unneeded_external_dependencies.
+
+8. Jira scoped list behavior
+   Normalize the parent and run keys before selecting members. Both the scoped
+   and search-backed paths use the same scope filter, open-first ordering and
+   limit. A completed scoped read still avoids unrelated run hydration.
+   Test: JiraFormulaChoices.test_followup_choice_listing_uses_normalized_keys_order_and_limit.
+
+Contracts and verification
+   Update the POA source call edge and run-ETag assertions, derive natively,
+   attach the existing project manifests, and regenerate without changing
+   native semantics. No generator patch or contract bypass is introduced.
+   No wire fields or tracker capability requirements change in this follow-up.
+   README.md and trackers/README.md describe the corrected behavior.
+
+   All 22 focused tests pass on the frozen final tree: 21 new test instances
+   plus the strengthened partial-pour test, including independent-run,
+   ordinary-status and rejected-assignee controls.
+   All 25 TheDoor, JourneyAnnotations, NativeJourneyAnnotations,
+   NativeOperationContracts and TheGrpcProjection tests passed, without skips.
+   Product and Praxis validation, native model/IDL validation and check,
+   sweep, exact native-plus-manifest equality, generation of disposable copies
+   with no drift, journey conformance, CESC validation/check and all eight
+   golden/anti-golden replays passed. Ruff formatting, lint and strict mypy pass.
+
+   The first full affected-suite pass found a regression in this correction:
+   ordinary Beads items could be reset from in_progress to open. The original
+   close-race assertion and two migration subcases exposed it. Initial run
+   resets now require actual choice owners in that run; external consuming
+   choice runs are still invalidated. A shared three-adapter control preserves
+   ordinary state beside an unrelated choice. Existing assertions are retained.
+   The original race and the new Beads control both passed after correction.
+   The first pass is archived under attempt-1 and is not final passing proof.
+
+   Final affected-suite proof: 909 tests passed, 559 fast and 350 bd, with
+   no failures, errors or skips. The three fast and six bd partitions cover
+   their exact inventories once each. All 96 tracked source files match the
+   same frozen snapshot before and after every partition. All test RAM disks
+   were detached. The corrected migration matrix passed with its original
+   assertions, as did the existing close race.
+
+   Final tracked-source digest:
+   73a294b94b1906262130f45002806d24b0fac6145f353177b61ffbd356e9c59f
+
+   Key source SHA-256 values:
+   dotdiw
+   8072ee2f32b02d069b43dd2e2515bf08c26c7cb93da6faaa308d87323e302186
+   trackers/jira.py
+   0b6218a91dc7f427e5455d60ffa11b2c5bfd6289b5ace1548363d40cafdac314
+   poa/product-model.yaml
+   263994312a5924ceb7b8a3c8e197e00972f50a42d9be8c2910bc2fa001f83889
+   operation-idl.json
+   c480fef07a7bcbe4a7c896b654e06cbe4aade1db8987c3a44a06618473a4220b
+   implementation-bindings.json
+   79332dfa79329e4c75407a3c442e6c693dd3ddf0c09aa3e709e57f99e98ed3bd
+   poa/grpc-field-number-registry.json
+   0d5323776f52a1fea952bb9f45398a2e71cb9b2fd4e4963f646a31957cf80e3a
+
+   Reproduce the required suites with:
+   DOTDIW_POA="$HOME/shared/common/poa" uv run --locked --with grpcio --with protobuf python -I suites.py fast
+   DOTDIW_POA="$HOME/shared/common/poa" uv run --locked --with grpcio --with protobuf python -I suites.py bd
+
+Mutation scope
+   Five existing search targets were retargeted after refactoring; every
+   replacement parses. All 995 existing mutation targets resolve exactly once.
+   This is a static target audit. No new mutation-run success is claimed.
+   Neither suites.py all nor the full deliberate-break run is part of this
+   review, as answer-a-review.formula.toml requires.
+
+Environment and evidence
+   Use the locked dev environment, with grpcio and protobuf, and select the
+   qualified native binary via DOTDIW_POA=$HOME/shared/common/poa.
+   Native POA SHA-256:
+   823936d8df7d25419c09c8573157fa5950e2ad6c26388292073ee4c07a4bdf7f
+   Reproduction, focused checks, source hashes, native artifact results and
+   partitioned suite logs: $TMPDIR/dotdiw-choice-followup/.
+   Earlier test-helper errors and a focused run disrupted by an in-place
+   formatter rewrite are excluded from the red/green conclusions. Final
+   verification runs after edits and formatting, with tracked-source hashes.
+   Jira tests use an isolated HTTP stub; no production Jira site is contacted.

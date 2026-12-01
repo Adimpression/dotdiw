@@ -1,0 +1,208 @@
+{
+  "w": {
+    "id": "w",
+    "issue_type": "molecule",
+    "title": "w",
+    "status": "closed",
+    "priority": 2,
+    "revision": 1,
+    "metadata": {
+      "dotdiw": {
+        "whole": true
+      }
+    },
+    "dependencies": []
+  },
+  "c": {
+    "id": "c",
+    "issue_type": "task",
+    "title": "c",
+    "status": "closed",
+    "priority": 2,
+    "revision": 1,
+    "metadata": {
+      "dotdiw": {
+        "calls": "inner",
+        "run": "w",
+        "step": "call",
+        "choice": {
+          "options": [
+            "send",
+            "hold"
+          ],
+          "needs": [
+            "prepare"
+          ],
+          "chooser": "human"
+        },
+        "choiceNeeds": [
+          "p"
+        ]
+      },
+      "dotdiw_choice.00001": {
+        "key": "00001",
+        "basis": "v2:e6fb028e4018de2975f7d8ed51714065f5154e7845f1d2b64ad33b3f92b50b9e",
+        "outcome": "send"
+      }
+    },
+    "dependencies": [
+      {
+        "id": "p",
+        "type": "blocks"
+      },
+      {
+        "id": "s",
+        "type": "blocks"
+      }
+    ]
+  },
+  "p": {
+    "id": "p",
+    "issue_type": "task",
+    "title": "p",
+    "status": "closed",
+    "priority": 2,
+    "revision": 1,
+    "metadata": {
+      "dotdiw": {
+        "run": "w",
+        "within": "c",
+        "step": "prepare"
+      }
+    },
+    "dependencies": []
+  },
+  "s": {
+    "id": "s",
+    "issue_type": "task",
+    "title": "s",
+    "status": "closed",
+    "priority": 2,
+    "revision": 1,
+    "metadata": {
+      "dotdiw": {
+        "run": "w",
+        "within": "c",
+        "step": "deliver",
+        "whenChoice": "send"
+      }
+    },
+    "dependencies": []
+  },
+  "b": {
+    "id": "b",
+    "issue_type": "molecule",
+    "title": "b",
+    "status": "closed",
+    "priority": 2,
+    "revision": 1,
+    "metadata": {
+      "dotdiw": {
+        "whole": true,
+        "choice": {
+          "options": [
+            "send",
+            "hold"
+          ],
+          "needs": [
+            "prepare"
+          ],
+          "chooser": "human"
+        },
+        "choiceNeeds": [
+          "q"
+        ]
+      },
+      "dotdiw_choice.00001": {
+        "key": "00001",
+        "basis": "v2:95dd28b0df12f218729a66c40bec2fcf6a7f6c9284581ad9678c99808596229f",
+        "outcome": "send"
+      }
+    },
+    "dependencies": []
+  },
+  "q": {
+    "id": "q",
+    "issue_type": "task",
+    "title": "q",
+    "status": "closed",
+    "priority": 2,
+    "revision": 1,
+    "metadata": {
+      "dotdiw": {
+        "run": "b",
+        "step": "prepare"
+      }
+    },
+    "dependencies": [
+      {
+        "id": "w",
+        "type": "blocks"
+      }
+    ]
+  },
+  "other": {
+    "id": "other",
+    "issue_type": "task",
+    "title": "other",
+    "status": "closed",
+    "priority": 2,
+    "revision": 1,
+    "metadata": {
+      "dotdiw": {}
+    },
+    "dependencies": []
+  },
+  "z": {
+    "id": "z",
+    "issue_type": "molecule",
+    "title": "z",
+    "status": "closed",
+    "priority": 2,
+    "revision": 1,
+    "metadata": {
+      "dotdiw": {
+        "whole": true,
+        "choice": {
+          "options": [
+            "send",
+            "hold"
+          ],
+          "needs": [
+            "prepare"
+          ],
+          "chooser": "human"
+        },
+        "choiceNeeds": [
+          "t"
+        ]
+      },
+      "dotdiw_choice.00001": {
+        "key": "00001",
+        "basis": "v2:b2d486249f29bfbf1ff0d19629929eba12839c2080463d81505caccb781b63a9",
+        "outcome": "send"
+      }
+    },
+    "dependencies": []
+  },
+  "t": {
+    "id": "t",
+    "issue_type": "task",
+    "title": "t",
+    "status": "closed",
+    "priority": 2,
+    "revision": 1,
+    "metadata": {
+      "dotdiw": {
+        "run": "z",
+        "step": "prepare"
+      }
+    },
+    "dependencies": [
+      {
+        "id": "b",
+        "type": "blocks"
+      }
+    ]
+  }
+}

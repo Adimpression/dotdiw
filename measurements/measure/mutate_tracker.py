@@ -33,6 +33,1091 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 # (name, file, the text as it stands, the text that breaks the rule, the test that must fail)
 MUTATIONS = [
     (
+        "a confirmed replacement hides a different generation reusing its former key",
+        "trackers/jira.py",
+        "    return roles, obsolete - current.keys()",
+        "    return roles, (obsolete - current.keys()) | replaced.keys()",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_replacement_generations_with_colliding_keys_each_invalidate_the_run_etag",
+        ),
+    ),
+    (
+        "a live replacement is looked up by its former key",
+        "trackers/jira.py",
+        '    """A retired spelling can still name a live obligation under its native identity."""\n    issue = read_issue(native)',
+        '    """A retired spelling can still name a live obligation under its native identity."""\n    issue = read_issue(former)',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_renamed_live_replacement_lists_with_its_restored_predecessor",
+        ),
+    ),
+    (
+        "conflicting values can fill a verification slot",
+        "dotdiw",
+        "                    if len(candidates) == 1:",
+        "                    if candidates:",
+        (
+            "test_dotdiw.py",
+            "FormulaChoices.test_disagreeing_step_values_leave_only_their_scoped_slot_open",
+        ),
+    ),
+    (
+        "a verification reference combines partial claims from different items",
+        "dotdiw",
+        "                if any(substitutions.items() <= values.items() for values in records):",
+        "                if True:",
+        (
+            "test_dotdiw.py",
+            "FormulaChoices.test_disagreeing_step_values_leave_only_their_scoped_slot_open",
+        ),
+    ),
+    (
+        "a choice request retargets the display key after identity was verified",
+        "dotdiw",
+        '            address = shown.get("nativeId") or shown["item"]["id"]',
+        '            address = shown["item"]["id"]',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_choice_basis_and_dispatch_identify_the_native_owner",
+        ),
+    ),
+    (
+        "a full run listing looks for a restored member at its former key",
+        "trackers/jira.py",
+        '        native = role.get("memberId")\n        if marker.get("memberId", native) != native:',
+        '        native = marker.get("memberId")\n        if marker.get("memberId", native) != native:',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_a_restored_member_keeps_its_native_identity_after_a_rename",
+        ),
+    ),
+    (
+        "a poured nested member remembers only its caller's display key",
+        "trackers/jira.py",
+        '                own["callerId"] = caller.native_id\n',
+        "",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_poured_member_keeps_its_native_caller_through_key_reuse",
+        ),
+    ),
+    (
+        "migration settles a replacement without confirming its predecessor was retired",
+        "trackers/jira.py",
+        '                for former in request.get("replacesDeletedIds") or []:\n                    marker = owner["properties"].get(REPLACED_MEMBER + former) or {}',
+        '                for former in ():\n                    marker = owner["properties"].get(REPLACED_MEMBER + former) or {}',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_replacement_retires_the_renamed_members_preceding_role",
+        ),
+    ),
+    (
+        "migration accepts a different allocation with the required approval key",
+        "dotdiw",
+        'if n in ids and copy_address(n) not in graph["needs"]',
+        'if n in ids and ids[n] not in graph["needs"].values()',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_a_reused_approval_key_cannot_settle_ship",
+        ),
+    ),
+    (
+        "migration keeps the wrong parent under a reused key",
+        "dotdiw",
+        'if graph["parent"] != copy_address(item["parent"]):',
+        'if copy.get("parent") != above:',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_a_reused_parent_key_does_not_preserve_an_unrelated_parent",
+        ),
+    ),
+    (
+        "migration settles a copy without confirming its native graph",
+        "dotdiw",
+        "                    if native_ids.get(ident):\n                        graph = relationship_graph",
+        "                    if False:\n                        graph = relationship_graph",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_a_copy_stays_held_if_its_acknowledged_edge_is_gone_before_settlement",
+        ),
+    ),
+    (
+        "a member retry authenticates its participants by display key",
+        "trackers/jira.py",
+        "address = saved.get(participant) if resumed_issue is not None else supplied",
+        "address = supplied",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_replaying_member_create_authenticates_the_original_owner",
+        ),
+    ),
+    (
+        "a fresh member read ignores its recorded caller identity",
+        "trackers/jira.py",
+        '        if caller_id:\n            item["within"] = caller_id',
+        '        if False:\n            item["within"] = caller_id',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_a_fresh_show_names_the_member_caller_on_its_native_link",
+        ),
+    ),
+    (
+        "migration forgets the native identity of its deleted member",
+        "dotdiw",
+        "previous_ids[ids[ident]] = native_ids[ident]",
+        "pass",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_replacement_retires_the_renamed_members_preceding_role",
+        ),
+    ),
+    (
+        "a recovered member ignores its original recorded role",
+        "trackers/jira.py",
+        "if previous_id == allocated:",
+        "if False:",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_resuming_a_renamed_member_cannot_certify_an_obsolete_role",
+        ),
+    ),
+    (
+        "a recovered key displaces another source without resolving its allocation",
+        "dotdiw",
+        "for other in sources_by_key.get(key, set()):",
+        "for other in ():",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_recovered_parent_identity_with_earlier_source_id",
+        ),
+    ),
+    (
+        "a historical collision can make distinct allocations share a key at restart",
+        "dotdiw",
+        "for display, sources in duplicates:",
+        "for display, sources in []:",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_restart_repairs_ambiguous_parent_keys_from_the_previous_journal",
+        ),
+    ),
+    (
+        "a migrated copy is settled when its displaced identity cannot be read",
+        "dotdiw",
+        "if failure := bind_copy(source_id, copy_key, allocated):",
+        "if False:",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_source_gone_keeps_the_hold_until_the_other_allocation_can_be_identified",
+        ),
+    ),
+    (
+        "a created member reports the obsolete run in its receipt",
+        "trackers/jira.py",
+        '                item["run"] = owner["key"]\n            if caller_id:',
+        "                pass\n            if caller_id:",
+        ("test_jira.py", "AStoppedMoveHoldsWhatItMade.test_created_membership_after_owner_rename"),
+    ),
+    (
+        "a created member is certified without its recorded role on the owner",
+        "trackers/jira.py",
+        'not isinstance(role, dict)\n                    or role.get("memberId") != allocation["id"]\n                    or not verified_run(current, owner["key"], role, owner)',
+        "False",
+        ("test_jira.py", "AStoppedMoveHoldsWhatItMade.test_created_membership_after_member_rename"),
+    ),
+    (
+        "a created member accepts the former key of its native caller",
+        "trackers/jira.py",
+        'if metadata.get("within") != caller["key"] or not blocking_link_ids(',
+        "if not blocking_link_ids(",
+        ("test_jira.py", "AStoppedMoveHoldsWhatItMade.test_created_membership_after_caller_rename"),
+    ),
+    (
+        "a crossed publication reports a changed basis before its stages settle",
+        "trackers/jira.py",
+        "if progress in observed_stages:",
+        "if True:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_peer_publishing_during_both_confirmation_reads_settles_opposing_votes",
+        ),
+    ),
+    (
+        "a native hold treats a reused display key as the ready candidate",
+        "dotdiw",
+        'if shown.get("nativeId") != (native or item["id"]):',
+        'if native is not None and shown.get("nativeId") != native:',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_ready_cannot_infer_an_unbound_rows_identity_from_identical_fields",
+        ),
+    ),
+    (
+        "deletion recovery forgets a pending issue that Jira can show again",
+        "dotdiw",
+        'if ident in absent_allocations and there["status"] == "completed":',
+        "if False:",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_deletion_retry_preserves_a_renamed_allocation_that_becomes_readable",
+        ),
+    ),
+    (
+        "Jira continues a multipart claim after the step leaves the project",
+        "trackers/jira.py",
+        'call("PUT", target.path("properties", name), body)',
+        'call("PUT", of(target.native_id, "properties", name), body)',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_scoped_claim_writes_stop_after_the_issue_moves_projects",
+        ),
+    ),
+    (
+        "a created member succeeds after its owner leaves the project",
+        "trackers/jira.py",
+        'owner = IssueTarget.from_issue(run_root, allocation["project"]).read()',
+        'owner = fetch(run_root["id"]) or run_root',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_create_confirms_its_run_owner_after_the_member_is_initialized",
+        ),
+    ),
+    (
+        "a filtered ready answer retains identities of withheld work",
+        "dotdiw",
+        'answer["nativeIds"] = kept_native_ids',
+        'answer["nativeIds"] = native_ids',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_ready_keeps_the_identity_of_the_row_that_was_eligible",
+        ),
+    ),
+    (
+        "a partial create returns a key now held by another issue",
+        "trackers/jira.py",
+        'madeId=IssueTarget.from_issue(allocation, allocation["project"]).receipt_id()',
+        "madeId=key",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_failed_create_receipt_resolves_to_the_issue_jira_allocated",
+        ),
+    ),
+    (
+        "a guarded pour releases its guard after a member key has changed",
+        "trackers/jira.py",
+        "before_transition=confirm_members",
+        "before_transition=None",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_guard_release_keeps_the_allocated_steps_identity_through_its_transition",
+        ),
+    ),
+    (
+        "pending migration recovery looks up a vacant key",
+        "dotdiw",
+        "address = native_ids.get(source) if source in pending_allocations else None",
+        "address = None",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_allocated_retry_recovers_after_its_display_key_becomes_vacant",
+        ),
+    ),
+    (
+        "an explicitly deleted allocation still demands a receipt",
+        "dotdiw",
+        "gone_allocations -= absent_allocations",
+        "gone_allocations -= set()",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_allocated_retry_honors_both_confirmed_deletions",
+        ),
+    ),
+    (
+        "a migration omits the dependency on a copy explicitly removed at both ends from its report",
+        "dotdiw",
+        "recovered_allocations = gone_allocations & ids.keys()",
+        "recovered_allocations = ids.keys()",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_an_archived_need_whose_copy_was_deleted_is_left_out_once_both_are_said",
+        ),
+    ),
+    (
+        "a claim reuses the issue key after checking a migration hold",
+        "dotdiw",
+        'address = shown.get("nativeId") or str(item["id"])',
+        'address = str(item["id"])',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_claim_after_a_hold_check_writes_to_the_verified_native_item",
+        ),
+    ),
+    (
+        "a confirmed native allocation skips authentication of its source",
+        "dotdiw",
+        'query["allocationNativeId"] = addr',
+        'query = {"id": addr}',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_source_gone_with_a_known_id_authenticates_the_original_receipt",
+        ),
+    ),
+    (
+        "a poured dependency trusts an incomplete endpoint projection",
+        "trackers/jira.py",
+        'and (endpoint := native_prerequisite(waiting_issue, link))["id"]',
+        'and (endpoint := link["inwardIssue"]).get("id")',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_onward_pours_confirm_key_only_links_from_the_native_detail",
+        ),
+    ),
+    (
+        "partial pour reuses the unverified allocation key",
+        "trackers/jira.py",
+        'return str(self.read()["key"])',
+        "return self.key",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_onward_partial_pours_name_the_original_step_after_key_reuse",
+        ),
+    ),
+    (
+        "jira creates a claimed child without confirming the native parent project",
+        "trackers/jira.py",
+        "target = IssueTarget(key, allocated, project, parent_id)",
+        "target = IssueTarget(key, allocated, project)",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_onward_create_checks_parent_project_before_writing_claim",
+        ),
+    ),
+    (
+        "missing source refuses its verified allocation",
+        "dotdiw",
+        "unresolved = set(pending_allocations) - in_listing - gone_allocations",
+        "unresolved = set(pending_allocations) - in_listing",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_onward_source_gone_settles_only_verified_allocation",
+        ),
+    ),
+    (
+        "a known allocation drops its token before claims are initialized",
+        "dotdiw",
+        '                        not made.get("nativeId")\n                        and not payload.get("resumeAllocation")',
+        '                        made.get("nativeId") or not payload.get("resumeAllocation")',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_onward_retry_initializes_known_allocation_after_claim_refusal",
+        ),
+    ),
+    (
+        "a failed connection submits the allocation marker",
+        "trackers/jira.py",
+        "            super().connect()\n            dispatch()\n\n    class ConnectedHTTPS",
+        "            dispatch()\n            super().connect()\n\n    class ConnectedHTTPS",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_onward_retry_after_connection_refusal_before_sending_create",
+        ),
+    ),
+    (
+        "ready misses an opaque allocation ID",
+        "dotdiw",
+        'return any(kind != "key" for kind, _ in self)',
+        'return any(kind == "token" or value.isdecimal() for kind, value in self)',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_onward_ready_recognizes_opaque_native_ids",
+        ),
+    ),
+    (
+        "onward migration copies an allocation awaiting initialization",
+        "dotdiw",
+        "            if half:\n                source, _, again = half[min(half)]",
+        "            if False:\n                source, _, again = half[min(half)]",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_onward_migration_waits_for_initialization_before_copying_values",
+        ),
+    ),
+    (
+        "migration settles recovered fields without comparing the copy",
+        "dotdiw",
+        'copies[item["id"]] = made["item"]',
+        "pass",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_recovered_allocation_is_updated_to_current_source",
+        ),
+    ),
+    (
+        "a prepared allocation waits for a request never submitted",
+        "dotdiw",
+        'if recovering and (submission is None or submission["phase"] != "prepared"):',
+        "if recovering:",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_interrupted_before_create_dispatch_can_retry_without_a_receipt",
+        ),
+    ),
+    (
+        "the stopped move ignores its pending allocation tokens",
+        "dotdiw",
+        'if isinstance(record.get("pendingAllocations"), dict):',
+        "if False:",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_unacknowledged_issue_is_held_from_ready_and_close",
+        ),
+    ),
+    (
+        "a close with an inconclusive migration identity can run",
+        "dotdiw",
+        '            if check_identity and not shown.get("nativeId"):\n                return [',
+        "            if False:\n                return [",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_unconfirmed_identity_does_not_release_a_stopped_copy",
+        ),
+    ),
+    (
+        "a guarded pour attaches its member using a reassigned root key",
+        "trackers/jira.py",
+        'more: dict[str, Any] = {"parent": {"id": root_target.native_id}}',
+        'more: dict[str, Any] = {"parent": {"key": root_target.key}}',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_flat_and_guarded_pours_bind_each_child_to_the_allocated_root",
+        ),
+    ),
+    (
+        "link preflight walks the waiters former key",
+        "trackers/jira.py",
+        "if reaches(checkout, project, prerequisite.native_id, waiter.native_id):",
+        "if reaches(checkout, project, needs, ident):",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_dependency_checks_the_renamed_waiter_for_a_reverse_link",
+        ),
+    ),
+    (
+        "a missing native endpoint is treated as a different issue",
+        "trackers/jira.py",
+        'if native_prerequisite(issue, link)["id"] != native_id:',
+        'if endpoint.get("id") != native_id:',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_link_retry_resolves_key_only_endpoint_before_posting",
+        ),
+    ),
+    (
+        "jira writes a new claim through its allocated key",
+        "trackers/jira.py",
+        'keep_values(target, values, dict(issue.get("properties") or {}))',
+        'keep_values(IssueTarget(key, made["key"], project), values, {})',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_created_claim_and_result_follow_the_allocated_native_issue",
+        ),
+    ),
+    (
+        "jira publishes an added role at a reused owner key",
+        "trackers/jira.py",
+        'of(run_root["id"], "properties", name)',
+        'of(run_root["key"], "properties", name)',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_member_and_run_marker_follow_the_verified_owner",
+        ),
+    ),
+    (
+        "jira marks a replacement issue as the new run owner",
+        "trackers/jira.py",
+        'of(owner["id"], "properties", PROPERTY)',
+        'of(run_root["key"], "properties", PROPERTY)',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_member_and_run_marker_follow_the_verified_owner",
+        ),
+    ),
+    (
+        "migration retains new allocations only on disk",
+        "dotdiw",
+        "payload[field] = copy_address(source_ref)",
+        "payload[field] = ids[source_ref]",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_first_migration_uses_its_new_parents_native_id",
+        ),
+    ),
+    (
+        "jira sends a dependency to the current holder of the checked prerequisite key",
+        "trackers/jira.py",
+        '"outwardIssue": {"id": prerequisite.native_id}',
+        '"outwardIssue": {"key": needs}',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_resumed_dependency_uses_both_verified_native_ids",
+        ),
+    ),
+    (
+        "jira sends a dependency from the current holder of the checked waiter key",
+        "trackers/jira.py",
+        '"inwardIssue": {"id": waiter.native_id}',
+        '"inwardIssue": {"key": ident}',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_resumed_dependency_uses_both_verified_native_ids",
+        ),
+    ),
+    (
+        "migration holds the allocation key after reassignment",
+        "dotdiw",
+        '("native", allocated)\n            if isinstance(allocated := bindings.get(source), str) and allocated\n            else ("key", str(key))',
+        '("key", str(key))',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_stopped_close_hold_follows_the_allocated_issue",
+        ),
+    ),
+    (
+        "jira posts a repeat close reason under an obsolete child query",
+        "trackers/jira.py",
+        'checked["key"] != current["key"]\n        or any(',
+        "any(",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_repeat_close_checks_the_renamed_targets_children_before_commenting",
+        ),
+    ),
+    (
+        "migration preflight reads every settled copy during a deletion",
+        "dotdiw",
+        "if replacing:\n                # A lost prerequisite",
+        "if replacing:\n                referenced.update(ids)\n                # Restoring",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_deleted_copy_recovery_ignores_an_independent_private_copy",
+        ),
+    ),
+    (
+        "jira repeats an uncertain migration create before its receipt is visible",
+        "trackers/jira.py",
+        "                resumed_issue = submitted_allocation(",
+        '                call("POST", "/rest/api/3/issue", {"fields": {"project": {"key": project}, "summary": request["title"], "issuetype": {"name": "Task"}}})\n                resumed_issue = submitted_allocation(',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_lost_create_reply_recovers_the_original_allocation_after_search_catches_up",
+        ),
+    ),
+    (
+        "jira changes sites between allocation and confirmation",
+        "trackers/jira.py",
+        "return cfg\n\n\ndef configured_site",
+        "return configured_site()\n\n\ndef configured_site",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_create_keeps_its_allocating_site_through_claim_and_confirmation",
+        ),
+    ),
+    (
+        "migration creates a child under the current occupant of the mapped parent key",
+        "trackers/jira.py",
+        'fields["parent"] = {"id": parent_id} if parent_id else {"key": request["parent"]}',
+        'fields["parent"] = {"key": request["parent"]}',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_resumed_migration_addresses_a_previously_mapped_parent_by_native_id",
+        ),
+    ),
+    (
+        "jira accepts a replacement choice for an unverified native signoff in a downstream run",
+        "trackers/jira.py",
+        "                        unverified_parents.add(parent)",
+        "                        pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_readable_signoff_cannot_use_the_replacement_runs_choice",
+        ),
+    ),
+    (
+        "migration accepts the current occupant of a reused display key",
+        "dotdiw",
+        'if original == shown.get("nativeId"):',
+        "if True:",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_resumed_migration_cannot_write_to_the_new_holder_of_a_mapped_key",
+        ),
+    ),
+    (
+        "migration drops the allocated issue ID from its durable receipt",
+        "dotdiw",
+        "native_ids[source] = native",
+        "pass",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_a_changed_source_reason_with_an_open_child_preserves_the_copys_reason",
+        ),
+    ),
+    (
+        "jira borrows the displayed owner's choice for a readable signoff",
+        "trackers/jira.py",
+        "exact_roles[ident] = choices.excluded_member(fresh, now)",
+        'exact_roles[ident] = choice_inactive(now, choices.owner(now["run"])[1])',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_readable_signoff_cannot_use_the_replacement_runs_choice",
+        ),
+    ),
+    (
+        "jira forgets the verified inactive role of an unavailable native child",
+        "trackers/jira.py",
+        "excluded_children.add((parent, key))",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_hidden_inactive_native_child_preserves_the_receiving_choice",
+        ),
+    ),
+    (
+        "jira comments even after its last read finds changed close evidence",
+        "trackers/jira.py",
+        "if close_inputs_changed(checked, issue):",
+        "if False:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_repeat_close_checks_a_new_dependency_before_recording_the_reason",
+        ),
+    ),
+    (
+        "migration insists a saved target reason equals a later source reason",
+        "dotdiw",
+        'and before_close["reason"] == observed.get("reason")',
+        "and False",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_a_changed_source_reason_with_an_open_child_preserves_the_copys_reason",
+        ),
+    ),
+    (
+        "jira prefers a prior acknowledged receipt when a child moves to the same destination twice",
+        "trackers/jira.py",
+        "outstanding = [m for m in moves if m.awaits_observation(observations)]",
+        "outstanding = [m for m in ([old for old in moves if old.acknowledged] or moves) if m.awaits_observation(observations)]",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_prior_move_to_the_same_destination_cannot_release_a_submitted_move",
+        ),
+    ),
+    (
+        "jira lets an older observed parent release a submitted destination",
+        "trackers/jira.py",
+        "return (self.submitted or self.acknowledged) and (",
+        "return self.acknowledged and (",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_submitted_move_holds_its_destination_for_an_existing_reader",
+        ),
+    ),
+    (
+        "jira reads the choice of a replacement under the move receipt's historical run key",
+        "trackers/jira.py",
+        "owner = reported_holder(member_parent(self.run_id))\n            return owner if owner and owner.issue_id == self.run_id else None",
+        "return reported_holder(member_parent(self.run or self.run_id))",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_hidden_signoff_cannot_use_the_replacement_runs_choice",
+        ),
+    ),
+    (
+        "jira adds the reason using the target read before completion was checked",
+        "trackers/jira.py",
+        "checked = issue\n                issue = target.read(observations)",
+        "checked = issue\n                issue = checked",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_repeat_close_rechecks_the_issue_before_posting_its_reason",
+        ),
+    ),
+    (
+        "migration refuses two absent reasons on the same confirmed closed copy",
+        "dotdiw",
+        '(observed.get("reason") or None) == (item.get("reason") or None)',
+        'bool(item.get("reason")) and observed.get("reason") == item.get("reason")',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_migration_settles_the_confirmed_reasonless_copy_after_a_lost_close",
+        ),
+    ),
+    (
+        "jira releases an unreadable acknowledged move against an older checkout observation",
+        "trackers/jira.py",
+        "if fresh is None and outstanding:",
+        "if False:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_acknowledged_move_outweighs_an_older_checkout_parent",
+        ),
+    ),
+    (
+        "jira ignores the unreadable native signoff after its standalone key is reused",
+        "trackers/jira.py",
+        "if read_child and fresh is None and expected:",
+        "if read_child and fresh is None and expected and not any(m.native_id and not m.run for m in moves):",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_reused_signoff_key_cannot_borrow_an_unselected_steps_role",
+        ),
+    ),
+    (
+        "jira reopens a claim repair target without rechecking its project after workflow discovery",
+        "trackers/jira.py",
+        "latest = target.read()",
+        "latest = issue",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_claim_repair_checks_the_delivery_project_after_workflow_lookup",
+        ),
+    ),
+    (
+        "jira records the normal reason before checking an already closed step",
+        "trackers/jira.py",
+        "if waiting and not restore_reason:",
+        "if False:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_blocked_repeat_close_keeps_the_reason_for_verified_completion",
+        ),
+    ),
+    (
+        "ordinary close accepts the migration-only reason flag outside a copy restoration",
+        "dotdiw",
+        "request = dict(request, restoreCopyReason=False)",
+        "request = dict(request, restoreCopyReason=True)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_normal_close_cannot_restore_a_migration_reason_on_an_unrelated_task",
+        ),
+    ),
+    (
+        "migration refuses a verified reason already present when the retry began",
+        "dotdiw",
+        'and ordinary_copy\n                        and observed.get("kind")',
+        'and ordinary_copy and not before_close.get("reason")\n                        and observed.get("kind")',
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_migration_resumes_after_the_closed_copys_reason_reply_is_lost",
+        ),
+    ),
+    (
+        "choices: provider export drops its choice",
+        "dotdiw",
+        '        if body.get("choice"):\n            shown["choice"] = body["choice"]\n',
+        "",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_a_directory_provider_preserves_the_choice_and_its_step_conditions",
+        ],
+    ),
+    (
+        "choices: provider export drops a condition",
+        "dotdiw",
+        '            if s.get("whenChoice") is not None:\n                step["when-choice"] = s["whenChoice"]\n',
+        "",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_a_directory_provider_preserves_the_choice_and_its_step_conditions",
+        ],
+    ),
+    (
+        "choices: conditional pour loses its scope",
+        "contracts/named-work-found-its-procedure.cesc.yaml",
+        "  poured:\n    eventClassId: event.procedure-poured\n    label:\n      anyOf:\n        - procedure_poured\n    count:\n      perCase: zeroOrOne\n    predicates:\n      - field: conditional\n        op: notEquals\n        value: true\n      - field: formulaId\n        op: exists\n      - field: moleculeId\n        op: exists\n    consumes:\n      - objectId: object.formula\n        state: surfaced\n        keyField: formulaId\n    produces:\n      - objectId: object.molecule\n        state: poured\n        keyField: moleculeId\n",
+        "  poured:\n    eventClassId: event.procedure-poured\n    label:\n      anyOf:\n        - procedure_poured\n    count:\n      perCase: zeroOrOne\n    predicates:\n      - field: formulaId\n        op: exists\n      - field: moleculeId\n        op: exists\n    consumes:\n      - objectId: object.formula\n        state: surfaced\n        keyField: formulaId\n    produces:\n      - objectId: object.molecule\n        state: poured\n        keyField: moleculeId\n",
+        [
+            "test_promise.py",
+            "TheWitnessLogUnderLocal.test_conditional_closures_are_factual_but_not_certified_by_the_unconditional_story",
+        ],
+    ),
+    (
+        "choices: a conditional close is reported as early",
+        "contracts/named-work-found-its-procedure.cesc.yaml",
+        "  closed_early:\n    eventClassId: event.molecule-closed-early\n    label:\n      anyOf:\n        - molecule_closed\n    count:\n      perCase: zeroOrOne\n    predicates:\n      - field: conditional\n        op: notEquals\n        value: true\n      - field: everyStepClosed\n        op: notEquals\n        value: true",
+        "  closed_early:\n    eventClassId: event.molecule-closed-early\n    label:\n      anyOf:\n        - molecule_closed\n    count:\n      perCase: zeroOrOne\n    predicates:\n      - field: everyStepClosed\n        op: notEquals\n        value: true",
+        [
+            "test_promise.py",
+            "TheWitnessLogUnderLocal.test_conditional_closures_are_factual_but_not_certified_by_the_unconditional_story",
+        ],
+    ),
+    (
+        "choices: an unfinished pour exposes eligible work",
+        "dotdiw",
+        '                and i["id"] not in held\n                and closing_choice_blocker(i, every, calls=calls, check_edges=True) is None',
+        "                and closing_choice_blocker(i, every, calls=calls, check_edges=True) is None",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_partial_choice_pour_exposes_no_eligible_preparation",
+        ],
+    ),
+    (
+        "choices: nested Beads ownership becomes encoded text",
+        "dotdiw",
+        '                    "--metadata=" + json.dumps({**beads_metadata(raw[owner_id]), BEADS_KEY: mine}),',
+        '                    "--set-metadata=" + BEADS_KEY + "=" + json.dumps(mine),',
+        [
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_two_calls_keep_their_own_choices_and_revising_one_reopens_only_its_consumers",
+        ],
+    ),
+    (
+        "choices: the witness attests a conditional completion",
+        "contracts/named-work-found-its-procedure.cesc.yaml",
+        "  completed:\n    eventClassId: event.molecule-closed\n    label:\n      anyOf:\n        - molecule_closed\n    count:\n      perCase: zeroOrOne\n    predicates:\n      - field: conditional\n        op: notEquals\n        value: true\n      - field: everyStepClosed\n        op: equals\n        value: true\n    consumes:\n      - objectId: object.molecule\n        state: poured\n        keyField: moleculeId\n    produces:\n      - objectId: object.work\n        state: done\n        keyField: workId\n",
+        "  completed:\n    eventClassId: event.molecule-closed\n    label:\n      anyOf:\n        - molecule_closed\n    count:\n      perCase: zeroOrOne\n    predicates:\n      - field: everyStepClosed\n        op: equals\n        value: true\n    consumes:\n      - objectId: object.molecule\n        state: poured\n        keyField: moleculeId\n    produces:\n      - objectId: object.work\n        state: done\n        keyField: workId\n",
+        [
+            "test_promise.py",
+            "TheWitnessLogUnderLocal.test_conditional_closures_are_factual_but_not_certified_by_the_unconditional_story",
+        ],
+    ),
+    (
+        "choices: deleted closed Jira history blocks a new run",
+        "trackers/jira.py",
+        '                if run and not (role and (role.get("whenChoice") or role.get("within"))):',
+        "                if True:",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_deleted_history_of_a_closed_run_does_not_block_unrelated_work",
+        ],
+    ),
+    (
+        "choices: returning to old values revives a selection",
+        "dotdiw",
+        '        return {"key": choice_record_key(records), "basis": view["basis"], "reopen": True}',
+        "        return None",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_reopened_preparation_never_revives_an_old_selection_even_with_the_same_timestamp",
+        ],
+    ),
+    (
+        "choices: a verification input lies outside the basis",
+        "dotdiw",
+        "    wanted = {step for _, step, _ in placeholders}\n",
+        "    wanted: set[str] = set()\n",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_every_resolved_verification_input_is_part_of_the_choice_basis",
+        ],
+    ),
+    (
+        "choices: Jira ignores a verification input outside prerequisites",
+        "trackers/jira.py",
+        "    wanted = {step for _, step, _ in placeholders}\n",
+        "    wanted: set[str] = set()\n",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_every_resolved_verification_input_is_part_of_the_choice_basis",
+        ],
+    ),
+    (
+        "choices: a local formula drops a step condition",
+        "dotdiw",
+        '                step["whenChoice"] = s["when-choice"]',
+        "                pass",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_a_choice_waits_for_its_prerequisites_and_enables_only_the_selected_step",
+        ],
+    ),
+    (
+        "choices: invalid declarations reach the tracker",
+        "dotdiw",
+        '    if found.get("choiceUnread"):',
+        "    if False:",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_invalid_choice_declarations_are_refused_before_the_tracker_writes",
+        ],
+    ),
+    (
+        "choices: a directory provider drops its choice",
+        "dotdiw",
+        '**({"choice": f["choice"]} if f.get("choice") else {}),',
+        "",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_a_directory_provider_preserves_the_choice_and_its_step_conditions",
+        ],
+    ),
+    (
+        "choices: plain provider text drops the condition",
+        "dotdiw",
+        '            told["whenChoice"] = line[len("When choice:") :].strip()',
+        "            pass",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_provider_descriptions_and_structured_fields_preserve_the_same_choice",
+        ],
+    ),
+    (
+        "choices: an older tracker receives a raw choice pour",
+        "dotdiw",
+        '        and not adapter["info"].get("choices")\n        and (',
+        "        and False\n        and (",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_an_older_adapter_keeps_ordinary_pours_and_refuses_choices_before_writing",
+        ],
+    ),
+    (
+        "choices: open preparation reads as ready to choose",
+        "dotdiw",
+        "    met = complete and all(",
+        "    met = True or complete and all(",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_a_choice_waits_for_its_prerequisites_and_enables_only_the_selected_step",
+        ],
+    ),
+    (
+        "choices: a selection ignores its stale basis",
+        "dotdiw",
+        '            if request["basis"] != view["basis"]:',
+        "            if False:",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_a_revised_draft_reopens_the_choice_in_the_same_run_and_rejects_the_old_basis",
+        ],
+    ),
+    (
+        "choices: a nonmatching outcome enables work",
+        "dotdiw",
+        ' or view.get("outcome") != at["whenChoice"]',
+        "",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_a_choice_waits_for_its_prerequisites_and_enables_only_the_selected_step",
+        ],
+    ),
+    (
+        "choices: the outer choice does not gate its call descendants",
+        "dotdiw",
+        '            return str(within)\n        at = every.get(str(within or "")) or {}',
+        "            return str(within)\n        at = {}",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_an_outer_choice_gates_every_step_of_a_called_formula",
+        ],
+    ),
+    (
+        "choices: an unselected branch counts toward completion",
+        "dotdiw",
+        '            if view and view["status"] == "filled" and view.get("outcome") != at["whenChoice"]:\n                return True',
+        '            if view and view["status"] == "filled" and view.get("outcome") != at["whenChoice"]:\n                return False',
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_an_outcome_does_not_complete_its_step_and_unchosen_steps_are_not_completed",
+        ],
+    ),
+    (
+        "choices: a reopening keeps preparation complete",
+        "dotdiw",
+        "            reset = {ident, *choice_reopened(ident, every, preparation=reopening)}\n",
+        "            reset = {ident, *choice_reopened(ident, every, preparation=False)}\n",
+        ["test_dotdiw.py", "FormulaChoices.test_explicit_reopening_requires_a_new_check_basis"],
+    ),
+    (
+        "choices: a revision keeps completed consumers",
+        "dotdiw",
+        "    return sorted(changed - {owner})",
+        "    return []",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_two_calls_keep_their_own_choices_and_revising_one_reopens_only_its_consumers",
+        ],
+    ),
+    (
+        "choices: a choice can be silently replaced",
+        "dotdiw",
+        '                    if view.get("outcome") != outcome:',
+        "                    if False:",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_a_filled_choice_is_idempotent_and_cannot_be_silently_replaced",
+        ],
+    ),
+    (
+        "choices: capture drops conditional rules",
+        "dotdiw",
+        '    if byid[parent].get("choice") or any(\n        r.get("choice") or r.get("whenChoice") is not None for r in members\n    ):',
+        "    if False:",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_formula_capture_refuses_to_drop_a_runs_choice_rules",
+        ],
+    ),
+    (
+        "choices: migration drops choice state",
+        "dotdiw",
+        '            if any(\n                i.get("choice") or i.get("choiceRecords") or i.get("whenChoice") is not None',
+        '            if False and any(\n                i.get("choice") or i.get("choiceRecords") or i.get("whenChoice") is not None',
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_migration_refuses_choice_runs_before_opening_the_target",
+        ],
+    ),
+    (
+        "choices: Jira publishes an unfinished write",
+        "trackers/jira.py",
+        '            "key": choice_record_key(records),\n            "basis": view["basis"],\n            "pending": True,',
+        '            "key": choice_record_key(records),\n            "basis": view["basis"],\n            "pending": False,',
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_interrupted_choice_enables_nothing_and_retry_finishes_its_existing_record",
+        ],
+    ),
+    (
+        "choices: Jira loses its recorded run inventory",
+        "trackers/jira.py",
+        '        for key in own.get("choiceItems") or []:',
+        "        for key in []:",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_step_omitted_by_search_is_still_required_and_can_be_returned_ready",
+        ],
+    ),
+    (
+        "choices: conflicting Jira outcomes choose one",
+        "trackers/jira.py",
+        '    if len(outcomes) > 1 or any(not vote.get("pending") for vote in barriers):',
+        '    if any(not vote.get("pending") for vote in barriers):',
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_concurrent_incompatible_stages_settle_as_conflicted",
+        ],
+    ),
+    (
+        "choices: Jira reopens only the choice",
+        "trackers/jira.py",
+        "preparation=reopening",
+        "preparation=False",
+        ["test_jira.py", "JiraFormulaChoices.test_explicit_reopening_requires_a_new_check_basis"],
+    ),
+    (
+        "choices: Beads reopens only the choice",
+        "dotdiw",
+        '    reset = {ident, *choice_reopened(ident, every, preparation=reopening)}\n    at = str(item.get("run") or ident)\n',
+        '    reset = {ident, *choice_reopened(ident, every, preparation=False)}\n    at = str(item.get("run") or ident)\n',
+        [
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_explicit_reopening_requires_a_new_check_basis",
+        ],
+    ),
+    (
         "journey tags: helper method loses its tag",
         "dotdiw",
         '    @journey("journey.write-a-procedure-down")\n    def echoes(',
@@ -244,8 +1329,8 @@ MUTATIONS = [
     (
         "the move leaves the needs behind",
         "dotdiw",
-        '                for need in needs:\n                    out = written("operation.add-need"',
-        '                for need in []:\n                    out = written("operation.add-need"',
+        'for need in needs:\n                    out = written(\n                        "operation.add-need"',
+        'for need in []:\n                    out = written(\n                        "operation.add-need"',
         ["test_tracker.py", "MovingBetweenAdapters.test_every_pair_and_back"],
     ),
     (
@@ -329,8 +1414,8 @@ MUTATIONS = [
     (
         "Jira reports a close it did not make",
         "trackers/jira.py",
-        '    if not transition_to(key, "done") or record(held(key))["status"] != "closed":\n        return False\n',
-        '    transition_to(key, "done")\n',
+        "    if transition is None:\n        return False\n    if checked is not None:",
+        "    if transition is None:\n        return True\n    if checked is not None:",
         ["test_jira.py", "TheHostedAdapter.test_a_close_with_no_way_to_done_is_refused"],
     ),
     (
@@ -390,8 +1475,8 @@ MUTATIONS = [
     (
         "a Jira assignee goes by name",
         "trackers/jira.py",
-        'call("PUT", of(key, "assignee"), {"accountId": who})',
-        'call("PUT", of(key, "assignee"), {"name": who})',
+        'fields["assignee"] = {"accountId": who}',
+        'fields["assignee"] = {"name": who}',
         ["test_jira.py", "TheHostedAdapter.test_an_assignee_is_an_account_id"],
     ),
     (
@@ -951,11 +2036,15 @@ MUTATIONS = [
     (
         "the check of beads runs in the worker's directory",
         "dotdiw",
-        "        os.chdir(scratch)\n",
-        "",
+        "            os.chdir(scratch)\n            results = conformance_scenario(\n"
+        "                lambda operation, **req: invoke_tracker(\n"
+        '                    "operation." + operation, dict(req, root=scratch, tracker=name)\n',
+        "            os.chdir(here)\n            results = conformance_scenario(\n"
+        "                lambda operation, **req: invoke_tracker(\n"
+        '                    "operation." + operation, dict(req, root=here, tracker=name)\n',
         [
             "test_dotdiw.py",
-            "WhatAModuleGetsWrong.test_the_check_of_beads_leaves_the_checkout_as_it_was",
+            "TheLocalAdapter.test_a_check_of_a_tracker_runs_alone_in_its_process",
         ],
     ),
     (
@@ -1269,8 +2358,8 @@ MUTATIONS = [
     (
         "jira sends the word me as an account id",
         "trackers/jira.py",
-        '                who = (\n                    myself().get("accountId")\n                    if request["assignee"] == "me"\n                    else request["assignee"]\n                )',
-        '                who = request["assignee"]',
+        'who = myself().get("accountId") if request["assignee"] == "me" else request["assignee"]',
+        'who = request["assignee"]',
         ["test_jira.py", "TheHostedAdapter.test_an_assignee_of_me_is_the_account_behind_the_token"],
     ),
     (
@@ -1461,8 +2550,8 @@ MUTATIONS = [
     (
         "the means are not handed to pour-steps",
         "dotdiw",
-        '                verifyUsing=list(formula.get("verifyUsing") or []),\n            ),\n',
-        "                verifyUsing=[],\n            ),\n",
+        '                verifyUsing=list(formula.get("verifyUsing") or []),',
+        "                verifyUsing=[],",
         [
             "test_dotdiw.py",
             "TheMeansToProveARun.test_a_pour_shows_the_means_and_the_root_keeps_them",
@@ -2467,7 +3556,7 @@ MUTATIONS = [
     (
         "jira pours steps that share an id",
         "trackers/jira.py",
-        "        if named in seen:\n",
+        "        if named in seen or scoped in authored:\n",
         "        if False:\n",
         ["test_jira.py", "TheTable.test_steps_that_share_an_id_pour_nothing"],
     ),
@@ -2481,8 +3570,8 @@ MUTATIONS = [
     (
         "a Jira issue made and not read back keeps no key",
         "trackers/jira.py",
-        '        out["summary"] = "Jira made %s and could not read it back: %s" % (key, out["summary"])\n        return out, key\n',
-        '        out["summary"] = "Jira made %s and could not read it back: %s" % (key, out["summary"])\n        return out, None\n',
+        '        return refusal, key\n    key = issue["key"]',
+        '        return refusal, None\n    key = issue["key"]',
         [
             "test_jira.py",
             "TheHostedAdapter.test_a_pour_names_what_jira_made_and_could_not_read_back",
@@ -2501,8 +3590,8 @@ MUTATIONS = [
     (
         "a cut-short Jira pour leaves out a step it made",
         "trackers/jira.py",
-        '        if key is not None:\n            ids[s["id"]] = key\n        if step["status"] != "completed":\n            return cut_short(step)\n',
-        '        if step["status"] != "completed":\n            return cut_short(step)\n        if key is not None:\n            ids[s["id"]] = key\n',
+        '        if key is not None:\n            ids[s["id"]] = (step.get("item") or {}).get("id") or key\n            native_steps[s["id"]] = step_receipt["id"]\n        if step["status"] != "completed":\n            return cut_short(step)\n',
+        '        if key is not None and step["status"] == "completed":\n            ids[s["id"]] = (step.get("item") or {}).get("id") or key\n            native_steps[s["id"]] = step_receipt["id"]\n        if step["status"] != "completed":\n            return cut_short(step)\n',
         [
             "test_jira.py",
             "TheHostedAdapter.test_a_pour_names_what_jira_made_and_could_not_read_back",
@@ -2511,8 +3600,8 @@ MUTATIONS = [
     (
         "a Jira create made and not read back hides its key",
         "trackers/jira.py",
-        '        out["summary"] = "Jira made %s and could not read it back: %s" % (key, out["summary"])\n',
-        '        out["summary"] = out["summary"]\n',
+        '        refusal["summary"] = "Jira made %s and could not read it back: %s" % (\n            key,\n            refusal["summary"],\n        )',
+        '        refusal["summary"] = "The allocated issue could not be read back."',
         [
             "test_jira.py",
             "TheHostedAdapter.test_a_create_names_what_jira_made_and_could_not_read_back",
@@ -2521,8 +3610,8 @@ MUTATIONS = [
     (
         "a pour hands the tracker a file",
         "dotdiw",
-        '                verifyUsing=list(formula.get("verifyUsing") or []),\n            ),\n',
-        '                verifyUsing=list(formula.get("verifyUsing") or []),\n                path=os.path.join(root, r["path"]) if found else None,\n            ),\n',
+        '                verifyUsing=list(formula.get("verifyUsing") or []),',
+        '                verifyUsing=list(formula.get("verifyUsing") or []),\n                path=os.path.join(root, r["path"]) if found else None,',
         [
             "test_dotdiw.py",
             "WhatAModuleGetsWrong.test_a_pour_hands_the_tracker_the_formula_and_no_file",
@@ -2727,8 +3816,8 @@ MUTATIONS = [
     (
         "the lookup answers a local formula as its file reads now",
         "dotdiw",
-        '        "formula": {\n            "description": found["desc"],\n            "verifyUsing": list(found["verifyUsing"]),\n            "steps": list(found["steps"]),\n        },\n',
-        '        "formula": {\n            "description": (load_formula(root, found["rel"]) or found)["desc"],\n            "verifyUsing": list((load_formula(root, found["rel"]) or found)["verifyUsing"]),\n            "steps": list((load_formula(root, found["rel"]) or found)["steps"]),\n        },\n',
+        '    body: FormulaBody = {\n        "description": found["desc"],\n        "verifyUsing": list(found["verifyUsing"]),\n        "steps": list(found["steps"]),\n    }',
+        '    body: FormulaBody = {\n        "description": (load_formula(root, found["rel"]) or found)["desc"],\n        "verifyUsing": list((load_formula(root, found["rel"]) or found)["verifyUsing"]),\n        "steps": list((load_formula(root, found["rel"]) or found)["steps"]),\n    }',
         ["test_promise.py", "TheTrackerDoor.test_a_pour_pours_the_formula_its_lookup_selected"],
     ),
     (
@@ -2983,8 +4072,8 @@ MUTATIONS = [
     (
         "jira lists children without their claims",
         "trackers/jira.py",
-        '        query = {"jql": jql, "maxResults": 100, "fields": FIELDS, "properties": PROPERTY}\n',
-        '        query = {"jql": jql, "maxResults": 100, "fields": FIELDS}\n',
+        "children[current] = public_record(issue)",
+        'children[current] = {k: v for k, v in public_record(issue).items() if k != "claim"}',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_step_poured_shows_its_claim_among_its_roots_children_as_a_search_reads_it",
@@ -2993,8 +4082,8 @@ MUTATIONS = [
     (
         "jira keeps no values",
         "trackers/jira.py",
-        '        call("PUT", of(key, "properties", name), body)\n',
-        "        pass\n",
+        '        call("PUT", target.path("properties", name), body)\n\n\nFIELDS',
+        "        pass\n\n\nFIELDS",
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
@@ -3007,8 +4096,8 @@ MUTATIONS = [
     (
         "a step with no claim takes values",
         "dotdiw",
-        '        if not item.get("claim"):\n            return {\n                "status": "failed",\n                "reason": "no-claim",\n',
-        '        if False:\n            return {\n                "status": "failed",\n                "reason": "no-claim",\n',
+        '        if not item.get("claim"):\n            return {\n                "status": "failed",\n                "reason": "no-claim",',
+        '        if False:\n            return {\n                "status": "failed",\n                "reason": "no-claim",',
         ["test_promise.py", "AStepsRun.test_nothing_is_recorded_where_it_should_not_be"],
     ),
     (
@@ -3028,8 +4117,8 @@ MUTATIONS = [
     (
         "a value that is not simple fills the means",
         "dotdiw",
-        "        return value if value is not None and CLAIM_SIMPLE.match(value) else None\n",
-        "        return value\n",
+        "                        if CLAIM_SIMPLE.match(value):\n",
+        "                        if True:\n",
         [
             "test_promise.py",
             "AStepsRun.test_a_value_that_is_not_simple_fills_the_claim_and_not_the_means",
@@ -3045,8 +4134,8 @@ MUTATIONS = [
     (
         "the journey answers no run",
         "dotdiw",
-        '    if read.get("run"):\n        out["run"] = read["run"]\n',
-        "    pass\n",
+        '    out: RecordWhatAStepFoundResponse = {\n        "status": read["status"],\n        "summary": read["summary"],\n        "exitCode": read.get("exitCode") or 0,\n    }\n    if read.get("run"):\n        out["run"] = read["run"]\n    if read.get("reason"):\n        out["reason"] = read["reason"]\n    return out',
+        '    out: RecordWhatAStepFoundResponse = {\n        "status": read["status"],\n        "summary": read["summary"],\n        "exitCode": read.get("exitCode") or 0,\n    }\n    pass\n    if read.get("reason"):\n        out["reason"] = read["reason"]\n    return out',
         ["test_promise.py", "AStepsRun.test_values_are_recorded_and_the_run_read_back"],
     ),
     (
@@ -3170,7 +4259,7 @@ MUTATIONS = [
     (
         "a run's steps are its root's children",
         "dotdiw",
-        '    listed = invoke_tracker("operation.list-items", dict(where, scope="all", run=top["id"]))\n',
+        '    listed = invoke_tracker("operation.list-items", dict(where, scope="all", run=run_address))\n',
         '    listed = dict(shown, items=shown.get("children"))\n',
         ["test_promise.py", "AStepsRun.test_a_step_moved_in_from_another_run_is_left_out"],
     ),
@@ -3244,8 +4333,8 @@ MUTATIONS = [
     (
         "jira pours a step without its run",
         "trackers/jira.py",
-        '                "run": root_id,\n',
-        '                "run": None,\n',
+        '                "run": root_id,\n            },\n            run_origin=receipt,\n',
+        '                "run": None,\n            },\n            run_origin=None,\n',
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
@@ -3258,15 +4347,15 @@ MUTATIONS = [
     (
         "jira keeps every write under one property",
         "trackers/jira.py",
-        '    return "%s%020d.%s" % (WRITE, moment, os.urandom(4).hex())\n',
+        '    return "%s%020d.v2-%s" % (WRITE, moment, os.urandom(4).hex())\n',
         '    return WRITE + "0"\n',
         ["test_jira.py", "TheHostedAdapter.test_a_writer_of_other_labels_keeps_what_it_recorded"],
     ),
     (
         "jira shows a step without its values",
         "trackers/jira.py",
-        '                full(i, project)\n                for i in as_they_stand(\n                    request.get("root"),\n                    project,\n                    search(\n                        "project = %s AND parent = %s',
-        '                i\n                for i in as_they_stand(\n                    request.get("root"),\n                    project,\n                    search(\n                        "project = %s AND parent = %s',
+        "children[current] = public_record(issue)",
+        "children[current] = public_record(dict(issue, properties={}))",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_ready_gives_the_etag_show_and_list_give_for_an_issue_with_values",
@@ -3295,7 +4384,7 @@ MUTATIONS = [
     (
         "a run is read from its root's children on the command line",
         "dotdiw",
-        '    listed = invoke_tracker("operation.list-items", dict(where, scope="all", run=top["id"]))\n',
+        '    listed = invoke_tracker("operation.list-items", dict(where, scope="all", run=run_address))\n',
         '    listed = dict(shown, items=shown.get("children"))\n',
         ["test_dotdiw.py", "TheClaimCommand.test_a_run_reads_only_the_steps_it_poured"],
     ),
@@ -3311,22 +4400,22 @@ MUTATIONS = [
     (
         "beads lists every item in a run",
         "dotdiw",
-        '        items = [i for i in items if i.get("run") == run][: limit or None]\n',
-        "        items = items[: limit or None]\n",
+        '    if run is not None:\n        items = [i for i in items if i.get("run") == run]\n    relevant: dict[str, str | None] = {}\n    if revisions and items:\n        if parent or request.get("scope") != "all":\n            context, unavailable = beads_revision_records(root)\n            if unavailable:\n                return failed_as(ListItemsResponse, "adapter-failed", unavailable["summary"])\n        relevant, projection_error = beads_choice_revision_ids(root, context)\n        if projection_error:\n            return failed_as(ListItemsResponse, "adapter-failed", projection_error["summary"])\n    selected: list[TrackerItem] = []\n    chunk = max(1, min(limit or 1024, 1024))\n    for at in range(0, len(items), chunk):\n        candidates = items[at : at + chunk]\n        needed = [item["id"] for item in candidates if item["id"] in relevant]\n        full_rows = beads_shown(needed, root) if needed else {}\n        if full_rows is None or any(ident not in full_rows for ident in needed):\n            return failed_as(\n                ListItemsResponse,\n                "adapter-failed",\n                "The tracker could not read every listed item\'s durable revision.",\n            )\n        for candidate in candidates:\n            item = (\n                beads_record(full_rows[candidate["id"]], revisions=relevant)\n                if candidate["id"] in full_rows\n                else candidate\n            )\n            if (\n                isinstance(relevant, BeadsChoiceRevisions)\n                and item["kind"] == "task"\n                and item["id"] in relevant.owners\n            ):\n                item["ownsRun"] = True\n            if (\n                (request.get("scope") == "all" or item["status"] != "closed")\n                and (not parent or item.get("parent") == parent)\n                and (run is None or item.get("run") == run)\n            ):\n                selected.append(item)\n        if limit and len(selected) >= limit:\n            break\n    items = selected[: limit or None]\n',
+        '    if run is not None:\n        items = list(items)\n    relevant: dict[str, str | None] = {}\n    if revisions and items:\n        if parent or request.get("scope") != "all":\n            context, unavailable = beads_revision_records(root)\n            if unavailable:\n                return failed_as(ListItemsResponse, "adapter-failed", unavailable["summary"])\n        relevant, projection_error = beads_choice_revision_ids(root, context)\n        if projection_error:\n            return failed_as(ListItemsResponse, "adapter-failed", projection_error["summary"])\n    selected: list[TrackerItem] = []\n    chunk = max(1, min(limit or 1024, 1024))\n    for at in range(0, len(items), chunk):\n        candidates = items[at : at + chunk]\n        needed = [item["id"] for item in candidates if item["id"] in relevant]\n        full_rows = beads_shown(needed, root) if needed else {}\n        if full_rows is None or any(ident not in full_rows for ident in needed):\n            return failed_as(\n                ListItemsResponse,\n                "adapter-failed",\n                "The tracker could not read every listed item\'s durable revision.",\n            )\n        for candidate in candidates:\n            item = (\n                beads_record(full_rows[candidate["id"]], revisions=relevant)\n                if candidate["id"] in full_rows\n                else candidate\n            )\n            if (\n                isinstance(relevant, BeadsChoiceRevisions)\n                and item["kind"] == "task"\n                and item["id"] in relevant.owners\n            ):\n                item["ownsRun"] = True\n            if (\n                (request.get("scope") == "all" or item["status"] != "closed")\n                and (not parent or item.get("parent") == parent)\n                and True\n            ):\n                selected.append(item)\n        if limit and len(selected) >= limit:\n            break\n    items = selected[: limit or None]\n',
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
         "jira lists every item in a run",
         "trackers/jira.py",
-        '                if run is None\n                or ((i.get("properties")',
-        '                if True\n                or ((i.get("properties")',
+        '    run = request.get("run")\n    under = request.get("parent")',
+        '    run = None\n    under = request.get("parent")',
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
         "jira lists a step without its values",
         "trackers/jira.py",
-        '                full(i, project)\n                for i in as_they_stand(\n                    request.get("root"), project, search(jql',
-        '                i\n                for i in as_they_stand(\n                    request.get("root"), project, search(jql',
+        'for whole in full_project_rows(request.get("root"), project, sources).values()',
+        "for whole in sources",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_issue_with_values_and_no_step_lists_as_it_shows",
@@ -3359,8 +4448,8 @@ MUTATIONS = [
     (
         "a root closes while a step of its run is open, under beads",
         "dotdiw",
-        '        poured = [i for i, o in before.items() if ident in (o.get("run"), o.get("within"))]\n',
-        "        poured = []\n",
+        "        if poured:\n",
+        '        poured = [i for i in poured if before.get(i, {}).get("run") != ident]\n        if poured:\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_a_root_named_by_its_short_id_is_held_as_by_its_full_one",
@@ -3369,8 +4458,9 @@ MUTATIONS = [
     (
         "a root closes while a step of its run is open, under jira",
         "trackers/jira.py",
-        '        if key in (own.get("run"), own.get("within")):\n',
-        "        if False:\n",
+        '                out.append(c["id"])\n    return out\n',
+        '                out.append(c["id"])\n'
+        '    return [child for child in out if every.get(child, {}).get("run") != key]\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_what_was_written_elsewhere_holds_a_close_by_what_a_search_finds",
@@ -3393,8 +4483,8 @@ MUTATIONS = [
     (
         "jira reads the writes newest first",
         "trackers/jira.py",
-        "    names = sorted(k for k in properties if write_moment(k) is not None)\n",
-        "    names = sorted((k for k in properties if write_moment(k) is not None), reverse=True)\n",
+        "    names = complete_writes(properties)\n",
+        "    names = list(reversed(complete_writes(properties)))\n",
         ["test_jira.py", "TheHostedAdapter.test_a_write_is_read_after_every_write_the_step_held"],
     ),
     (
@@ -3414,7 +4504,7 @@ MUTATIONS = [
     (
         "migrate leaves a parent it set late unset",
         "dotdiw",
-        '            out = written("operation.update-item", {"id": ids[ident], "parent": ids[parent]})\n',
+        '            out = update_copy(ident, {"parent": ids[parent]})\n',
         '            out = {"status": "completed"}\n',
         ["test_dotdiw.py", "TheClaimCommand.test_a_root_under_its_own_step_keeps_that_parent"],
     ),
@@ -3456,8 +4546,8 @@ MUTATIONS = [
     (
         "the pass-through closes a root while a step of its run is open",
         "dotdiw",
-        "                standing = what_stands_open(ident, before[ident], before, earlier, held)\n",
-        "                standing = []\n",
+        "                standing = what_stands_open(ident, every[ident], before, earlier, held, every)",
+        "                standing = []",
         [
             "test_dotdiw.py",
             "TheClaimCommand.test_under_beads_the_command_line_holds_a_root_while_a_step_of_its_run_is_open",
@@ -3506,8 +4596,8 @@ MUTATIONS = [
     (
         "jira leaves the root of a moved step's run open",
         "trackers/jira.py",
-        '        (item.get("run"), False),\n',
-        "",
+        '((item.get("parent"), True), (item.get("run"), False))',
+        '((item.get("parent"), True),)',
         [
             "test_jira.py",
             "TheHostedAdapter.test_the_last_step_closes_the_root_of_its_run_wherever_it_stands",
@@ -3523,16 +4613,15 @@ MUTATIONS = [
     (
         "beads lists every item in an empty run",
         "dotdiw",
-        "    if run is not None:\n"
-        '        items = [i for i in items if i.get("run") == run][: limit or None]\n',
-        '    if run:\n        items = [i for i in items if i.get("run") == run][: limit or None]\n',
+        '    if run is not None:\n        items = [i for i in items if i.get("run") == run]\n    relevant: dict[str, str | None] = {}\n    if revisions and items:\n        if parent or request.get("scope") != "all":\n            context, unavailable = beads_revision_records(root)\n            if unavailable:\n                return failed_as(ListItemsResponse, "adapter-failed", unavailable["summary"])\n        relevant, projection_error = beads_choice_revision_ids(root, context)\n        if projection_error:\n            return failed_as(ListItemsResponse, "adapter-failed", projection_error["summary"])\n    selected: list[TrackerItem] = []\n    chunk = max(1, min(limit or 1024, 1024))\n    for at in range(0, len(items), chunk):\n        candidates = items[at : at + chunk]\n        needed = [item["id"] for item in candidates if item["id"] in relevant]\n        full_rows = beads_shown(needed, root) if needed else {}\n        if full_rows is None or any(ident not in full_rows for ident in needed):\n            return failed_as(\n                ListItemsResponse,\n                "adapter-failed",\n                "The tracker could not read every listed item\'s durable revision.",\n            )\n        for candidate in candidates:\n            item = (\n                beads_record(full_rows[candidate["id"]], revisions=relevant)\n                if candidate["id"] in full_rows\n                else candidate\n            )\n            if (\n                isinstance(relevant, BeadsChoiceRevisions)\n                and item["kind"] == "task"\n                and item["id"] in relevant.owners\n            ):\n                item["ownsRun"] = True\n            if (\n                (request.get("scope") == "all" or item["status"] != "closed")\n                and (not parent or item.get("parent") == parent)\n                and (run is None or item.get("run") == run)\n            ):\n                selected.append(item)\n        if limit and len(selected) >= limit:\n            break\n    items = selected[: limit or None]\n',
+        '    if run:\n        items = [i for i in items if i.get("run") == run]\n    relevant: dict[str, str | None] = {}\n    if revisions and items:\n        if parent or request.get("scope") != "all":\n            context, unavailable = beads_revision_records(root)\n            if unavailable:\n                return failed_as(ListItemsResponse, "adapter-failed", unavailable["summary"])\n        relevant, projection_error = beads_choice_revision_ids(root, context)\n        if projection_error:\n            return failed_as(ListItemsResponse, "adapter-failed", projection_error["summary"])\n    selected: list[TrackerItem] = []\n    chunk = max(1, min(limit or 1024, 1024))\n    for at in range(0, len(items), chunk):\n        candidates = items[at : at + chunk]\n        needed = [item["id"] for item in candidates if item["id"] in relevant]\n        full_rows = beads_shown(needed, root) if needed else {}\n        if full_rows is None or any(ident not in full_rows for ident in needed):\n            return failed_as(\n                ListItemsResponse,\n                "adapter-failed",\n                "The tracker could not read every listed item\'s durable revision.",\n            )\n        for candidate in candidates:\n            item = (\n                beads_record(full_rows[candidate["id"]], revisions=relevant)\n                if candidate["id"] in full_rows\n                else candidate\n            )\n            if (\n                isinstance(relevant, BeadsChoiceRevisions)\n                and item["kind"] == "task"\n                and item["id"] in relevant.owners\n            ):\n                item["ownsRun"] = True\n            if (\n                (request.get("scope") == "all" or item["status"] != "closed")\n                and (not parent or item.get("parent") == parent)\n                and (not run or item.get("run") == run)\n            ):\n                selected.append(item)\n        if limit and len(selected) >= limit:\n            break\n    items = selected[: limit or None]\n',
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
         "jira lists every item in an empty run",
         "trackers/jira.py",
-        '                if run is None\n                or ((i.get("properties")',
-        '                if not run\n                or ((i.get("properties")',
+        '    run = request.get("run")\n    under = request.get("parent")',
+        '    run = request.get("run") or None\n    under = request.get("parent")',
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
@@ -3600,15 +4689,17 @@ MUTATIONS = [
     (
         "a forced close passes an open child",
         "dotdiw",
-        "        if i != ident and i not in earlier and ident in stands_under(o)\n",
-        "        if i != ident and i not in earlier and ident in stands_under(o)[1:]\n",
+        "                standing = what_stands_open(ident, every[ident], before, earlier, held, every)\n",
+        "                standing = what_stands_open(ident, every[ident], before, earlier, held, every)\n"
+        '                standing = [i for i in standing if before.get(i, {}).get("parent") != ident]\n',
         ["test_dotdiw.py", "TheClaimCommand.test_under_beads_every_way_of_closing_a_root_is_held"],
     ),
     (
         "a forced close passes an open need",
         "dotdiw",
-        '    needs = [n for n in item.get("needs") or [] if n in standing and n not in earlier]\n',
-        "    needs: list[str] = []\n",
+        "                standing = what_stands_open(ident, every[ident], before, earlier, held, every)\n",
+        "                standing = what_stands_open(ident, every[ident], before, earlier, held, every)\n"
+        '                standing = [i for i in standing if i not in (every[ident].get("needs") or [])]\n',
         ["test_dotdiw.py", "TheClaimCommand.test_under_beads_every_way_of_closing_a_root_is_held"],
     ),
     (
@@ -3624,8 +4715,8 @@ MUTATIONS = [
     (
         "a close by another command stands",
         "dotdiw",
-        "        waiting = what_stands_open(ident, now[ident], standing, set(), held)\n        if waiting:\n",
-        "        waiting = what_stands_open(ident, now[ident], standing, set(), held)\n        if False:\n",
+        "        waiting = what_stands_open(ident, now[ident], standing, set(), held, {**now, **standing})\n        if waiting:",
+        "        waiting = what_stands_open(ident, now[ident], standing, set(), held, {**now, **standing})\n        if False:",
         [
             "test_dotdiw.py",
             "TheClaimCommand.test_under_beads_what_a_close_closed_over_an_open_step_is_opened_again",
@@ -3664,8 +4755,8 @@ MUTATIONS = [
     (
         "local waits by needs alone",
         "dotdiw",
-        "        for nxt in needs + under:\n",
-        "        for nxt in needs:\n",
+        "        for nxt in needs + choice_waits(every.get(at) or {}, every, sources) + under:\n",
+        "        for nxt in needs + choice_waits(every.get(at) or {}, every):\n",
         [
             "test_dotdiw.py",
             "TheLocalAdapter.test_a_root_and_its_step_cannot_come_to_wait_on_each_other",
@@ -3717,8 +4808,8 @@ MUTATIONS = [
     (
         "local checks a parent before its write",
         "dotdiw",
-        '    try:\n        with local_write(conn):\n            if not local_fetch(conn, ident):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (parent == ident or parent in local_waiting(conn, ident, drop)):\n',
-        '    try:\n        early = local_waiting(conn, ident, [str(n) for n in request.get("dropNeeds") or []])\n        with local_write(conn):\n            if not local_fetch(conn, ident):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (parent == ident or parent in early):\n',
+        '    try:\n        with local_write(conn):\n            before = local_fetch(conn, ident)\n            if before is None:\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (parent == ident or parent in local_waiting(conn, ident, drop)):\n',
+        '    try:\n        early = local_waiting(conn, ident, [str(n) for n in request.get("dropNeeds") or []])\n        with local_write(conn):\n            before = local_fetch(conn, ident)\n            if before is None:\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (parent == ident or parent in early):\n',
         [
             "test_dotdiw.py",
             "TheLocalAdapter.test_a_parent_and_a_need_cannot_close_a_cycle_between_them",
@@ -3727,27 +4818,15 @@ MUTATIONS = [
     (
         "a close that says nothing completes its story",
         "contracts/named-work-found-its-procedure.cesc.yaml",
-        "    predicates:\n"
-        "      - field: everyStepClosed\n"
-        "        op: equals\n"
-        "        value: true\n",
-        "    predicates:\n"
-        "      - field: everyStepClosed\n"
-        "        op: notEquals\n"
-        "        value: false\n",
+        "      - field: everyStepClosed\n        op: equals\n        value: true\n",
+        "      - field: everyStepClosed\n        op: notEquals\n        value: false\n",
         ["poa", "antitrace.run-closed-by-an-older-witness"],
     ),
     (
         "a close that says nothing is not closed early",
         "contracts/named-work-found-its-procedure.cesc.yaml",
-        "    predicates:\n"
-        "      - field: everyStepClosed\n"
-        "        op: notEquals\n"
-        "        value: true\n",
-        "    predicates:\n"
-        "      - field: everyStepClosed\n"
-        "        op: equals\n"
-        "        value: false\n",
+        "      - field: everyStepClosed\n        op: notEquals\n        value: true\n",
+        "      - field: everyStepClosed\n        op: equals\n        value: false\n",
         ["poa", "antitrace.run-closed-by-an-older-witness"],
     ),
     (
@@ -3966,10 +5045,8 @@ MUTATIONS = [
     (
         "options before the verb hide a root's type",
         "dotdiw",
-        "    if args and (\n"
-        '        request.get("mark") or args[0].startswith("-") or args[0] in ("update", "q", "label")\n'
-        "    ):\n",
-        '    if args and args[0] in ("update", "q", "label"):\n',
+        '    if args and (\n        request.get("mark") or args[0].startswith("-") or args[0] in ("update", "q", "label", "dep")\n    ):\n',
+        '    if args and args[0] in ("update", "q", "label", "dep"):\n',
         ["test_dotdiw.py", "TheClaimCommand.test_under_beads_only_a_pour_makes_a_root"],
     ),
     (
@@ -4013,10 +5090,8 @@ MUTATIONS = [
     (
         "a close's own session hides dotdiw's mark",
         "dotdiw",
-        "    if args and (\n"
-        '        request.get("mark") or args[0].startswith("-") or args[0] in ("update", "q", "label")\n'
-        "    ):\n",
-        '    if args and (args[0].startswith("-") or args[0] in ("update", "q", "label")):\n',
+        '    if args and (\n        request.get("mark") or args[0].startswith("-") or args[0] in ("update", "q", "label", "dep")\n    ):\n',
+        '    if args and (args[0].startswith("-") or args[0] in ("update", "q", "label", "dep")):\n',
         [
             "test_dotdiw.py",
             "TheClaimCommand.test_under_beads_the_last_step_closes_the_root_of_its_run",
@@ -4042,8 +5117,8 @@ MUTATIONS = [
     (
         "what a typed close closed against the rule is not held as its own close",
         "dotdiw",
-        "        waiting = what_stands_open(ident, now[ident], standing, set(), held)\n        if waiting:\n",
-        "        waiting = what_stands_open(ident, now[ident], standing, set(), held)\n        if False:\n",
+        "        waiting = what_stands_open(ident, now[ident], standing, set(), held, {**now, **standing})\n        if waiting:",
+        "        waiting = what_stands_open(ident, now[ident], standing, set(), held, {**now, **standing})\n        if False:",
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_a_step_opened_again_as_its_root_closes_blocks_that_close",
@@ -4064,7 +5139,7 @@ MUTATIONS = [
         "dotdiw",
         '        return [], [unread(ident, listed["summary"]) for ident in named]\n',
         "        for ident in named:\n"
-        '            invoke_tracker("operation.update-item", dict(common, id=ident, status="open"))\n'
+        '            beads_to_status(ident, "open", common.get("root"))\n'
         '        return [], [unread(ident, listed["summary"]) for ident in named]\n',
         [
             "test_dotdiw.py",
@@ -4397,8 +5472,10 @@ MUTATIONS = [
     (
         "the item of a close bd failed is given as it stood before",
         "dotdiw",
-        "            item = beads_record(printed[0]) if printed and not left_open else now[ident]\n",
-        "            item = item if errored else now[ident]\n",
+        '    if answer["status"] != "blocked" and item is not None and not recovery_read:\n'
+        '        answer["item"] = item\n',
+        '    if answer["status"] != "blocked" and item is not None and not recovery_read:\n'
+        '        answer["item"] = every[ident] if errored else item\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_a_close_bd_fails_after_making_still_holds_the_run",
@@ -4444,8 +5521,8 @@ MUTATIONS = [
     (
         "an upgrade reads a plain listing",
         "dotdiw",
-        '    code, out, err = beads_quiet(["list", "--all", "--json", "-n", "0", *BEADS_EVERY_ROW], root)\n',
-        '    code, out, err = beads_quiet(["list", "--all", "--json", "-n", "0"], root)\n',
+        '    code, out, err = beads_quiet(["list", "--all", "--json", "-n", "0", *BEADS_EVERY_ROW], root)\n    if code != 0:\n        return beads_failed(dict, out, err, [])\n',
+        '    code, out, err = beads_quiet(["list", "--all", "--json", "-n", "0"], root)\n    if code != 0:\n        return beads_failed(dict, out, err, [])\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_an_upgrade_reads_the_issues_a_plain_listing_leaves_out",
@@ -4551,8 +5628,11 @@ MUTATIONS = [
     (
         "the item named, gone after its close, is answered as it stood before",
         "dotdiw",
-        "            now = {i: o for i, o in now.items() if i != ident}\n            item = None\n",
-        "            now = {i: o for i, o in now.items() if i != ident}\n",
+        '    if answer["status"] != "blocked" and item is not None and not recovery_read:\n'
+        '        answer["item"] = item\n',
+        '    if gone:\n        answer["item"] = every[ident]\n'
+        '    elif answer["status"] != "blocked" and item is not None and not recovery_read:\n'
+        '        answer["item"] = item\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_the_item_named_gone_after_its_close_is_not_read_back",
@@ -4571,8 +5651,8 @@ MUTATIONS = [
     (
         "a close of an item the tracker holds no more answers with an item",
         "dotdiw",
-        '    if answer["status"] != "blocked" and item is not None:\n',
-        '    if answer["status"] != "blocked":\n',
+        '    if answer["status"] != "blocked" and item is not None and not recovery_read:\n',
+        '    if answer["status"] != "blocked" and not recovery_read:\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_the_item_named_gone_after_its_close_is_not_read_back",
@@ -4631,8 +5711,8 @@ MUTATIONS = [
     (
         "a move copies the item shown in a listed one's place",
         "dotdiw",
-        '                shown = shown_by_its_id(\n                    item["id"],\n                    invoke_tracker(\n                        "operation.show-item", {"root": root, "tracker": src, "id": item["id"]}\n                    ),\n                )\n',
-        '                shown = invoke_tracker("operation.show-item", {"root": root, "tracker": src, "id": item["id"]})\n',
+        '                    shown = shown_by_its_id(\n                        item["id"],\n                        invoke_tracker(\n                            "operation.show-item", {"root": root, "tracker": src, "id": item["id"]}\n                        ),\n                    )\n',
+        '                    shown = invoke_tracker("operation.show-item", {"root": root, "tracker": src, "id": item["id"]})\n',
         [
             "test_dotdiw.py",
             "AnIdTheTrackerGaveIsReadWhole.test_a_move_copies_no_other_item_under_a_listed_id",
@@ -4741,8 +5821,8 @@ MUTATIONS = [
     (
         "a batch line under beads carries a second write in an id",
         "dotdiw",
-        "            if not re.fullmatch(r'[^\\s\"\\\\#][^\\s\"\\\\]*', word):\n",
-        '            if not re.fullmatch(r"(?s).+", word):\n',
+        "            if re.fullmatch(r'[^\\s\"\\\\#][^\\s\"\\\\]*', word):\n",
+        "            if word:\n",
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_an_id_that_would_be_two_writes_in_a_batch_writes_nothing",
@@ -4751,8 +5831,8 @@ MUTATIONS = [
     (
         "an update bd wrote to another item in its place completes",
         "dotdiw",
-        "            if wrote and ident not in wrote:\n                return failed_as(\n                    UpdateItemResponse,\n",
-        "            if False:\n                return failed_as(\n                    UpdateItemResponse,\n",
+        "        if wrote and ident not in wrote:\n            return failed_as(\n                UpdateItemResponse,\n",
+        "        if False:\n            return failed_as(\n                UpdateItemResponse,\n",
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_an_update_of_an_item_held_no_more_names_the_one_written",
@@ -4761,8 +5841,8 @@ MUTATIONS = [
     (
         "an update of an id bd reads as another's writes that other",
         "dotdiw",
-        '        if whole["status"] != "completed":\n            return failed_as(UpdateItemResponse, "item-not-found", whole["summary"])\n',
-        '        if False:\n            return failed_as(UpdateItemResponse, "item-not-found", whole["summary"])\n',
+        '    if whole["status"] != "completed":\n        return failed_as(UpdateItemResponse, "item-not-found", whole["summary"])\n',
+        '    if False:\n        return failed_as(UpdateItemResponse, "item-not-found", whole["summary"])\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_an_update_of_an_item_held_no_more_names_the_one_written",
@@ -4812,8 +5892,8 @@ MUTATIONS = [
     (
         "a claim writes by the word given, not the id it names",
         "dotdiw",
-        '        "operation.record-values", dict(where, id=str(item["id"]), values=values)\n',
-        '        "operation.record-values", dict(where, id=request["id"], values=values)\n',
+        'address = shown.get("nativeId") or str(item["id"])',
+        'address = request["id"]',
         [
             "test_dotdiw.py",
             "TheClaimCommand.test_under_beads_a_claim_is_recorded_on_the_step_named",
@@ -4862,8 +5942,8 @@ MUTATIONS = [
     (
         "a label remove of the run label runs",
         "dotdiw",
-        ' or args[0] in ("update", "q", "label")\n',
-        ' or args[0] in ("update", "q")\n',
+        ' or args[0] in ("update", "q", "label", "dep")\n',
+        ' or args[0] in ("update", "q", "dep")\n',
         [
             "test_dotdiw.py",
             "TheClaimCommand.test_under_beads_no_command_takes_the_run_label_off_a_step",
@@ -4922,8 +6002,8 @@ MUTATIONS = [
     (
         "bd's close is forced past its rule",
         "dotdiw",
-        '        argv = ["close", ident, "--json"]\n        reason = request.get("closeReason")\n',
-        '        argv = ["close", ident, "--json", "--force"]\n        reason = request.get("closeReason")\n',
+        '        argv = ["close", ident, "--json"]',
+        '        argv = ["close", ident, "--json", "--force"]',
         ["test_dotdiw.py", "TheBeadsAdapter.test_a_close_bds_rule_refuses_writes_nothing"],
     ),
     (
@@ -4939,8 +6019,10 @@ MUTATIONS = [
     (
         "the item is given as bd printed it, though it stands open",
         "dotdiw",
-        "            item = beads_record(printed[0]) if printed and not left_open else now[ident]\n",
-        "            item = beads_record(printed[0]) if printed else now[ident]\n",
+        '    if answer["status"] != "blocked" and item is not None and not recovery_read:\n'
+        '        answer["item"] = item\n',
+        '    if answer["status"] != "blocked" and item is not None and not recovery_read:\n'
+        '        answer["item"] = beads_record(printed[0]) if left_open and printed else item\n',
         ["test_dotdiw.py", "TheBeadsAdapter.test_a_close_bd_answers_and_does_not_make_is_no_close"],
     ),
     (
@@ -5051,7 +6133,7 @@ MUTATIONS = [
     (
         "a run's ETag leaves its items out",
         "dotdiw",
-        "    held = [item_etag(root)] + sorted(item_etag(i) for i in items)\n",
+        "    held = [item_etag(root, run_context=True)] + sorted(\n        item_etag(i, run_context=True) for i in items\n    )\n",
         "    held = [item_etag(root)]\n",
         [
             "test_dotdiw.py",
@@ -5061,8 +6143,8 @@ MUTATIONS = [
     (
         "a claim takes no lock",
         "dotdiw",
-        '    with held_for_writing(request.get("root"), request.get("tracker")) as held:\n',
-        "    with contextlib.nullcontext(True) as held:\n",
+        '    where = {"root": request.get("root"), "tracker": request.get("tracker")}\n    with held_for_writing(request.get("root"), request.get("tracker")) as held:',
+        '    where = {"root": request.get("root"), "tracker": request.get("tracker")}\n    with contextlib.nullcontext(True) as held:',
         [
             "test_dotdiw.py",
             "TheLocalAdapterHeldToWhatWasRead.test_a_claim_waits_on_the_workspace_lock",
@@ -5091,8 +6173,8 @@ MUTATIONS = [
     (
         "a write answered in records compares nothing",
         "dotdiw",
-        "                return refusal(operation, [compared])\n        holds: list[str] = []\n        refused, _ = held_at_the_command_line(\n",
-        "                pass\n        holds: list[str] = []\n        refused, _ = held_at_the_command_line(\n",
+        "                return refusal(operation, [compared])\n        holds: list[str] = []\n        refused, closing = held_at_the_command_line(\n",
+        "                pass\n        holds: list[str] = []\n        refused, closing = held_at_the_command_line(\n",
         [
             "test_dotdiw.py",
             "TheLocalAdapterHeldToWhatWasRead.test_a_write_on_a_stale_read_writes_nothing",
@@ -5121,8 +6203,8 @@ MUTATIONS = [
     (
         "beads lists an item without its description",
         "dotdiw",
-        '    argv = ["list", "--json", "-n", "0" if run is not None else str(limit)]\n',
-        '    argv = ["list", "--json", "--brief", "-n", "0" if run is not None else str(limit)]\n',
+        '    argv = ["list", "--json", "-n", "0"]\n',
+        '    argv = ["list", "--json", "--brief", "-n", "0"]\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapterHeldToWhatWasRead.test_a_listing_holds_every_field_of_each_item",
@@ -5371,8 +6453,8 @@ MUTATIONS = [
     (
         "a move lets go of its target between its writes",
         "dotdiw",
-        '        with held_for_writing(root, dst) as writing:\n            if not writing:\n                return {"status": "failed", "exitCode": 1, "summary": MOVE_BUSY % dst}\n            if told:\n                save()  # the stores it was told, kept though nothing is written\n\n            def written(operation: str, fields: dict[str, Any]) -> Response:\n                return invoke_tracker(operation, dict(fields, root=root, tracker=dst))\n',
-        '        with contextlib.nullcontext(True) as writing:\n            if not writing:\n                return {"status": "failed", "exitCode": 1, "summary": MOVE_BUSY % dst}\n            if told:\n                save()  # the stores it was told, kept though nothing is written\n\n            def written(operation: str, fields: dict[str, Any]) -> Response:\n                with held_for_writing(root, dst, until_logged=False) as held:\n                    if not held:\n                        return dict(TRACKER_BUSY)\n                    return invoke_tracker(operation, dict(fields, root=root, tracker=dst))\n',
+        "        with held_for_writing(root, dst) as writing:",
+        "        with contextlib.nullcontext(True) as writing:",
         [
             "test_jira.py",
             "AMoveWritesUnderTheTargetsLock.test_a_step_closed_before_the_move_makes_it_need_its_build_waits",
@@ -5381,8 +6463,8 @@ MUTATIONS = [
     (
         "a stopped move's step closes",
         "dotdiw",
-        "    stopped = stopped_here(common) if closing_words else {}\n",
-        "    stopped = {}\n",
+        "    stopped = stopped_here(common) if closing_words else MigrationHolds()\n",
+        "    stopped = MigrationHolds()\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_step_it_made_stays_unclosed_until_a_run_finishes_it",
@@ -5391,8 +6473,8 @@ MUTATIONS = [
     (
         "a stopped move's step closes through the pass-through",
         "dotdiw",
-        "    stopped = stopped_here(common) if closing_words else {}\n",
-        "    stopped = stopped_here(common) if closing_words and every is None else {}\n",
+        "    stopped = stopped_here(common) if closing_words else MigrationHolds()\n",
+        "    stopped = stopped_here(common) if every is None and closing_words else MigrationHolds()\n",
         [
             "test_dotdiw.py",
             "TheTrackerCommands.test_under_beads_an_issue_a_stopped_move_made_closes_once_it_is_finished",
@@ -5411,8 +6493,8 @@ MUTATIONS = [
     (
         "ready gives a stopped move's steps",
         "dotdiw",
-        '    if stopped:\n        items = [i for i in answer.get("items") or [] if i["id"] not in stopped]\n',
-        '    if False:\n        items = [i for i in answer.get("items") or [] if i["id"] not in stopped]\n',
+        "        if stopped:\n            check_identity = stopped.needs_identity()",
+        "        if False:\n            check_identity = stopped.needs_identity()",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_step_it_made_stays_unclosed_until_a_run_finishes_it",
@@ -5441,8 +6523,8 @@ MUTATIONS = [
     (
         "a stopped move holds what it settled",
         "dotdiw",
-        "        made = [str(m) for s, m in ids.items() if s not in settled]\n",
-        "        made = [str(m) for s, m in ids.items()]\n",
+        "            for source, key in ids.items()\n            if source not in settled",
+        "            for source, key in ids.items()",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_step_it_made_stays_unclosed_until_a_run_finishes_it",
@@ -5461,7 +6543,7 @@ MUTATIONS = [
     (
         "jira names no issue it made and could not read back",
         "trackers/jira.py",
-        "        out = dict(out, madeId=key)\n",
+        '        out = dict(\n            out, madeId=IssueTarget.from_issue(allocation, allocation["project"]).receipt_id()\n        )\n',
         "        out = dict(out)\n",
         [
             "test_jira.py",
@@ -5491,8 +6573,8 @@ MUTATIONS = [
     (
         "a move reads no item it made unread from its source",
         "dotdiw",
-        '                if item["id"] in settled and not deleted:\n',
-        '                if item["id"] in ids and not deleted:\n',
+        "                    check_identity\n                    or key not in settled\n                    or deleted\n                    or discover_owner",
+        "                    check_identity\n                    or key not in ids\n                    or deleted\n                    or discover_owner",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_unfinished_item_is_taken_as_jira_shows_it_while_its_search_lags",
@@ -5521,8 +6603,8 @@ MUTATIONS = [
     (
         "a move keeps the id of an item gone from the target",
         "dotdiw",
-        "                for ident in lost:\n                    forget(ident)\n",
-        "                for ident in lost:\n                    pass\n",
+        "                    forget(ident)\n                    for held in (settled, unread, unparented, relink):",
+        "                    pass\n                    for held in (settled, unread, unparented, relink):",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_issue_jira_made_without_its_step_is_made_again_once_deleted",
@@ -5531,8 +6613,8 @@ MUTATIONS = [
     (
         "a move reads an item it finished back on every run",
         "dotdiw",
-        '                unread.remove(ident)\n                (record.get("madeAs") or {}).pop(ident, None)\n                save()\n',
-        '                (record.get("madeAs") or {}).pop(ident, None)\n                save()\n',
+        '                    if item["id"] in unread:\n                        unread.remove(item["id"])\n',
+        '                    if item["id"] in unread:\n                        pass\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_issue_jira_made_and_could_not_read_back_is_finished_not_made_again",
@@ -5751,8 +6833,8 @@ MUTATIONS = [
     (
         "jira shows an issue of another project",
         "trackers/jira.py",
-        'def jira_show(request: Request) -> Response:\n    if config() is None:\n        return dict(NOT_CONFIGURED)\n    project, refused = opened(request.get("root"))\n    if refused or not project:\n        return refused or dict(NO_WORKSPACE)\n    key = request["id"]\n    try:\n        issue = fetch_here(key, project)\n',
-        'def jira_show(request: Request) -> Response:\n    if config() is None:\n        return dict(NOT_CONFIGURED)\n    project, refused = opened(request.get("root"))\n    if refused or not project:\n        return refused or dict(NO_WORKSPACE)\n    key = request["id"]\n    try:\n        issue = fetch(key)\n',
+        "        else:\n            issue = fetch_here(key, project)\n        if issue is None:",
+        "        else:\n            issue = fetch(key)\n        if issue is None:",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_checkout_on_another_project_reaches_no_issue_of_this_one",
@@ -5761,11 +6843,11 @@ MUTATIONS = [
     (
         "jira closes an issue of another project",
         "trackers/jira.py",
-        'def jira_close(request: Request) -> Response:\n    if config() is None:\n        return dict(NOT_CONFIGURED)\n    project, refused = opened(request.get("root"))\n    if refused or not project:\n        return refused or dict(NO_WORKSPACE)\n    key = request["id"]\n    try:\n        issue = fetch_here(key, project)\n',
-        'def jira_close(request: Request) -> Response:\n    if config() is None:\n        return dict(NOT_CONFIGURED)\n    project, refused = opened(request.get("root"))\n    if refused or not project:\n        return refused or dict(NO_WORKSPACE)\n    key = request["id"]\n    try:\n        issue = fetch(key)\n',
+        "issue = fetch_here(key, project, observations)\n        if issue is None:",
+        "issue = fetch(key, observations)\n        if issue is None:",
         [
             "test_jira.py",
-            "AStoppedMoveHoldsWhatItMade.test_a_checkout_on_another_project_reaches_no_issue_of_this_one",
+            "JiraFormulaChoices.test_refused_foreign_close_publishes_no_identity",
         ],
     ),
     (
@@ -5781,8 +6863,8 @@ MUTATIONS = [
     (
         "jira updates an issue of another project",
         "trackers/jira.py",
-        '        issue = fetch_here(key, project)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        key = issue["key"]  # as Jira gives it, which reads a key in any case\n        drop =',
-        '        issue = fetch(key)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        key = issue["key"]  # as Jira gives it, which reads a key in any case\n        drop =',
+        '        issue = fetch_here(key, project)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        target = IssueTarget.from_issue(issue, project)\n        key = target.key\n        if request.get("reconfirmDeletedIds"):',
+        '        issue = fetch(key)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        target = IssueTarget.from_issue(issue, project)\n        key = target.key\n        if request.get("reconfirmDeletedIds"):',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_checkout_on_another_project_reaches_no_issue_of_this_one",
@@ -5811,8 +6893,8 @@ MUTATIONS = [
     (
         "jira closes the root another project's issue stands under",
         "trackers/jira.py",
-        "        above = fetch_here(up, project)\n        if above is not None and (not must_be_root or",
-        "        above = fetch(up) if must_be_root else fetch_here(up, project)\n        if above is not None and (not must_be_root or",
+        "        above = fetch_here(lookup, project)\n        if above is None or (must_be_root and",
+        "        above = fetch(lookup) if must_be_root else fetch_here(lookup, project)\n        if above is None or (must_be_root and",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_checkout_on_another_project_reaches_no_issue_of_this_one",
@@ -5821,8 +6903,8 @@ MUTATIONS = [
     (
         "jira closes the root another project's issue was poured in",
         "trackers/jira.py",
-        "        above = fetch_here(up, project)\n        if above is not None and (not must_be_root or",
-        "        above = fetch_here(up, project) if must_be_root else fetch(up)\n        if above is not None and (not must_be_root or",
+        '            if above and above["fields"]["project"]["key"] != project:\n',
+        "            if False:\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_checkout_on_another_project_reaches_no_issue_of_this_one",
@@ -5951,8 +7033,8 @@ MUTATIONS = [
     (
         "jira makes an issue under a parent of another project",
         "trackers/jira.py",
-        "                above = fetch_here(request[field], project) if request.get(field) else None\n",
-        "                above = fetch(request[field]) if request.get(field) else None\n",
+        "                above = fetch_here(address, project) if address else None",
+        "                above = fetch(address) if address else None",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_checkout_on_another_project_reaches_no_issue_of_this_one",
@@ -5961,8 +7043,8 @@ MUTATIONS = [
     (
         "jira makes an issue in a run of another project",
         "trackers/jira.py",
-        '            for field in ("parent", "run", "within"):\n',
-        '            for field in ("parent",):\n',
+        '            for field, participant in (("parent", "parent"), ("run", "run"), ("within", "caller")):',
+        '            for field, participant in (("parent", "parent"), ("within", "caller")):',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_checkout_on_another_project_reaches_no_issue_of_this_one",
@@ -5971,8 +7053,8 @@ MUTATIONS = [
     (
         "jira checks no parent a create names",
         "trackers/jira.py",
-        '    if config() is not None and (\n        request.get("parent") or request.get("run") or request.get("within")\n    ):\n',
-        "    if False:\n",
+        '    if config() is not None and (\n        request.get("parent")',
+        '    if False and (\n        request.get("parent")',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_checkout_on_another_project_reaches_no_issue_of_this_one",
@@ -5991,8 +7073,8 @@ MUTATIONS = [
     (
         "jira's ready takes another project's need for open",
         "trackers/jira.py",
-        '        for n in sorted({n for i in items for n in i["needs"]} - set(status)):\n',
-        "        for n in []:\n",
+        "            dependency_issue = listed_issue(key, None, visible_only=True)",
+        "            dependency_issue = listed_issue(key, project, visible_only=True)",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_issue_waiting_on_a_closed_issue_of_another_project_is_ready",
@@ -6001,8 +7083,8 @@ MUTATIONS = [
     (
         "jira's ready takes another project's need for closed",
         "trackers/jira.py",
-        '            status[n] = record(issue)["status"] if issue is not None else "open"\n',
-        '            status[n] = "closed"\n',
+        "        records = choice_evidence_records(issues, inactive_edges, inventory.verified_runs)",
+        '        records = choice_evidence_records(issues, inactive_edges, inventory.verified_runs)\n        for key, issue in issues.items():\n            if issue["fields"]["project"]["key"] != project:\n                records[key]["status"] = "closed"',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_issue_waiting_on_a_closed_issue_of_another_project_is_ready",
@@ -6021,8 +7103,8 @@ MUTATIONS = [
     (
         "a move settles nothing as it closes",
         "dotdiw",
-        '                        settle([item["id"]])\n                        open_there.discard(copy_id)\n                        save()\n',
-        "                        pass\n",
+        '                        if failure := settle([item["id"]]):\n                            return failure\n                        open_there.discard(copy_address(item["id"]))\n                        save()',
+        "                        pass",
         [
             "test_tracker.py",
             "AnInterruptedMove.test_a_finished_move_writes_nothing_again",
@@ -6071,8 +7153,8 @@ MUTATIONS = [
     (
         "a move reads not whole what it makes again",
         "dotdiw",
-        '                if item["id"] in settled and not deleted:\n',
-        '                if item["id"] in settled:\n',
+        "                    check_identity\n                    or key not in settled\n                    or deleted\n                    or discover_owner",
+        "                    check_identity\n                    or key not in settled\n                    or discover_owner",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_finished_issue_said_deleted_is_made_again",
@@ -6121,11 +7203,11 @@ MUTATIONS = [
     (
         "jira puts a parent into a query as it is given",
         "trackers/jira.py",
-        '            jql += " AND parent = %s" % text(under)\n',
-        '            jql += " AND parent = %s" % under\n',
+        '        "project = %s AND parent = %s ORDER BY created ASC" % (text(project), text(parent))',
+        '        "project = %s AND parent = %s ORDER BY created ASC" % (text(project), parent)',
         [
             "test_jira.py",
-            "AStoppedMoveHoldsWhatItMade.test_a_listing_under_a_parent_reaches_no_other_project",
+            "JiraFormulaChoices.test_a_parent_and_run_filter_reads_only_that_parents_visible_members",
         ],
     ),
     (
@@ -6241,7 +7323,7 @@ MUTATIONS = [
     (
         "a move takes an item as its listing has it",
         "dotdiw",
-        '                items[n] = cast(TrackerItem, dict(item, **shown["item"]))\n',
+        '                    item = listed_ids[key] = shown["item"]\n',
         "",
         [
             "test_jira.py",
@@ -6331,7 +7413,7 @@ MUTATIONS = [
     (
         "jira keeps no issue it makes",
         "trackers/jira.py",
-        '    wrote(request.get("root"), key, request.get("parent"), request.get("run"))\n',
+        '    wrote(\n        request.get("root"),\n        key,\n        current_parent,\n        request.get("run"),\n        request.get("within"),\n        parent_confirmed=True,\n        issue_id=made.get("id"),\n    )\n',
         "",
         [
             "test_jira.py",
@@ -6351,8 +7433,8 @@ MUTATIONS = [
     (
         "jira reads by key nothing it wrote of late",
         "trackers/jira.py",
-        "    for k in reversed(again):\n",
-        "    for k in []:\n",
+        "        pending_children = list(reversed(again))\n",
+        "        pending_children = []\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_child_made_a_moment_ago_holds_its_parents_close_though_no_search_finds_it",
@@ -6361,18 +7443,18 @@ MUTATIONS = [
     (
         "jira answers a root's close by a step a search has open",
         "trackers/jira.py",
-        '            if k not in again and r["status"] != "closed":\n',
-        '            if r["status"] != "closed":\n',
+        "            found[ident] = current\n",
+        "            pass\n",
         [
             "test_jira.py",
-            "AStoppedMoveHoldsWhatItMade.test_a_step_closed_right_after_its_pour_leaves_the_root_open",
+            "JiraFormulaChoices.test_exact_closed_member_overrides_an_open_search_row",
         ],
     ),
     (
         "jira keeps no issue it closes",
         "trackers/jira.py",
-        '        wrote(checkout, key, item.get("parent"), item.get("run"), item.get("within"))\n',
-        "",
+        '        discovery = choice_discovery(project, issue, checkout)\n        wrote(checkout, key, item.get("parent"), item.get("run"), item.get("within"))\n',
+        "        discovery = choice_discovery(project, issue, checkout)\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_child_closed_or_opened_a_moment_ago_is_read_as_it_stands",
@@ -6381,8 +7463,9 @@ MUTATIONS = [
     (
         "jira keeps no issue it opens again",
         "trackers/jira.py",
-        '        wrote(request.get("root"), key, request.get("parent") or was.get("parent"), was.get("run"))\n',
-        "",
+        '    if "parent" in request or request.get("dropParent"):\n        wrote(\n',
+        '    if request.get("status") != "open" and ("parent" in request or request.get("dropParent")):\n'
+        "        wrote(\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_child_closed_or_opened_a_moment_ago_is_read_as_it_stands",
@@ -6391,8 +7474,8 @@ MUTATIONS = [
     (
         "jira keeps an issue it moves without what it now stands under",
         "trackers/jira.py",
-        '        wrote(request.get("root"), key, request.get("parent") or was.get("parent"), was.get("run"))\n',
-        '        wrote(request.get("root"), key, was.get("parent"), was.get("run"))\n',
+        "        if not name.startswith(PARENT_CANDIDATE) or not isinstance(receipt, dict):\n",
+        "        if True:\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_child_moved_under_another_a_moment_ago_holds_that_ones_close",
@@ -6401,8 +7484,8 @@ MUTATIONS = [
     (
         "jira's listing lacks what it wrote a moment ago",
         "trackers/jira.py",
-        "        if key in have or (under and under not in above):\n            continue\n",
-        "        if True:\n            continue\n",
+        "            if key in have or (under and under not in above):\n                continue\n",
+        "            if True:\n                continue\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_issue_made_a_moment_ago_is_listed_and_moved_though_no_search_finds_it",
@@ -6411,8 +7494,8 @@ MUTATIONS = [
     (
         "jira lists another project's issue it wrote",
         "trackers/jira.py",
-        "        fresh = fetch_here(key, project)\n        if fresh is not None and not (under",
-        "        fresh = fetch(key)\n        if fresh is not None and not (under",
+        "fresh = listed_issue(key, project, visible_only=visible_only, observations=observations)",
+        "fresh = listed_issue(key, None, visible_only=visible_only, observations=observations)",
         [
             "test_jira.py",
             "TheHostedAdapter.test_an_issue_written_lately_and_moved_to_another_project_is_none_of_this_listing",
@@ -6421,8 +7504,8 @@ MUTATIONS = [
     (
         "jira forgets nothing it wrote",
         "trackers/jira.py",
-        '            kept = [e for e in entries(fh) if e["at"] > now - RECENT_SECONDS]\n',
-        "            kept = entries(fh)\n",
+        'if parent_journal_entry(e) or e["at"] > now - RECENT_SECONDS',
+        "if True",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_what_was_written_longer_ago_than_a_search_lags_is_kept_no_more",
@@ -6431,8 +7514,8 @@ MUTATIONS = [
     (
         "jira reads what it wrote longer ago than a search lags",
         "trackers/jira.py",
-        '        if e.get("site") == cfg[0] and e["at"] > time.time() - RECENT_SECONDS:\n',
-        '        if e.get("site") == cfg[0]:\n',
+        '        if e["at"] <= cutoff:\n',
+        "        if False:\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_what_was_written_longer_ago_than_a_search_lags_is_kept_no_more",
@@ -6441,8 +7524,8 @@ MUTATIONS = [
     (
         "jira reads another site's writes as this one's",
         "trackers/jira.py",
-        '        if e.get("site") == cfg[0] and e["at"] > time.time() - RECENT_SECONDS:\n',
-        '        if e["at"] > time.time() - RECENT_SECONDS:\n',
+        '        if e.get("site") != cfg[0]:\n',
+        "        if False:\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_what_was_written_longer_ago_than_a_search_lags_is_kept_no_more",
@@ -6511,7 +7594,7 @@ MUTATIONS = [
     (
         "the guard says nothing of what a move holds",
         "dotdiw",
-        "        holds.extend(sorted(stopped))\n",
+        "        holds.extend(stopped.keep_open())\n",
         "        pass\n",
         [
             "test_jira.py",
@@ -6521,8 +7604,8 @@ MUTATIONS = [
     (
         "jira's close closes in its wake what a move holds",
         "trackers/jira.py",
-        '        if root["id"] in keep or root["id"] in closed or root["kind"] == "guard":\n',
-        '        if root["id"] in closed or root["kind"] == "guard":\n',
+        '                issue["id"] in keep\n                or root["id"] in keep\n                or "allocation:" + str(allocation_token(issue)) in keep\n                or root["id"] in closed\n',
+        '                root["id"] in closed\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_root_held_to_wait_on_an_issue_made_again_stays_open_in_the_wake_of_its_run",
@@ -6571,8 +7654,8 @@ MUTATIONS = [
     (
         "jira holds a close to what stands under the key as it was typed",
         "trackers/jira.py",
-        '        key = issue["key"]  # as Jira gives it, which reads a key in any case\n        item = record(issue)\n',
-        "        item = record(issue)\n",
+        '        key = issue["key"]  # as Jira gives it, which reads a key in any case\n        target = IssueTarget.from_issue(issue, project)\n        item = record(issue)\n',
+        "        target = IssueTarget.from_issue(issue, project)\n        item = record(issue)\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_key_in_another_case_is_the_issue_it_names",
@@ -6581,8 +7664,8 @@ MUTATIONS = [
     (
         "jira links issues under the keys as they were typed",
         "trackers/jira.py",
-        '            ends.append(str(issue["key"]))\n',
-        "            ends.append(one)\n",
+        '"summary": "%s needs %s." % (ident, needs),\n        "edge": {"id": ident, "needs": needs}',
+        '"summary": "%s needs %s." % (ident, needs),\n        "edge": {"id": request["id"], "needs": request["needs"]}',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_key_in_another_case_is_the_issue_it_names",
@@ -6591,18 +7674,18 @@ MUTATIONS = [
     (
         "jira makes an issue under its parent's key as it was typed",
         "trackers/jira.py",
-        '                    request = dict(request, **{field: above["key"]})\n',
-        "                    pass\n",
+        '        fields["parent"] = {"id": parent_id} if parent_id else {"key": request["parent"]}\n',
+        '        fields["parent"] = {"key": request["parent"]}\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_key_in_another_case_is_the_issue_it_names",
         ],
     ),
     (
-        "jira moves an issue under its parent's key as it was typed",
+        "jira refuses a parent whose key is supplied in another case",
         "trackers/jira.py",
-        '            request = dict(request, parent=above["key"])\n',
-        "",
+        'above = fetch_here(request["parent"], project)\n            if above is None:',
+        'above = fetch_here(request["parent"], project)\n            if above is None or above["key"] != request["parent"]:',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_key_in_another_case_is_the_issue_it_names",
@@ -6611,7 +7694,7 @@ MUTATIONS = [
     (
         "jira lists under a parent's key as it was typed",
         "trackers/jira.py",
-        '            under = above["key"] if above is not None else under\n',
+        '        parent = parent_issue.get("key", parent)\n',
         "",
         [
             "test_jira.py",
@@ -6631,11 +7714,11 @@ MUTATIONS = [
     (
         "jira writes a second reason on an issue closed with one",
         "trackers/jira.py",
-        '            if request.get("closeReason") and not item.get("reason"):\n',
-        '            if request.get("closeReason"):\n',
+        'if item["status"] == "closed" and not item.get("reason"):',
+        'if item["status"] == "closed":',
         [
             "test_jira.py",
-            "AStoppedMoveHoldsWhatItMade.test_a_close_cut_short_keeps_its_reason_on_the_next_run",
+            "JiraFormulaChoices.test_repeat_close_preserves_a_concurrent_reopen_or_existing_reason",
         ],
     ),
     (
@@ -6711,8 +7794,8 @@ MUTATIONS = [
     (
         "a move takes off no need the source no longer shows",
         "dotdiw",
-        '                if drop:\n                    out = written("operation.update-item", {"id": copy_id, "dropNeeds": drop})\n',
-        '                if False:\n                    out = written("operation.update-item", {"id": copy_id, "dropNeeds": drop})\n',
+        '                if drop:\n                    out = written(\n                        "operation.update-item",\n                        {"id": copy_address(ident), "dropNeeds": drop},',
+        '                if False:\n                    out = written(\n                        "operation.update-item",\n                        {"id": copy_address(ident), "dropNeeds": drop},',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_need_turned_round_in_jira_while_stopped_is_written_as_jira_shows_it",
@@ -6731,8 +7814,8 @@ MUTATIONS = [
     (
         "local takes off no need it is told to",
         "dotdiw",
-        '                conn.execute("DELETE FROM edges WHERE id = ? AND needs = ?", (ident, need))\n',
-        "                pass\n",
+        '            removed = sum(\n                conn.execute("DELETE FROM edges WHERE id = ? AND needs = ?", (ident, need)).rowcount\n                for need in drop\n            )\n',
+        '            removed = sum(\n                conn.execute("DELETE FROM edges WHERE id = ? AND needs = ?", (ident, need)).rowcount\n                for need in []\n            )\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_need_turned_round_in_jira_while_stopped_is_written_as_jira_shows_it",
@@ -6741,8 +7824,8 @@ MUTATIONS = [
     (
         "jira takes off no need it is told to",
         "trackers/jira.py",
-        '                call(\n                    "DELETE",\n                    "/rest/api/3/issueLink/%s" % urllib.parse.quote(str(link["id"]), safe=""),\n                )\n',
-        "                pass\n",
+        '                remove_link(target.native_id, str(link["id"]))',
+        "                pass",
         [
             "test_jira.py",
             "TheHostedAdapter.test_it_is_listed_from_the_home_and_passes_the_check",
@@ -6751,8 +7834,8 @@ MUTATIONS = [
     (
         "beads takes off no need it is told to",
         "dotdiw",
-        '            code, out, err = beads_batch([["dep", "remove", ident, n] for n in drop], root)\n',
-        '            code, out, err = 0, "", ""\n',
+        "        for n in removed:\n            graph.extend",
+        "        for n in []:\n            graph.extend",
         [
             "test_tracker.py",
             "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter",
@@ -6761,8 +7844,8 @@ MUTATIONS = [
     (
         "a move writes no parent the source set while it stood stopped",
         "dotdiw",
-        '                if above is not None and above != copy.get("parent"):\n',
-        "                if False:\n",
+        '                    if graph["parent"] != copy_address(item["parent"]):',
+        "                    if False:",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_parent_written_in_the_source_between_runs_reaches_the_copy",
@@ -6791,8 +7874,8 @@ MUTATIONS = [
     (
         "a move writes no values the source recorded while it stood stopped",
         "dotdiw",
-        '                for values in writes:\n                    out = written("operation.record-values"',
-        '                for values in []:\n                    out = written("operation.record-values"',
+        'for values in writes:\n                    out = written(\n                        "operation.record-values"',
+        'for values in []:\n                    out = written(\n                        "operation.record-values"',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_title_a_priority_and_values_written_between_runs_reach_the_copy",
@@ -6811,8 +7894,8 @@ MUTATIONS = [
     (
         "a move's close leaves open nothing it has yet to close",
         "dotdiw",
-        '                            "keepOpen": sorted(open_there - {ids[item["id"]]}),\n',
-        '                            "keepOpen": [],\n',
+        '"keepOpen": sorted(open_there - {copy_address(item["id"])}),',
+        '"keepOpen": [],',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_closed_run_root_keeps_its_own_close_reason_either_way",
@@ -6951,8 +8034,8 @@ MUTATIONS = [
     (
         "jira rewrites its journal in place",
         "trackers/jira.py",
-        '                with open(temporary, "w", encoding="utf-8") as fh:\n                    fh.write("".join(json.dumps(e) + "\\n" for e in kept + [entry]))\n',
-        '                with open(path, "w", encoding="utf-8") as fh:\n                    fh.write("".join(json.dumps(e) + "\\n" for e in kept + [entry]))\n',
+        '                with open(temporary, "w", encoding="utf-8") as fh:\n                    fh.write("".join(json.dumps(e) + "\\n" for e in kept))\n',
+        '                with open(path, "w", encoding="utf-8") as fh:\n                    fh.write("".join(json.dumps(e) + "\\n" for e in kept))\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_write_of_the_journal_that_fails_keeps_what_it_held",
@@ -6981,8 +8064,8 @@ MUTATIONS = [
     (
         "jira keeps every value of a make in each property",
         "trackers/jira.py",
-        "                keep_values(key, values, {})",
-        '                call("PUT", of(key, "properties", write_name({})), {"values": values})',
+        '                keep_values(target, values, dict(issue.get("properties") or {}))',
+        '                call("PUT", of(allocated, "properties", write_name({})), {"values": values})',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_values_too_long_for_one_property_are_kept_one_property_each",
@@ -7001,8 +8084,8 @@ MUTATIONS = [
     (
         "jira closes nothing in the wake of a close of a closed step",
         "trackers/jira.py",
-        "            after = in_the_wake(checkout, project, item, keep, done_at)\n",
-        "            after: list[str] = []\n",
+        "            after = in_the_wake(checkout, project, issue, keep, done_at)\n",
+        "            after = {}\n",
         [
             "test_jira.py",
             "TheHostedAdapter.test_a_step_closed_again_after_a_close_cut_short_closes_its_root",
@@ -7128,8 +8211,8 @@ MUTATIONS = [
     (
         "beads writes the parent before it takes needs off",
         "dotdiw",
-        '        if drop:\n            # Each need taken off through bd\'s batch, which reads both ids\n            # whole, as add-need\'s are written -- before the parent is\n            # written, so that one that waited on the item only through\n            # such a need is no cycle.\n            code, out, err = beads_batch([["dep", "remove", ident, n] for n in drop], root)\n            if code != 0:\n                return beads_failed(UpdateItemResponse, out, err, refusals)\n        if flags:\n            code, out, err = beads_quiet(\n                ["update", ident, "--json"] + beads_typed(flags, root)[0], root\n            )\n            if code != 0:\n                if drop:\n                    # bd refused the rest: the needs taken off for it are\n                    # put back, so that a refused update writes none of it.\n                    beads_batch([["dep", "add", ident, n] for n in drop], root)\n                return beads_failed(UpdateItemResponse, out, err, refusals)\n            wrote = [str(r.get("id")) for r in beads_json(out)]\n            if wrote and ident not in wrote:\n                return failed_as(\n                    UpdateItemResponse,\n                    "item-not-found",\n                    "The tracker holds %s no more, and wrote the update to %s in its place."\n                    % (ident, wrote[0]),\n                )\n',
-        '        if flags:\n            code, out, err = beads_quiet(\n                ["update", ident, "--json"] + beads_typed(flags, root)[0], root\n            )\n            if code != 0:\n                if drop:\n                    # bd refused the rest: the needs taken off for it are\n                    # put back, so that a refused update writes none of it.\n                    beads_batch([["dep", "add", ident, n] for n in drop], root)\n                return beads_failed(UpdateItemResponse, out, err, refusals)\n            wrote = [str(r.get("id")) for r in beads_json(out)]\n            if wrote and ident not in wrote:\n                return failed_as(\n                    UpdateItemResponse,\n                    "item-not-found",\n                    "The tracker holds %s no more, and wrote the update to %s in its place."\n                    % (ident, wrote[0]),\n                )\n        if drop:\n            # Each need taken off through bd\'s batch, which reads both ids\n            # whole, as add-need\'s are written -- before the parent is\n            # written, so that one that waited on the item only through\n            # such a need is no cycle.\n            code, out, err = beads_batch([["dep", "remove", ident, n] for n in drop], root)\n            if code != 0:\n                return beads_failed(UpdateItemResponse, out, err, refusals)\n',
+        '                graph.append(["dep", "add", ident, changes["--parent"], "parent-child"])',
+        '                graph.insert(0, ["dep", "add", ident, changes["--parent"], "parent-child"])',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_a_need_taken_off_as_the_item_is_put_under_what_it_needed_is_no_cycle",
@@ -7138,8 +8221,8 @@ MUTATIONS = [
     (
         "beads keeps needs off an update bd refused",
         "dotdiw",
-        "                if drop:\n                    # bd refused the rest",
-        "                if False:\n                    # bd refused the rest",
+        "        code, out, err = beads_batch(graph, root)",
+        '        beads_batch([row for row in graph if row[:2] == ["dep", "remove"]], root)\n        code, out, err = beads_batch(graph, root)',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_an_update_refused_keeps_the_needs_it_was_to_take_off",
@@ -7148,7 +8231,7 @@ MUTATIONS = [
     (
         "local takes no parent off",
         "dotdiw",
-        '            if request.get("dropParent"):\n                sets.append("parent = NULL")',
+        '            if request.get("dropParent") and before["parent"] is not None:\n                sets.append("parent = NULL")',
         '            if False:\n                sets.append("parent = NULL")',
         [
             "test_dotdiw.py",
@@ -7199,7 +8282,7 @@ MUTATIONS = [
         "a move takes off a need it never wrote",
         "dotdiw",
         "                drop = sorted((has & ours) - wanted)",
-        "                drop = sorted((has & set(ids.values())) - wanted - {copy_id})",
+        "                drop = sorted((has & {copy_address(i) for i in ids}) - wanted)",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_need_written_in_jira_between_held_copies_is_kept_and_said",
@@ -7208,8 +8291,8 @@ MUTATIONS = [
     (
         "a move says nothing of a need the target wrote",
         "dotdiw",
-        '                    ["%s needs %s" % (copy_id, n) for n in sorted(has - wanted - ours)],',
-        "                    [],",
+        "                        for n in sorted(has - wanted - ours)",
+        "                        for n in []",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_need_written_in_jira_between_held_copies_is_kept_and_said",
@@ -7218,8 +8301,8 @@ MUTATIONS = [
     (
         "a move writes no need the copy lost",
         "dotdiw",
-        '                needs = [n for n in item.get("needs") or [] if n in ids and ids[n] not in has]',
-        '                needs = [\n                    n\n                    for n in item.get("needs") or []\n                    if n in ids and [item["id"], n] not in linked and ids[n] not in has\n                ]',
+        '                    if n in ids and copy_address(n) not in graph["needs"]',
+        '                    if n in ids and [ident, n] not in linked and copy_address(n) not in graph["needs"]',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_need_taken_off_a_held_copy_in_jira_is_written_again",
@@ -7238,8 +8321,8 @@ MUTATIONS = [
     (
         "a move reads an unread copy against the source now",
         "dotdiw",
-        "                if isinstance(gave, dict):",
-        "                if False:",
+        '                    payload = dict(submission["fields"]) if submission else payload\n',
+        '                    payload = dict(submission["fields"]) if submission and not recovering else payload\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_unread_copy_holding_what_it_was_given_is_finished_though_the_source_changed",
@@ -7258,8 +8341,8 @@ MUTATIONS = [
     (
         "a move names no gone parent copy in its update",
         "dotdiw",
-        '                            gone_there = none_there(item.get("parent"), ident)',
-        "                            gone_there = None",
+        "                elif copy_key not in deleted and ident in settled:\n                    return not_found(ident)\n",
+        '                elif copy_key not in deleted and ident in settled:\n                    return refused("the read of %s" % copy_key, shown)\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_parent_whose_copy_is_gone_from_jira_is_named_when_a_held_copy_is_put_under_it",
@@ -7388,8 +8471,8 @@ MUTATIONS = [
     (
         "jira takes no issue from under its parent",
         "trackers/jira.py",
-        '        if request.get("dropParent") and was.get("parent"):',
-        "        if False:",
+        '        elif request.get("dropParent") and was.get("parent"):',
+        "        elif False:",
         [
             "test_jira.py",
             "TheHostedAdapter.test_an_issue_taken_from_under_its_parent_stands_under_none",
@@ -7428,8 +8511,8 @@ MUTATIONS = [
     (
         "jira lists an issue with values as a search has it",
         "trackers/jira.py",
-        '    if issue.get("whole") or not (own.get("step") or own.get("values")):',
-        '    if issue.get("whole") or not own.get("step"):',
+        '        or own.get("values")\n        or own.get("choicesInRun")',
+        '        or own.get("choicesInRun")',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_issue_with_values_and_no_step_lists_as_it_shows",
@@ -7448,8 +8531,8 @@ MUTATIONS = [
     (
         "jira closes a root opened again in the wake of a close of a closed step",
         "trackers/jira.py",
-        '        if (\n            since is not None\n            and changed is not None\n            and changed > since\n            and stood_open_since(root["id"], since) is not True\n        ):',
-        "        if False:",
+        '            if (\n                since is not None\n                and changed is not None\n                and changed > since\n                and stood_open_since(root["id"], since) is not True\n            ):',
+        "            if False:",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_close_of_a_closed_step_leaves_a_root_opened_again_since_open",
@@ -7588,8 +8671,8 @@ MUTATIONS = [
     (
         "jira leaves a person written on a parent it could not take off",
         "trackers/jira.py",
-        "                if refusal is not None:\n                    put_back()",
-        "                if refusal is not None:\n                    pass",
+        '            if "parent" in fields and fields["parent"] is None:\n',
+        '            if "parent" in fields and fields["parent"] is None:\n                if "assignee" in fields:\n                    call("PUT", of(key), {"fields": {"assignee": fields["assignee"]}})\n',
         [
             "test_jira.py",
             "TheHostedAdapter.test_an_update_refused_writes_none_of_what_it_was_given",
@@ -7598,8 +8681,8 @@ MUTATIONS = [
     (
         "jira writes the rest over a parent it kept",
         "trackers/jira.py",
-        '            if kept is not None and kept.get("parent"):',
-        "            if False:",
+        "                if kept:\n                    reopen_choice_roots(\n",
+        "                if False:\n                    reopen_choice_roots(\n",
         [
             "test_jira.py",
             "TheHostedAdapter.test_an_update_refused_writes_none_of_what_it_was_given",
@@ -7638,8 +8721,8 @@ MUTATIONS = [
     (
         "jira lists another project's issue read whole",
         "trackers/jira.py",
-        '    return fetch_here(issue["key"], project)  # None where it is the project\'s no more',
-        '    return fetch(issue["key"]) or issue',
+        'return listed_issue(issue["key"], project, visible_only=visible_only, observations=observations)',
+        'return listed_issue(issue["key"], None, visible_only=visible_only, observations=observations) or issue',
         [
             "test_jira.py",
             "TheHostedAdapter.test_a_listed_issue_moved_to_another_project_is_none_of_this_checkouts",
@@ -7658,8 +8741,8 @@ MUTATIONS = [
     (
         "jira journals no need it writes",
         "trackers/jira.py",
-        '            wrote(request.get("root"), ident, waiting.get("parent"), waiting.get("run"))\n',
-        "",
+        '        checkout = request.get("root")\n        if not fresh:\n            recover_need_proposals(checkout, waiter.native_id, waiting_issue)',
+        '        checkout = request.get("root")\n        wrote = lambda *args, **kwargs: None\n        if not fresh:\n            recover_need_proposals(checkout, waiter.native_id, waiting_issue)',
         [
             "test_jira.py",
             "TheHostedAdapter.test_a_need_written_a_moment_ago_is_listed_though_no_search_has_it",
@@ -7698,18 +8781,18 @@ MUTATIONS = [
     (
         "jira ready reads an issue with values as its search has it",
         "trackers/jira.py",
-        '                full(i, project)\n                for i in as_they_stand(\n                    request.get("root"),\n                    project,\n                    search("project = %s ORDER BY created ASC" % text(project)),',
-        '                i\n                for i in as_they_stand(\n                    request.get("root"),\n                    project,\n                    search("project = %s ORDER BY created ASC" % text(project)),',
+        "raw = full_project_rows(checkout, project, rows, exact_open=for_ready)",
+        'raw = {i["key"]: i for i in rows}',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_ready_gives_the_etag_show_and_list_give_for_an_issue_with_values",
         ],
     ),
     (
-        "jira puts back nothing it wrote",
+        "jira writes a title before the workflow accepts the transition",
         "trackers/jira.py",
-        "            for path, body in reversed(undo):",
-        "            for path, body in []:",
+        "            if way is not None:\n                transition:",
+        '            if way is not None:\n                if "summary" in fields:\n                    call("PUT", of(key), {"fields": {"summary":fields["summary"]}})\n                transition:',
         [
             "test_jira.py",
             "TheHostedAdapter.test_an_update_whose_transition_jira_refuses_writes_none_of_the_rest",
@@ -7718,8 +8801,8 @@ MUTATIONS = [
     (
         "jira takes needs off before the transition it may be refused",
         "trackers/jira.py",
-        '            if way is not None:\n                try:\n                    call("POST", of(key, "transitions"), {"transition": {"id": way}})\n                except JiraError as e:\n                    if e.status != 400:\n                        raise\n                    put_back()\n                    return {\n                        "status": "failed",\n                        "reason": "bad-status",\n                        "exitCode": 1,\n                        "summary": "Jira refused %s the way to %s: %s" % (key, wanted, e.text),\n                    }\n        except JiraError:\n            put_back()\n            raise\n        # Each need given to take off, its link deleted: the issue waits on\n        # it no more.\n        for link in now.get("issuelinks") or []:\n            other = str((link.get("inwardIssue") or {}).get("key") or "").upper()\n            if (link.get("type") or {}).get("name") == "Blocks" and other in drop:\n                call(\n                    "DELETE",\n                    "/rest/api/3/issueLink/%s" % urllib.parse.quote(str(link["id"]), safe=""),\n                )\n',
-        '            for link in now.get("issuelinks") or []:\n                other = str((link.get("inwardIssue") or {}).get("key") or "").upper()\n                if (link.get("type") or {}).get("name") == "Blocks" and other in drop:\n                    call("DELETE", "/rest/api/3/issueLink/%s" % link["id"])\n            if way is not None:\n                try:\n                    call("POST", of(key, "transitions"), {"transition": {"id": way}})\n                except JiraError as e:\n                    if e.status != 400:\n                        raise\n                    put_back()\n                    return {\n                        "status": "failed",\n                        "reason": "bad-status",\n                        "exitCode": 1,\n                        "summary": "Jira refused %s the way to %s: %s" % (key, wanted, e.text),\n                    }\n        except JiraError:\n            put_back()\n            raise\n',
+        "            if way is not None:\n                transition:",
+        '            for link in now.get("issuelinks") or []:\n                other = str((link.get("inwardIssue") or {}).get("key") or "").upper()\n                if (link.get("type") or {}).get("name") == "Blocks" and other in drop:\n                    call("DELETE", "/rest/api/3/issueLink/%s" % link["id"])\n            if way is not None:\n                transition:',
         [
             "test_jira.py",
             "TheHostedAdapter.test_an_update_whose_transition_jira_refuses_writes_none_of_the_rest",
@@ -7812,8 +8895,8 @@ MUTATIONS = [
     (
         "jira checks a pour's own needs for a cycle",
         "trackers/jira.py",
-        '            edge = linked_to({"root": root, "id": ids[s["id"]], "needs": ids[n]}, fresh=True)',
-        '            edge = linked_to({"root": root, "id": ids[s["id"]], "needs": ids[n]}, fresh=False)',
+        '            edge = linked_to(\n                {"root": root, "id": native_steps[s["id"]], "needs": native_steps[n]}, fresh=True\n            )\n',
+        '            edge = linked_to(\n                {"root": root, "id": native_steps[s["id"]], "needs": native_steps[n]}, fresh=False\n            )\n',
         [
             "test_jira.py",
             "TheHostedAdapter.test_a_need_and_a_pour_read_no_more_of_a_large_project_than_they_reach",
@@ -7822,8 +8905,8 @@ MUTATIONS = [
     (
         "jira reads again what was written lately in another project",
         "trackers/jira.py",
-        '        if not key.upper().startswith(project.upper() + "-"):',
-        "        if False:",
+        '            if not key.upper().startswith(project.upper() + "-"):\n                continue  # another project',
+        "            if False:\n                continue  # another project",
         [
             "test_jira.py",
             "TheHostedAdapter.test_a_listing_reads_again_none_of_what_was_written_lately_in_another_project",
@@ -7840,9 +8923,2198 @@ MUTATIONS = [
         ],
     ),
     (
+        "beads omits the allocated id when its revision read fails",
+        "dotdiw",
+        '            % (item["id"], revision_error["summary"]),\n            "item": item,\n            "madeId": item["id"],\n',
+        '            % (item["id"], revision_error["summary"]),\n            "item": item,\n',
+        [
+            "test_dotdiw.py",
+            "TheBeadsAdapter.test_a_migration_resumes_the_item_created_before_its_revision_read_failed",
+        ],
+    ),
+    (
+        "jira omits native children from the completion evidence",
+        "trackers/jira.py",
+        '                records[parent]["nativeChildren"] = children\n',
+        '                records[parent]["nativeChildren"] = []\n',
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_upstream_native_signoff_blocks_downstream_choice_and_delivery",
+        ],
+    ),
+    (
+        "jira discards the exact parent of a moved native child",
+        "trackers/jira.py",
+        "                edges.setdefault(parent, set()).add(key)\n                if parent in visited:",
+        "                if parent not in possible:\n                    continue\n                edges.setdefault(parent, set()).add(key)\n                if parent in visited:",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_moved_signoff_still_holds_the_run_under_its_exact_parent",
+        ],
+    ),
+    (
+        "jira forgets native parentage across run boundaries",
+        "trackers/jira.py",
+        "    if parent_confirmed:\n",
+        "    if parent_confirmed and not run:\n",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_hidden_cross_run_child_holds_first_and_repeat_parent_close",
+        ],
+    ),
+    (
+        "jira treats native parentage as an explicit dependency",
+        "trackers/jira.py",
+        'or (key in (parent.get("nativeChildren") or ()) and key not in (parent.get("needs") or ()))',
+        "or False",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_native_parentage_skips_an_inactive_branch_but_an_explicit_need_holds",
+        ],
+    ),
+    (
+        "jira omits member signoffs from ordinary run etags",
+        "trackers/jira.py",
+        '                    item["nativeChildren"] = native[item["id"]]',
+        "                    pass",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_ordinary_run_etag_protects_claims_from_a_new_native_signoff",
+        ],
+    ),
+    (
+        "jira loses the recorded branch of an unreadable native child",
+        "trackers/jira.py",
+        "        return choice_inactive(role, records)\n\n\ndef parent_receipts(",
+        "        return False\n\n\ndef parent_receipts(",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_hidden_native_child_keeps_its_recorded_inactive_role",
+        ],
+    ),
+    (
+        "jira cancels an acknowledged move when its separate edit fails",
+        "trackers/jira.py",
+        'if "parent" in fields and 400 <= e.status < 500:',
+        "if 400 <= e.status < 500:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_rejected_assignee_edit_keeps_the_acknowledged_transition_move",
+        ),
+    ),
+    (
+        "jira trusts the original parent of an indexed formula member",
+        "trackers/jira.py",
+        "for original, key, parent in current_parents(\n                original_parents, observations, unread, original_parents\n            ):",
+        "for original, key, parent in ():",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_formula_member_moved_from_its_original_parent_retires_direct_consumers_basis",
+        ),
+    ),
+    (
+        "jira omits recorded members absent from parent search",
+        "trackers/jira.py",
+        "dict(inventory.native_parents) if inventory and not visited else {}",
+        "{}",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_recorded_member_missing_from_search_can_hold_a_downstream_choice",
+        ),
+    ),
+    (
+        "jira hides a run member from its native parent's public views during search lag",
+        "trackers/jira.py",
+        "    candidates.update(inventory.native_parents)",
+        "    pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_parent_views_find_a_recorded_member_during_search_lag",
+        ),
+    ),
+    (
+        "learn advertises new choice pours on Beads",
+        "dotdiw",
+        "new choice runs. Beads reports choices=false and refuses a choice anywhere",
+        "new choice runs. Beads reports choices=true and accepts a choice anywhere",
+        (
+            "test_dotdiw.py",
+            "FormulaChoices.test_learn_identifies_the_adapters_for_new_and_historical_choice_runs",
+        ),
+    ),
+    (
+        "jira treats a missing bulk parent row as proof of no move",
+        "trackers/jira.py",
+        "if key in found else member_parent(key)",
+        "if key in found else None",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_omitted_bulk_row_cannot_hide_a_move_between_calls",
+        ),
+    ),
+    (
+        "jira skips the exact parent of a restored predecessor",
+        "trackers/jira.py",
+        "if key in found else member_parent(key)",
+        "if key in found else None",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_restored_signoff_missing_from_bulk_holds_choice_and_close",
+        ),
+    ),
+    (
+        "jira ignores a predecessor whose parent cannot be confirmed",
+        "trackers/jira.py",
+        "unknown_scopes[original] = scope",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_unreadable_predecessor_with_an_unknown_parent_holds_authorization",
+        ),
+    ),
+    (
+        "jira drops enclosing calls when no choice has been recorded",
+        "trackers/jira.py",
+        "return {k: issues[k] for k in local}, local",
+        "return {}, {}",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_unvoted_choice_does_not_hide_the_call_chain_when_a_leaf_reopens",
+        ),
+    ),
+    (
+        "jira lists a renamed child using its former key",
+        "trackers/jira.py",
+        "children[current] = public_record(issue)",
+        "children[current] = dict(public_record(issue), id=next((old for old in observations.issue_ids if observations.current_key(old) == current and old != current), current))",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_parent_views_return_a_renamed_child_once_when_search_retains_its_old_key",
+        ),
+    ),
+    (
+        "jira skips the requested run in a combined parent and run listing",
+        "trackers/jira.py",
+        "if run_issue:\n        inventory.discover_parents(run_issue)",
+        "if run_issue:\n        pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_cross_run_parent_listing_uses_the_requested_runs_recorded_members",
+        ),
+    ),
+    (
+        "jira trusts a replacement receipt after an ambiguous 404",
+        "trackers/jira.py",
+        "if key not in inventory.predecessors and (",
+        "if key in inventory.predecessors:\n                    continue\n                if (",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_replacement_receipt_and_a_404_cannot_prove_a_restored_signoff_is_deleted",
+        ),
+    ),
+    (
+        "jira ignores current members with an unknown parent",
+        "trackers/jira.py",
+        "held.add(scope)",
+        "if key in inventory.predecessors:\n                    held.add(scope)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_current_members_forbidden_parent_holds_authorization",
+        ),
+    ),
+    (
+        "jira discards the current key of a renamed native signoff",
+        "trackers/jira.py",
+        "lookups[requested] = native_child(\n                        requested, observations, visible_only=requested.isdecimal()\n                    )",
+        "lookups[requested] = (requested, None, fetch(requested))",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_renamed_native_signoff_under_required_work_still_blocks_delivery",
+        ),
+    ),
+    (
+        "jira loses the observed parent when access to a renamed signoff disappears",
+        "trackers/jira.py",
+        "observations.retain(requested, issue, first=True)",
+        'observations.retain(requested, dict(issue, fields=dict(issue["fields"], parent=None)) if current != requested else issue, first=True)',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_losing_access_at_the_new_key_preserves_the_observed_required_parent",
+        ),
+    ),
+    (
+        "jira certifies full membership after an ambiguous predecessor lookup",
+        "trackers/jira.py",
+        "if (require_complete or key not in predecessors) and key not in gone:",
+        "if key not in predecessors and key not in gone:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_unverified_replacement_cannot_supply_or_confirm_a_run_etag",
+        ),
+    ),
+    (
+        "jira drops observed signoffs with expired search hints",
+        "trackers/jira.py",
+        'if parent_journal_entry(e) or e["at"] > now - RECENT_SECONDS',
+        'if e["at"] > now - RECENT_SECONDS',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_retry_keeps_the_one_parent_observation_after_both_keys_become_forbidden",
+        ),
+    ),
+    (
+        "jira accepts sourceGoneIds on an ordinary full listing",
+        "trackers/jira.py",
+        'gone = frozenset(request.get("sourceGoneIds") or []) if migration else frozenset()',
+        'gone = frozenset(request.get("sourceGoneIds") or []) if whole_run else frozenset()',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_only_a_migration_inventory_can_omit_a_member_named_in_source_gone_ids",
+        ),
+    ),
+    (
+        "jira treats explicit nonmembership as an unknown run",
+        "trackers/jira.py",
+        'observations.member_runs.setdefault(e["issueId"], e["run"])',
+        '\n            if e["run"]:\n                observations.member_runs.setdefault(e["issueId"], e["run"])',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_filtered_parent_skips_a_child_journaled_without_a_run",
+        ),
+    ),
+    (
+        "jira omits the relationship from an exact project listing",
+        "trackers/jira.py",
+        "self.publish_identities([reading])",
+        "self.publish_identities(list(reading.direct_holders))",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_project_and_run_listings_remember_the_exact_members_new_parent",
+        ),
+    ),
+    (
+        "jira omits the relationship from a scoped ordinary member read",
+        "trackers/jira.py",
+        "issue = listed_issue(\n                    native or key,\n                    None if native else project,\n                    visible_only=True,\n                    observations=observations,\n                )\n            if issue is None:",
+        "issue = listed_issue(\n                    native or key,\n                    None if native else project,\n                    visible_only=True,\n                )\n            if issue is None:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_project_and_run_listings_remember_the_exact_members_new_parent",
+        ),
+    ),
+    (
+        "jira discards historical identities needed by an unresolved signoff",
+        "trackers/jira.py",
+        "snapshot.extend_unresolved_parents(\n                                {h.key: {h.issue_id} for h in observation.direct_holders}\n                            )",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_superseded_issue_identities_still_help_already_disputed_signoffs",
+        ),
+    ),
+    (
+        "jira loses a historical parent with no established numeric ID",
+        "trackers/jira.py",
+        "candidates.add((hold.parent, None))",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_recovery_preserves_a_historical_parent_key_without_any_numeric_candidate",
+        ),
+    ),
+    (
+        "jira disregards the source revision of a delayed key-only read",
+        "trackers/jira.py",
+        "if updated and updated < latest:",
+        "if updated and updated < latest and not (reading.parent and not reading.parent_id):",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_older_key_only_read_cannot_restore_a_confirmed_previous_parent",
+        ),
+    ),
+    (
+        "jira publishes identity before checking the returned project",
+        "trackers/jira.py",
+        "    if (\n        project is not None\n        and issue",
+        '    if observations is not None and issue and project and issue["fields"]["project"]["key"] != project:\n        observations.observe_full(key, issue)\n    if (\n        project is not None\n        and issue',
+        ("test_jira.py", "JiraFormulaChoices.test_refused_foreign_close_publishes_no_identity"),
+    ),
+    (
+        "jira writes claim parts to the former key",
+        "trackers/jira.py",
+        "keep_values(target, values, properties)",
+        "keep_values(IssueTarget(target.key, key, project), values, properties)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_claim_values_survive_a_step_key_reassignment_during_the_write",
+        ),
+    ),
+    (
+        "jira reads claim results from a key that can change owners",
+        "trackers/jira.py",
+        'issue = target.read()\n        repaired = reopen_choice_roots(request.get("root"), project, issue, repair_only=not changed)',
+        'issue = held(key)\n        repaired = reopen_choice_roots(request.get("root"), project, issue, repair_only=not changed)',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_claim_values_survive_a_step_key_reassignment_during_the_write",
+        ),
+    ),
+    (
+        "jira stages a pending selection on the old key",
+        "trackers/jira.py",
+        'if pending is None:\n                call("PUT", target.path("properties", CHOICE_WRITE + entry["key"]), entry)',
+        'if pending is None:\n                call("PUT", of(key, "properties", CHOICE_WRITE + entry["key"]), entry)',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_vote_cannot_write_on_a_new_holder_of_the_checked_owner_key",
+        ),
+    ),
+    (
+        "jira confirms a vote on a replacement run",
+        "trackers/jira.py",
+        'target.path("properties", CHOICE_CONFIRMATION + write)',
+        'of(key, "properties", CHOICE_CONFIRMATION + write)',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_vote_cannot_write_on_a_new_holder_of_the_checked_owner_key",
+        ),
+    ),
+    (
+        "jira admits a vote on a replacement run",
+        "trackers/jira.py",
+        'target.path("properties", authorization)',
+        'of(owner, "properties", authorization)',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_vote_cannot_write_on_a_new_holder_of_the_checked_owner_key",
+        ),
+    ),
+    (
+        "jira forgets a kept native root when retrying close",
+        "trackers/jira.py",
+        'issue = moved.issue\n        raise RunChanged(issue["key"])',
+        'issue = moved.issue\n                keep.clear()\n        raise RunChanged(issue["key"])',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_keep_open_remains_bound_to_the_original_root_on_close_retry",
+        ),
+    ),
+    (
+        "jira reopens the replacement holding a delivery key",
+        "trackers/jira.py",
+        'call("POST", of(target.native_id, "transitions"), {"transition": {"id": way}})',
+        'call("POST", of(target.key, "transitions"), {"transition": {"id": way}})',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_revising_a_claim_reopens_the_verified_delivery_after_key_reuse",
+        ),
+    ),
+    (
+        "jira skips the last child check on a standalone close",
+        "trackers/jira.py",
+        "item = record(checked)\n        if blockers(",
+        'item = record(checked)\n        if (item.get("run") or item.get("ownsRun") or item["kind"] == "root") and blockers(',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_standalone_close_rechecks_its_child_after_workflow_lookup",
+        ),
+    ),
+    (
+        "jira edits a reassigned field key",
+        "trackers/jira.py",
+        'of(target.native_id),\n                        {\n                            "fields": fields,',
+        'of(key),\n                        {\n                            "fields": fields,',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_update_writes_and_confirms_the_initial_native_issue_after_key_reuse",
+        ),
+    ),
+    (
+        "jira checks a foreign choice only inside the checkout project",
+        "trackers/jira.py",
+        "owner_id=owner_id,\n            migrate=migrate and not foreign_owner,",
+        "owner_id=None,\n            migrate=migrate and not foreign_owner,",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_ready_and_close_use_the_foreign_choice_owner_for_local_preparation",
+        ),
+    ),
+    (
+        "jira publishes a moved child by its reusable key alone",
+        "trackers/jira.py",
+        'receipt = {"child": issue["key"], "childId": issue["id"]}',
+        'receipt = {"child": issue["key"]}',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_move_receipt_follows_the_native_child_after_key_reuse",
+        ),
+    ),
+    (
+        "jira sends the reusable parent key on a verified move",
+        "trackers/jira.py",
+        'fields["parent"] = {"id": parent_target.native_id}',
+        'fields["parent"] = {"key": parent}',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_parent_move_keeps_the_selected_native_destination_after_key_reuse",
+        ),
+    ),
+    (
+        "jira repairs the local work of a foreign choice without reading its owner",
+        "trackers/jira.py",
+        "owner_id=foreign_owners.get(root),",
+        "owner_id=None,",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_foreign_choice_owner_repairs_local_delivery_after_a_claim_edit",
+        ),
+    ),
+    (
+        "jira certifies a closed standalone task without confirming its children",
+        "trackers/jira.py",
+        'if not owner and current["status"] == "closed":\n            inactive =',
+        'if not owner and current["status"] == "closed" and current.get("run"):\n            inactive =',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_repeat_standalone_close_still_requires_its_reopened_child",
+        ),
+    ),
+    (
+        "jira rereads the same native owner for every ordinary listed member",
+        "trackers/jira.py",
+        "public_record(whole, owners=owners)",
+        "public_record(whole)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_ordinary_project_listing_shares_the_native_owner_lookup",
+        ),
+    ),
+    (
+        "jira applies keepOpen to the stored run spelling before resolving the owner",
+        "trackers/jira.py",
+        "for up, must_be_root in reached:\n        lookup",
+        "for up, must_be_root in reached:\n        if parent and up == parent.key and parent.issue_id in keep:\n            continue\n        lookup",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_keep_open_identifies_the_root_requested_after_key_reuse",
+        ),
+    ),
+    (
+        "jira restricts readiness evidence to owners in the checkout project",
+        "trackers/jira.py",
+        "owners[origin.issue_id] = listed_issue(origin.issue_id, None, visible_only=True)",
+        'owners[origin.issue_id] = listed_issue(origin.issue_id, issue["fields"]["project"]["key"], visible_only=True)',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_ready_and_close_verify_the_same_renamed_or_foreign_owner",
+        ),
+    ),
+    (
+        "jira returns the stored owner after closing a renamed member",
+        "trackers/jira.py",
+        "item = public_record(observed)\n        closed =",
+        "item = record(observed)\n        closed =",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_update_and_both_close_responses_have_the_same_etag_as_show",
+        ),
+    ),
+    (
+        "jira accepts an uncorroborated renamed parent during full run inventory",
+        "trackers/jira.py",
+        "if owner is not None:\n        return owner if matches(owner) else None",
+        "if owner is not None:\n        return owner if origin and origin.issue_id == owner.get('id') else (owner if matches(owner) else None)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_unverified_renamed_membership_withholds_the_run_etag_and_closure",
+        ),
+    ),
+    (
+        "jira skips fresh run membership before the native close",
+        "trackers/jira.py",
+        "if checked is not None:\n        item = record(checked)",
+        "if False:\n        item = record(checked)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_automatic_close_rechecks_its_moved_member_before_the_done_transition",
+        ),
+    ),
+    (
+        "jira trusts a historical addition on a younger replacement owner",
+        "trackers/jira.py",
+        "return historical_run_parent(candidate, issue, added_receipt=True)",
+        "return True",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_historical_backfill_on_a_younger_owner_cannot_certify_a_signoff",
+        ),
+    ),
+    (
+        "jira searches for changed choice work under the former run key",
+        "trackers/jira.py",
+        "runs.add(scope_of(current))",
+        'runs.add(str(own.get("run") or key))',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_new_claim_reopens_the_selected_work_of_a_renamed_run",
+        ),
+    ),
+    (
+        "jira cannot find sibling signoffs through a reparented member's native owner",
+        "trackers/jira.py",
+        "wrapper = verified_run(issue)",
+        "wrapper = None",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_reparented_last_step_finds_its_owner_when_the_old_key_is_gone",
+        ),
+    ),
+    (
+        "jira evaluates a nested vote under its former containing run",
+        "trackers/jira.py",
+        'scope = owner["key"]\n            scope_owner = owner',
+        'scope = item["run"]\n            scope_owner = owner',
+        ("test_jira.py", "JiraFormulaChoices.test_a_nested_vote_uses_its_renamed_enclosing_run"),
+    ),
+    (
+        "jira offers historical members without authenticating their owner",
+        "trackers/jira.py",
+        "elif for_ready:\n                missing.setdefault(project_member",
+        "elif for_ready and origin:\n                missing.setdefault(project_member",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_ready_withholds_a_legacy_member_without_a_verified_owner",
+        ),
+    ),
+    (
+        "jira returns the former run in a saved claim's ETag",
+        "trackers/jira.py",
+        '"item": public_record(issue),\n        "exitCode": 0,\n    }\n\n\n@journey("journey.answer-through-the-tracker")\ndef jira_record_choice',
+        '"item": record(issue),\n        "exitCode": 0,\n    }\n\n\n@journey("journey.answer-through-the-tracker")\ndef jira_record_choice',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_value_write_etag_matches_the_renamed_run_in_show",
+        ),
+    ),
+    (
+        "jira merges distinct native parent and containing owner by former key",
+        "trackers/jira.py",
+        "if not must_be_root:\n            above = verified_run",
+        'if up == item.get("run"):\n            above = verified_run',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_automatic_close_visits_distinct_native_parent_and_original_owner",
+        ),
+    ),
+    (
+        "jira requires a renamed foreign owner to be local",
+        "trackers/jira.py",
+        "if not origin:\n                candidate_project",
+        "if True:\n                candidate_project",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_local_step_can_close_after_its_foreign_owner_is_renamed",
+        ),
+    ),
+    (
+        "jira trusts an incomplete legacy parent changelog",
+        "trackers/jira.py",
+        "return isinstance(total, int) and total == start",
+        "return True",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_unreceipted_legacy_members_require_the_complete_native_key_history",
+        ),
+    ),
+    (
+        "jira publishes a historical signoff as an addition to a replacement run",
+        "trackers/jira.py",
+        "return historical_run_parent(candidate, issue)\n            if ADDED_ROLE",
+        "return True\n            if ADDED_ROLE",
+        ("test_jira.py", "JiraFormulaChoices.test_a_replacement_run_cannot_take_a_legacy_signoff"),
+    ),
+    (
+        "jira loses a reparented member when collecting a renamed root",
+        "trackers/jira.py",
+        '            records[key]["run"] = owner\n',
+        '            if records[key].get("run") not in (owner, None):\n                del records[key]\n',
+        ("test_jira.py", "JiraFormulaChoices.test_renamed_root_waits_for_a_reparented_member"),
+    ),
+    (
+        "jira follows a reused run key after losing the native owner",
+        "trackers/jira.py",
+        "        return candidate if candidate and matches(candidate) else None\n    if owners is None:",
+        "        return candidate if candidate and matches(candidate) else read_issue(stored)\n    if owners is None:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_close_verifies_the_original_owner_of_a_reparented_step",
+        ),
+    ),
+    (
+        "jira closes a choice step against its former root key",
+        "trackers/jira.py",
+        'item = dict(item, run=owner["key"])',
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_ready_steps_close_against_the_current_choice_owner",
+        ),
+    ),
+    (
+        "jira projects a searched member under its old owner in a mixed project",
+        "trackers/jira.py",
+        "                    i\n                    for key, i in all_records.items()",
+        '                    dict(i, run=record(raw[key])["run"]) if i.get("run") else i\n                    for key, i in all_records.items()',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_project_listing_etag_uses_the_same_owner_as_show",
+        ),
+    ),
+    (
+        "jira leaves a renamed run member pointing to the former owner",
+        "trackers/jira.py",
+        'if owner := verified_run(issue, owners=owners):\n                item["run"] = owner["key"]',
+        "if False:\n                pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_reading_a_step_certifies_its_own_run_after_rename_and_key_reuse",
+        ),
+    ),
+    (
+        "a run certifies a different root in its inventory",
+        "dotdiw",
+        'if listed_root and (\n        listed_root["id"] != top["id"]\n        or (\n            top.get("choiceOwnerIdentity")\n            and listed_root.get("choiceOwnerIdentity") != top["choiceOwnerIdentity"]\n        )\n    ):',
+        "if False:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_scoped_inventory_cannot_substitute_another_root",
+        ),
+    ),
+    (
+        "jira rereads an unrelated owner for a partial parent projection",
+        "trackers/jira.py",
+        "if owner is not None:\n        return owner if matches(owner) else None",
+        "if owner is not None:\n        read_issue(stored)\n        return owner if matches(owner) else None",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_unrelated_parent_projection_does_not_need_a_full_owner_lookup",
+        ),
+    ),
+    (
+        "a run ETag can omit the member requested through the tracker door",
+        "dotdiw",
+        'if member_id != top["id"] and not any(',
+        "if False and not any(",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_step_read_refuses_an_inventory_that_omits_its_requested_member",
+        ),
+    ),
+    (
+        "jira closes a former caller after its native Blocks link was removed",
+        "trackers/jira.py",
+        'if edge := linked_callers.get(issue["id"]):',
+        "if edge := None:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_removed_native_link_cancels_automatic_caller_close",
+        ),
+    ),
+    (
+        "jira treats loss of the checked native parent ID as confirmation",
+        "trackers/jira.py",
+        'and before_parent != reported_holder(current["fields"].get("parent"))',
+        'and reported_holder(current["fields"].get("parent")) and before_parent != reported_holder(current["fields"].get("parent"))',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_losing_parent_id_before_transition_stops_close_on_a_redirected_run",
+        ),
+    ),
+    (
+        "jira projects verified renamed steps into foreign choice context",
+        "trackers/jira.py",
+        'records[key]["run"] = owner',
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_renamed_choice_listing_includes_guard_and_all_verified_members",
+        ),
+    ),
+    (
+        "jira loses a renamed run member under a matching parent filter",
+        "trackers/jira.py",
+        "if run is None or verified_run(issue, run, None, run_issue):",
+        'if run is None or (issue["properties"].get(PROPERTY) or {}).get("run") == run:',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_filter_by_renamed_parent_and_run_keeps_the_verified_members",
+        ),
+    ),
+    (
+        "jira invalidates closure on unrelated app properties",
+        "trackers/jira.py",
+        "or close_properties(current) != close_properties(checked)",
+        'or current.get("properties") != checked.get("properties")',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_third_party_timestamp_does_not_prevent_an_ordinary_close",
+        ),
+    ),
+    (
+        "jira treats a search match belonging to another native owner as a run addition",
+        "trackers/jira.py",
+        'origin = reported_holder(current_role.get("runOrigin"))\n                if origin and origin.issue_id != top.get("id"):',
+        'origin = reported_holder(current_role.get("runOrigin"))\n                if False:',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_known_legacy_member_with_another_run_id_holds_its_consumer",
+        ),
+    ),
+    (
+        "jira accepts a historical run key that resolves to a different issue",
+        "trackers/jira.py",
+        "if former and reported_holder(former) == reported_holder(candidate):",
+        "if former:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_known_legacy_member_with_another_run_id_holds_its_consumer",
+        ),
+    ),
+    (
+        "jira loses the historical guard on a verified run rename",
+        "trackers/jira.py",
+        "if guard or (parent_id and reported_holder(candidate) == parent_id):",
+        "if parent_id and reported_holder(candidate) == parent_id:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_historical_members_can_be_read_after_their_owner_is_renamed",
+        ),
+    ),
+    (
+        "jira trusts an unattested run on a detached step retry",
+        "trackers/jira.py",
+        "above = verified_run(issue)",
+        "above = fetch_here(up, project)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_close_verifies_the_original_owner_of_a_reparented_step",
+        ),
+    ),
+    (
+        "jira automatically closes the former caller as well as the native caller",
+        "trackers/jira.py",
+        "    shut = []\n    for issue in roots.values():",
+        '    if item.get("within") and (former := fetch_here(item["within"], project)):\n        roots[former["id"]] = former\n    shut = []\n    for issue in roots.values():',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_nested_retry_closes_only_the_caller_identified_by_the_dependency",
+        ),
+    ),
+    (
+        "jira ignores dependency changes after workflow lookup",
+        "trackers/jira.py",
+        'for k in ("issuelinks", "labels", "status")',
+        'for k in ("labels", "status")',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_new_prerequisite_during_workflow_lookup_prevents_the_done_transition",
+        ),
+    ),
+    (
+        "jira forgets identities returned before the Done transition",
+        "trackers/jira.py",
+        '    current = target.read(observations)\n    if current["key"]',
+        '    current = target.read()\n    if current["key"]',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_the_read_before_done_keeps_an_explicit_parent_identity",
+        ),
+    ),
+    (
+        "jira rejects a redirected run even with corroborating membership",
+        "trackers/jira.py",
+        "if key != stored:\n            if parent.get",
+        "if key != stored:\n            return False\n            if parent.get",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_attested_redirect_of_run_key_allows_its_last_step_to_close",
+        ),
+    ),
+    (
+        "jira accepts blocker checks under a former issue key",
+        "trackers/jira.py",
+        'if current["key"] != target.key or (\n        checked is not None and close_inputs_changed(checked, current)\n    ):',
+        'if current["key"] == target.key and checked is not None and close_inputs_changed(checked, current):',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_close_rechecks_blockers_after_its_target_is_renamed",
+        ),
+    ),
+    (
+        "jira submits a close without refreshing project membership",
+        "trackers/jira.py",
+        '    current = target.read(observations)\n    if current["key"] != target.key or (',
+        '    current = checked or {"key": target.key}\n    if current["key"] != target.key or (',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_jira_rechecks_the_project_after_reading_available_transitions",
+        ),
+    ),
+    (
+        "jira follows the child's obsolete run spelling to a replacement parent",
+        "trackers/jira.py",
+        "above = verified_run(issue)",
+        "above = read_issue(up)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_former_parent_key_in_the_step_run_cannot_close_a_replacement_root",
+        ),
+    ),
+    (
+        "jira follows a recycled parent key during automatic close",
+        "trackers/jira.py",
+        "lookup = parent.issue_id if parent and parent.key == up else up",
+        "lookup = up",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_automatic_close_uses_the_parent_id_returned_on_the_child",
+        ),
+    ),
+    (
+        "jira keeps a listed parent spelling without verifying its identity",
+        "trackers/jira.py",
+        "return fetch(key, observations, project=project, verify_parent=True)",
+        "return fetch(key, observations, project=project)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_project_listing_verifies_a_readable_key_only_parent",
+        ),
+    ),
+    (
+        "jira requires the former key to confirm a successful native close",
+        "trackers/jira.py",
+        "        issue = fetch_here(self.native_id, self.project, observations)",
+        "        fetch_here(self.key, self.project)\n        issue = fetch_here(self.native_id, self.project, observations)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_forbidden_former_key_does_not_interrupt_a_native_close",
+        ),
+    ),
+    (
+        "jira closes the current occupant of a reused key",
+        "trackers/jira.py",
+        'call("POST", of(target.native_id, "transitions"), {"transition": {"id": transition}})',
+        'call("POST", of(target.key, "transitions"), {"transition": {"id": transition}})',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_close_transitions_and_confirms_the_immutable_issue_after_key_reuse",
+        ),
+    ),
+    (
+        "jira accepts a replacement as confirmation of a native close",
+        "trackers/jira.py",
+        'issue.get("id") == key if key.isdecimal()',
+        "True if key.isdecimal()",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_replacement_issue_cannot_confirm_a_close_by_native_id",
+        ),
+    ),
+    (
+        "jira loses the possible parents of an authenticated legacy child",
+        "trackers/jira.py",
+        "candidates.update((hold.parent, ident) for ident in hold.possible_ids)",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_recovering_a_child_keeps_every_unverified_parent_of_its_receipt",
+        ),
+    ),
+    (
+        "jira forgets exact identities when rehydrating a poured project row",
+        "trackers/jira.py",
+        'return listed_issue(issue["key"], project, visible_only=visible_only, observations=observations)',
+        'return listed_issue(issue["key"], project, visible_only=visible_only)',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_project_listing_keeps_identities_from_poured_redirected_and_parent_rows",
+        ),
+    ),
+    (
+        "jira discards identity evidence before following a redirected project row",
+        "trackers/jira.py",
+        "if observations is not None and issue is not None:",
+        "if observations is not None and issue is not None and issue['key'] == key:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_project_listing_keeps_identities_from_poured_redirected_and_parent_rows",
+        ),
+    ),
+    (
+        "jira certifies a close without retaining the identity in its final read",
+        "trackers/jira.py",
+        "observed = target.read(observations)\n        if waiting :=",
+        "observed = target.read()\n        if waiting :=",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_only_the_final_close_read_sees_the_new_parent",
+        ),
+    ),
+    (
+        "jira publishes identities from a superseded project listing revision",
+        "trackers/jira.py",
+        "if updated and updated < latest:",
+        "if False:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_delayed_project_listing_cannot_reinstate_a_superseded_parent_holder",
+        ),
+    ),
+    (
+        "jira discards parent IDs from recent project listing reads",
+        "trackers/jira.py",
+        'issue["key"], project, visible_only=visible_only, observations=observations\n                )',
+        'issue["key"], project, visible_only=visible_only\n                )',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_project_listing_retains_the_parent_id_from_its_recent_item_lookup",
+        ),
+    ),
+    (
+        "jira closes a leaf without retaining its reported parent ID",
+        "trackers/jira.py",
+        "issue = fetch_here(key, project, observations)\n        if issue is None:",
+        "issue = fetch_here(key, project)\n        if issue is None:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_closing_a_leaf_retains_the_parent_id_from_its_exact_issue",
+        ),
+    ),
+    (
+        "jira omits possible parent IDs from a historical signoff",
+        "trackers/jira.py",
+        "self.legacy[names] = hold._replace(possible_ids=candidates)",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_historical_signoff_retains_possible_parents_until_its_child_is_authenticated",
+        ),
+    ),
+    (
+        "jira loses an old journals verified former holder during an overlapping lookup",
+        "trackers/jira.py",
+        "legacy.setdefault(key, set()).update(missing)",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_upgrade_keeps_a_former_holder_during_an_overlapping_signoff_read",
+        ),
+    ),
+    (
+        "jira ignores the parent identity accompanying an exact issue lookup",
+        "trackers/jira.py",
+        "observations.append(parent)",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_parent_lookup_retains_the_numeric_parent_returned_on_the_issue",
+        ),
+    ),
+    (
+        "jira forgets a verified former spelling during a listing",
+        "trackers/jira.py",
+        "direct.append(KeyHolder(former, issue_id, None))",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_listed_rename_connects_a_signoff_to_its_parents_former_key",
+        ),
+    ),
+    (
+        "jira replays a previous journals verified former keys as unknown",
+        "trackers/jira.py",
+        "former_holders.setdefault(key, set()).add(ident)",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_first_close_uses_verified_former_keys_from_a_previous_journal",
+        ),
+    ),
+    (
+        "jira discards identities in an unmatched bulk response",
+        "trackers/jira.py",
+        "observations.observe_identity(None, row, None)",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_unmatched_bulk_rows_retain_identities_without_guessing_the_requested_key",
+        ),
+    ),
+    (
+        "jira discards a redirected parent as a candidate for its former key",
+        "trackers/jira.py",
+        "observations.append(KeyHolder(requested, ident, None))",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_redirected_parent_lookup_holds_the_renamed_parent_on_a_fresh_checkout",
+        ),
+    ),
+    (
+        "jira drops the observed occupant before following the original child",
+        "trackers/jira.py",
+        "                    if again is not None:\n                        self.observe_identity(\n                            requested_child, again, self.holder_generation(requested_child)\n                        )",
+        "                    pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_displaced_child_key_preserves_its_current_occupant_for_a_signoff",
+        ),
+    ),
+    (
+        "jira loses a childs new key when its identity survives the recheck",
+        "trackers/jira.py",
+        "if child_key != current:",
+        "if False:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_renamed_child_recheck_keeps_its_returned_key_for_another_signoff",
+        ),
+    ),
+    (
+        "jira ignores sibling holder evidence from unordered child reads",
+        "trackers/jira.py",
+        "holder._replace(start=None) for holder in observation.direct_holders",
+        "holder._replace(start=None) for holder in ()",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_unordered_child_observations_publish_the_explicit_parent_to_sibling_signoffs",
+        ),
+    ),
+    (
+        "jira omits numeric parent identities in earlier conflict receipts",
+        "trackers/jira.py",
+        "legacy.setdefault(key, set()).add(ident)",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_replaying_an_older_child_conflict_transfers_its_candidate_before_detachment",
+        ),
+    ),
+    (
+        "jira drops the original holder if the child recheck is unreadable",
+        "trackers/jira.py",
+        "alternatives.update((parent, ident) for ident in self.possible_holders(parent))",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_unreadable_recheck_keeps_the_holder_from_before_the_lookup",
+        ),
+    ),
+    (
+        "jira discards the numeric parent on a disputed child recheck",
+        "trackers/jira.py",
+        "self.pending.append(\n                                KeyHolder(above, above_id, self.holder_generation(above))\n                            )",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_disputed_childs_direct_parent_id_still_holds_its_sibling",
+        ),
+    ),
+    (
+        "jira ranks overlapping parent observations by arrival order",
+        "trackers/jira.py",
+        "possible = {\n            other for other in self.possible_holders(key) if start is None or holders[other] > start\n        }",
+        "possible = set()",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_overlapping_parent_lookups_keep_both_holders_for_a_later_dispute",
+        ),
+    ),
+    (
+        "jira forgets intervening holders after a failed lookup",
+        "trackers/jira.py",
+        "parent if inferred_parent or not parent_id else None",
+        "parent if inferred_parent else None",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_failed_lookup_retains_an_intervening_holder_seen_by_another_reader",
+        ),
+    ),
+    (
+        "jira treats historic arrival order as verified holder order",
+        "trackers/jira.py",
+        'peers = row.get("concurrentHolders", self.key_holders)',
+        'peers = row.get("concurrentHolders", {})',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_the_first_close_joins_a_previous_journals_sibling_and_unresolved_signoff",
+        ),
+    ),
+    (
+        "jira restores older signoff candidates only after a journal write",
+        "trackers/jira.py",
+        "self.extend_unresolved_parents(former_holders)",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_the_first_close_joins_a_previous_journals_sibling_and_unresolved_signoff",
+        ),
+    ),
+    (
+        "jira ignores the parent ID reported directly on a sibling",
+        "trackers/jira.py",
+        "direct.append(KeyHolder(parent, parent_id, self.holder_generation(parent)))",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_siblings_exact_parent_id_holds_an_unreadable_signoff_after_rename",
+        ),
+    ),
+    (
+        "jira discards the holder lookup when its child is disputed",
+        "trackers/jira.py",
+        "holders = [observation]",
+        "holders = []",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_parent_lookup_survives_the_dispute_on_the_child_that_requested_it",
+        ),
+    ),
+    (
+        "jira lets a rejected child revision publish a parent key holder",
+        "trackers/jira.py",
+        "                            holders = []\n                        else:\n",
+        "                            holders = list(observation.direct_holders)\n                        else:\n",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_rejected_older_child_cannot_publish_a_new_holder_of_its_parent_key",
+        ),
+    ),
+    (
+        "jira dates a confirmed attachment from the first child response",
+        "trackers/jira.py",
+        'updated = again["fields"].get("updated")',
+        'updated = issue["fields"].get("updated")',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_delayed_detach_cannot_overrule_the_child_read_confirming_reattachment",
+        ),
+    ),
+    (
+        "jira trusts a legacy attachment time of unknown origin",
+        "trackers/jira.py",
+        'dated = not row["observedParent"] or row.get("parentTimeVerified")',
+        "dated = True",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_delayed_detach_cannot_overrule_the_child_read_confirming_reattachment",
+        ),
+    ),
+    (
+        "jira forgets the known holder of a disputed secondary key",
+        "trackers/jira.py",
+        "alternatives.update(\n                                (above, ident) for ident in self.possible_holders(above)\n                            )\n                            alternatives.add((above, self.issue_ids.get(above)))",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_disputed_key_only_parent_keeps_its_previously_observed_holder",
+        ),
+    ),
+    (
+        "jira accepts matching parent lookups despite an intervening holder",
+        "trackers/jira.py",
+        "reading = snapshot.check_holders(observed)",
+        "reading = observed",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_verified_intervening_holder_survives_the_keys_return_to_its_first_holder",
+        ),
+    ),
+    (
+        "jira timestamps a conflict from the first child read",
+        "trackers/jira.py",
+        "if reading.parent and not reading.parent_id:\n            reading = reading._replace(updated=None)",
+        "if False:\n            reading = reading._replace(updated=None)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_disputed_child_recheck_cannot_be_dated_from_its_first_read",
+        ),
+    ),
+    (
+        "jira trusts a previous writers timestamp on a disputed parent",
+        "trackers/jira.py",
+        "ident not in self.conflicts",
+        "True",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_delayed_detach_cannot_overrule_the_child_read_confirming_reattachment",
+        ),
+    ),
+    (
+        "jira reuses the parent ID from before the child recheck",
+        "trackers/jira.py",
+        "last_id = self.read_holder(parent)",
+        "last_id = candidate",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_parent_key_reuse_during_the_child_recheck_holds_both_native_ids",
+        ),
+    ),
+    (
+        "jira discards direct parent IDs with inferred ones",
+        "trackers/jira.py",
+        "and r.inferred_parent and r.parent in changed",
+        "and r.parent in changed",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_failed_batch_anchor_preserves_the_id_on_an_exact_child_record",
+        ),
+    ),
+    (
+        "jira binds the parent key without rereading the child",
+        "trackers/jira.py",
+        "parent_projection(requested_child)",
+        "issue",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_key_transfer_during_parent_verification_keeps_the_real_parent_held",
+        ),
+    ),
+    (
+        "jira forgets a possible parents verified identity",
+        "trackers/jira.py",
+        "direct = [KeyHolder(current, issue_id, self.holder_generation(current))]",
+        "direct = []",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_later_verified_parent_keeps_an_unresolved_child_through_rename",
+        ),
+    ),
+    (
+        "jira trusts a regained spelling across a receipt gap",
+        "trackers/jira.py",
+        "if hold and archived_parent is not None and not live_covers:",
+        "if hold and archived_parent is not None and not live_covers and issue['key'] != old:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_archive_before_a_key_was_lost_and_regained_cannot_bind_the_receipt",
+        ),
+    ),
+    (
+        "jira defers the displaced child until the next close",
+        "trackers/jira.py",
+        "pending_children.append(disputed)",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_first_close_resolves_the_disputed_child_when_its_key_is_reused",
+        ),
+    ),
+    (
+        "jira looks up the shared parent for each child",
+        "trackers/jira.py",
+        "if key not in self.batch_parent_ids:",
+        "if True:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_listing_many_children_verifies_each_parent_a_bounded_number_of_times",
+        ),
+    ),
+    (
+        "jira keeps a shared parent ID after the listing detects reassignment",
+        "trackers/jira.py",
+        "if first_id is not None and (last_id := self.read_holder(key)) != first_id:",
+        "if False:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_shared_parent_lookup_must_still_match_when_the_listing_finishes",
+        ),
+    ),
+    (
+        "jira binds a key-only parent to its cached occupant",
+        "trackers/jira.py",
+        "self.lookup_parent_id(parent) if checked_parent is None",
+        "self.issue_ids.get(parent) if checked_parent is None",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_key_only_parent_is_bound_to_its_current_occupant",
+        ),
+    ),
+    (
+        "jira promotes an unresolved parent to a confirmed identity on compaction",
+        "trackers/jira.py",
+        '"parentId": self.parent_ids.get(ident),',
+        '"parentId": self.parent_ids.get(ident) or self.issue_ids.get(parent or ""),',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_unverifiable_parent_key_keeps_an_unresolved_hold",
+        ),
+    ),
+    (
+        "jira accepts a live key that already differed at the receipt",
+        "trackers/jira.py",
+        "updated.timestamp() <= binding.observed_at",
+        "False",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_live_key_change_before_the_receipt_refutes_an_older_export",
+        ),
+    ),
+    (
+        "jira omits the disputed child when its old key is occupied",
+        "trackers/jira.py",
+        "lookups.append((original, ident))",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_first_listing_resolves_both_occupants_of_a_disputed_child_key",
+        ),
+    ),
+    (
+        "jira drops disputed native parent identities",
+        "trackers/jira.py",
+        "refs.update((key, ident))",
+        "refs.add(key)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_disputed_parent_keeps_its_signoff_after_rename_and_key_reuse",
+        ),
+    ),
+    (
+        "jira skips the numeric read for a disputed child",
+        "trackers/jira.py",
+        "ident = observations.disputed_id(current)",
+        "ident = None",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_disputed_child_is_recovered_by_its_own_numeric_id",
+        ),
+    ),
+    (
+        "jira accepts a different issue in a numeric child lookup",
+        "trackers/jira.py",
+        '(by_id and issue.get("id") != requested)',
+        "False",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_disputed_child_is_recovered_by_its_own_numeric_id",
+        ),
+    ),
+    (
+        "jira treats a capped expanded history as complete",
+        "trackers/jira.py",
+        "or len(histories) == 100",
+        "or False",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_partial_export_cannot_prove_an_omitted_key_transfer",
+        ),
+    ),
+    (
+        "jira authenticates a receipt at a cut changelog timestamp",
+        "trackers/jira.py",
+        "max(times) <= observed_at",
+        "max(times) < observed_at",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_partial_export_cannot_prove_an_omitted_key_transfer",
+        ),
+    ),
+    (
+        "jira discards a conflicting exact parent before the listing retry",
+        "trackers/jira.py",
+        "self.conflicts.setdefault(reading.issue_id, set()).update(\n                    (known[1:3], target[1:3]), reading.alternatives\n                )",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_parent_conflict_survives_an_unreadable_listing_retry",
+        ),
+    ),
+    (
+        "jira dates an undated parent projection from an overlapping show",
+        "trackers/jira.py",
+        "if reading.updated and (not overlapping or version is not None):",
+        "if reading.updated:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_overlapping_show_cannot_date_a_newer_parent_projection",
+        ),
+    ),
+    (
+        "jira ignores an exported key change after the receipt",
+        "trackers/jira.py",
+        "history_through = check_historical_key(changelog, old, binding.observed_at)",
+        "history_through = None",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_recovery_export_must_have_held_the_key_on_the_receipt_date",
+        ),
+    ),
+    (
+        "jira drops a confirming read at the same revision",
+        "trackers/jira.py",
+        "\n        self.generations[reading.issue_id] = known[4] + 1",
+        "\n        if self.state(reading.issue_id)[:4] != known[:4]:\n            self.generations[reading.issue_id] = known[4] + 1",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_confirming_the_same_parent_fences_a_delayed_move",
+        ),
+    ),
+    (
+        "jira dates a legacy observation from the latest compaction",
+        "trackers/jira.py",
+        '"receiptAt": hold.observed_at,',
+        '"receiptAt": now,',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_recovery_rejects_an_issue_created_after_the_original_receipt",
+        ),
+    ),
+    (
+        "jira ignores an impossible creation date in an export",
+        "trackers/jira.py",
+        'created_values = (archived_created, issue["fields"].get("created"))',
+        'created_values = (None, issue["fields"].get("created"))',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_recovery_rejects_an_issue_created_after_the_original_receipt",
+        ),
+    ),
+    (
+        "jira skips the live read on a recovered binding",
+        "trackers/jira.py",
+        "elif previous and hold is None:\n        binding = previous",
+        "elif previous and hold is None:\n        return",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_recovering_an_existing_binding_refreshes_the_original_by_id",
+        ),
+    ),
+    (
+        "jira assigns a current occupant to an unknown historical parent",
+        "trackers/jira.py",
+        '"parentId": hold.parent_id,',
+        '"parentId": hold.parent_id or self.issue_ids.get(hold.parent),',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_recovery_preserves_an_unknown_historical_parent_identity",
+        ),
+    ),
+    (
+        "jira discards who confirmed a historical parent binding",
+        "trackers/jira.py",
+        '"parentRecoveries": [recovered[k]._asdict() for k in sorted(recovered)],',
+        '"parentRecoveries": [],',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_operator_can_bind_a_one_key_receipt_to_its_original_numeric_id",
+        ),
+    ),
+    (
+        "jira treats a compaction date as proof of the original receipt time",
+        "trackers/jira.py",
+        'row.get("receiptAt"),',
+        'row.get("receiptAt", row["at"]),',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_older_compaction_requires_audited_recovery_and_preserves_its_time_bound",
+        ),
+    ),
+    (
+        "jira carries a previous timestamp onto a moved unversioned relationship",
+        "trackers/jira.py",
+        "else:\n            self.revisions.pop(reading.issue_id, None)",
+        "else:\n            pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_delayed_show_cannot_overrule_an_unversioned_parent_projection",
+        ),
+    ),
+    (
+        "jira reloads a parent listings journal after its parent read",
+        "trackers/jira.py",
+        "        parent_issue = fetch(parent) or {}",
+        "        parent_issue = fetch(parent) or {}\n        observations = ObservedParents(checkout)\n        written_lately(checkout, observations=observations)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_listing_takes_its_comparison_state_before_reading_the_parent",
+        ),
+    ),
+    (
+        "jira holds a different native issue that acquired a parents old key",
+        "trackers/jira.py",
+        "return ident if self.issue_ids.get(key, ident) != ident else key",
+        "return key",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_reused_parent_key_does_not_inherit_an_unreadable_child",
+        ),
+    ),
+    (
+        "jira recovers operator-confirmed work by its reused key",
+        "trackers/jira.py",
+        'issue = read_issue(ident)\n    if not issue or issue.get("id") != ident:',
+        'issue = read_issue(old if archived_parent is None else ident)\n    if not issue or issue.get("id") != ident:',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_operator_can_bind_a_one_key_receipt_to_its_original_numeric_id",
+        ),
+    ),
+    (
+        "jira retains an authenticated one-key legacy hold indefinitely",
+        "trackers/jira.py",
+        "del self.legacy[(old,)]",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_one_name_legacy_receipt_recovers_the_original_child",
+        ),
+    ),
+    (
+        "jira recovers a historical hold with the wrong live identity",
+        "trackers/jira.py",
+        'if not issue or issue.get("id") != ident:',
+        "if not issue:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_one_name_legacy_receipt_recovers_the_original_child",
+        ),
+    ),
+    (
+        "jira forgets the first signoff verified during close",
+        "trackers/jira.py",
+        "observations.retain(requested, issue, first=True)",
+        "observations.retain(requested, issue)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_close_keeps_the_child_it_first_confirmed_without_a_journal",
+        ),
+    ),
+    (
+        "jira forgets the first signoff verified during a run read",
+        "trackers/jira.py",
+        "lookups[requested] = native_child(\n                        requested, observations, visible_only=requested.isdecimal()\n                    )",
+        "lookups[requested] = (lambda issue: (requested, projected_parent(issue)[1], issue) if issue else (requested, None, None))(fetch(requested))",
+        ("test_jira.py", "JiraFormulaChoices.test_run_read_keeps_the_signoff_it_first_verified"),
+    ),
+    (
+        "jira compares the recorded parent by spelling alone",
+        "trackers/jira.py",
+        "        if ident in self.current_by_id:\n            return self.current_by_id[ident]\n",
+        "        if ident in self.current_by_id:\n            return key\n",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_renamed_parent_stays_held_by_its_unreadable_child",
+        ),
+    ),
+    (
+        "jira applies an older overlapping parent observation unconditionally",
+        "trackers/jira.py",
+        "snapshot.apply(reading)",
+        "snapshot.restore(reading.key, reading.parent, (reading.former,) if reading.former else (), reading.issue_id)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_delayed_show_cannot_replace_a_newer_jira_parent_revision",
+        ),
+    ),
+    (
+        "jira trusts a single occupant of a key-only signoff",
+        "trackers/jira.py",
+        "if len(set(ids)) == len(ids):",
+        "if not ids:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_one_readable_occupant_cannot_settle_a_key_only_signoff",
+        ),
+    ),
+    (
+        "jira omits a potential member when the identity read fails",
+        "trackers/jira.py",
+        "issue = found[key] if key in found else member_parent(key)",
+        "try:\n                issue = found[key] if key in found else member_parent(key)\n            except JiraError as error:\n                if error.status == 503:\n                    continue\n                raise",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_search_alone_cannot_exempt_a_failed_exact_membership_read",
+        ),
+    ),
+    (
+        "jira replaces the parent journal separately for each observation",
+        "trackers/jira.py",
+        'with observations.batch(share_parent_reads=True):\n        if not supplied and parent_issue.get("id"):',
+        'with contextlib.nullcontext():\n        if not supplied and parent_issue.get("id"):',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_cold_parent_listing_commits_five_hundred_observations_together",
+        ),
+    ),
+    (
+        "jira forgets a same-key parent move",
+        "trackers/jira.py",
+        "before = self.state(issue_id)",
+        "before = self.state(issue_id)\n        if before[0] == current and before[1] != parent and not former:\n            return",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_parent_listing_keeps_the_exact_move_of_a_known_current_key",
+        ),
+    ),
+    (
+        "jira only remembers parent changes after a rename",
+        "trackers/jira.py",
+        "if not isinstance(issue_id, str) or not issue_id:",
+        "if not former and current not in self.issue_ids:\n            return\n        if not isinstance(issue_id, str) or not issue_id:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_parent_listing_keeps_an_exact_move_before_the_first_rename",
+        ),
+    ),
+    (
+        "jira discards the last full parent read",
+        "trackers/jira.py",
+        "            current, confirmed_parent, issue = native_child(key, observations, visible_only=True)",
+        "            issue = listed_issue(key, project, visible_only=True)\n            current, confirmed_parent = projected_parent(issue) if issue else (key, None)\n            if confirmed_parent != parent:\n                continue",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_parent_listing_retains_a_move_seen_only_in_its_full_issue_read",
+        ),
+    ),
+    (
+        "jira reattaches a verified detached child from search",
+        "trackers/jira.py",
+        "if key in observations.parents:\n                        possible",
+        "if observed_parent is not None:\n                        possible",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_verified_detachment_survives_unreadable_keys_and_stale_parent_search",
+        ),
+    ),
+    (
+        "jira forgets a rename of a previously retained current key",
+        "trackers/jira.py",
+        "        if not (\n            first\n",
+        "        if issue_id in self.current_by_id and self.current_by_id[issue_id] != current and list(self.issue_ids.values()).count(issue_id) > 1:\n            return\n        if not (\n            first\n",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_oldest_key_uses_the_last_renames_verified_parent",
+        ),
+    ),
+    (
+        "jira filters standalone children only under their old keys",
+        "trackers/jira.py",
+        "and observations.member_runs[issue_id] != run",
+        "and not any(old != key and i == issue_id for old, i in observations.issue_ids.items())\n            and observations.member_runs[issue_id] != run",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_run_filter_applies_nonmembership_to_a_renamed_standalone_child",
+        ),
+    ),
+    (
+        "jira omits the first exact parent in a fresh home",
+        "trackers/jira.py",
+        "            first\n            or former",
+        "            False\n            or former",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_fresh_reader_keeps_the_first_parent_and_observes_the_next",
+        ),
+    ),
+    (
+        "jira shows the item without saving its observed parent",
+        "trackers/jira.py",
+        "        before = self.state(issue_id)",
+        '        if requested == current and current in self.parents and issue["fields"].get("updated"):\n            return\n        before = self.state(issue_id)',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_showing_the_signoff_itself_retains_its_new_required_parent",
+        ),
+    ),
+    (
+        "jira transfers a signoffs parent to the occupant of its old key",
+        "trackers/jira.py",
+        "                self.aliases.pop(key, None)\n                self.issue_ids[key] = issue_id",
+        "                if other and other != issue_id and self.current_by_id[other] != key:\n                    self.parents.pop(self.current_by_id[other], None)\n                self.aliases.pop(key, None)\n                self.issue_ids[key] = issue_id",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_reused_key_keeps_the_two_native_issues_and_parents_separate",
+        ),
+    ),
+    (
+        "jira drops a child renamed during final hydration",
+        "trackers/jira.py",
+        "if confirmed_parent != parent:\n",
+        "if current != key or confirmed_parent != parent:\n",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_rename_in_the_final_child_get_is_confirmed_and_listed_once",
+        ),
+    ),
+    (
+        "jira skips an unresolved receipt before the first filtered listing",
+        "trackers/jira.py",
+        "current_parents(candidates, observations)",
+        "current_parents(candidates - {key for key, owner in child_runs.items() if owner != run} - {key for key in candidates if any(row['key'] == key and observations.member_runs.get(row.get('id')) != run for row in rows)}, observations)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_first_filtered_listing_resolves_a_nonmember_receipt_before_hydration",
+        ),
+    ),
+    (
+        "jira transfers nonmembership to a new occupant of an old key",
+        "trackers/jira.py",
+        "issue_id = observations.issue_ids.get(key)\n            if outside_run",
+        "issue_id = next((row.get('id') for row in rows if row['key'] == key), None) or observations.issue_ids.get(key)\n            if outside_run",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_reused_nonmember_key_does_not_hide_its_new_occupants_membership",
+        ),
+    ),
+    (
+        "jira certifies historical aliases while reading only their current key",
+        "trackers/jira.py",
+        "if current in self.issue_ids and key not in self.issue_ids",
+        "if False",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_showing_a_current_key_cannot_certify_a_legacy_alias_it_did_not_read",
+        ),
+    ),
+    (
+        "jira reports a renamed native blocker under its former key",
+        "trackers/jira.py",
+        "found[ident] = now",
+        "found[ident] = dict(now, id=k)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_parent_close_uses_the_current_key_and_status_of_a_renamed_child",
+        ),
+    ),
+    (
+        "jira discards a known journal run while filtering children",
+        "trackers/jira.py",
+        'observations.member_runs.setdefault(e["issueId"], e["run"])',
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_filtered_parent_uses_the_journals_run_when_search_omits_it",
+        ),
+    ),
+    (
+        "jira hydrates known foreign children of a filtered parent",
+        "trackers/jira.py",
+        "and observations.member_runs[issue_id] != run",
+        "and False",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_filtered_parent_does_not_hydrate_a_known_foreign_child",
+        ),
+    ),
+    (
+        "jira ignores the run owner when verifying a released guard",
+        "trackers/jira.py",
+        'if root_meta.get("whole") and key == root_meta.get("guard"):',
+        "if False:",
+        ("test_jira.py", "APourUnderJiraCutShort.test_a_whole_pours_guard_deleted_holds_nothing"),
+    ),
+    (
+        "jira skips the recorded role of an unreadable inactive member",
+        "trackers/jira.py",
+        "if isinstance(recorded_role, dict):",
+        "if False:",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_missing_inactive_foreign_step_does_not_break_a_consumers_public_read",
+        ),
+    ),
+    (
+        "jira blames the orphan itself when repeating a close",
+        "trackers/jira.py",
+        "owner in (None, ident)",
+        "owner is None",
+        ("test_jira.py", "JiraFormulaChoices.test_an_ordinary_orphan_stays_open"),
+    ),
+    (
+        "jira rejects a bulk result for a renamed issue",
+        "trackers/jira.py",
+        "if key in found and found[key] != row:",
+        "if key not in batch or (key in found and found[key] != row):",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_bulk_lookup_returning_a_current_key_does_not_block_an_unrelated_close",
+        ),
+    ),
+    (
+        "jira loads the full issue for a parent-only fallback",
+        "trackers/jira.py",
+        'issue: dict[str, Any] = call("GET", of(key), query={"fields": "parent"})',
+        'issue: dict[str, Any] = call("GET", of(key), query={"fields": FIELDS, "properties": "*all"})',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_bulk_refusal_only_requests_parent_on_a_discovery_sibling",
+        ),
+    ),
+    (
+        "beads advertises support for new choice runs",
+        "dotdiw",
+        '"choices": False,\n        "checkTarget": "scratch",',
+        '"choices": True,\n        "checkTarget": "scratch",',
+        (
+            "test_dotdiw.py",
+            "TheBeadsAdapter.test_new_choice_pours_are_refused_before_any_native_items_are_created",
+        ),
+    ),
+    (
+        "jira skips sibling discovery on a directly closed step",
+        "trackers/jira.py",
+        'or (top_record.get("step") and not top_record.get("calls"))',
+        "or False",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_direct_close_finds_a_signoff_still_indexed_on_an_ordinary_sibling",
+        ),
+    ),
+    (
+        "jira trusts the old parent index for an unconditional direct step",
+        "trackers/jira.py",
+        "inventory.discover_parents(tops[owner])",
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_unconditional_direct_step_checks_other_parents_in_its_run",
+        ),
+    ),
+    (
+        "jira ignores a key-only move receipt when authenticating the inactive child's run",
+        "trackers/jira.py",
+        "row = bulk_parents([self.key], observations).get(self.key)",
+        "row = None",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_old_receipt_finds_the_role_of_a_later_step_in_an_excluded_call",
+        ),
+    ),
+    (
+        "jira omits alternative parent keys for a directly required step",
+        "trackers/jira.py",
+        "        self.native_scopes.add(scope)",
+        "        return",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_direct_upstream_step_discovers_a_signoff_indexed_on_its_alternative",
+        ),
+    ),
+    (
+        "jira skips move receipts on discovery-only siblings",
+        "trackers/jira.py",
+        "for child in destination_child_hints(parent):",
+        "for child in ():",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_downstream_discovers_a_receipt_held_only_by_the_excluded_branch",
+        ),
+    ),
+    (
+        "jira assumes every native parent belongs to the consumer graph",
+        "trackers/jira.py",
+        'if parent in records and records[parent].get("run") == run:',
+        'if records[parent].get("run") == run:',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_signoff_that_stays_on_an_excluded_upstream_step_leaves_the_consumer_ready",
+        ),
+    ),
+    (
+        "jira requires a child read after a definitive move refusal",
+        "trackers/jira.py",
+        'if move.get("phase") == "prepared":\n        # No native move',
+        'if move.get("phase") == "prepared" and held(child):\n        # No native move',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_definitive_parent_refusal_releases_a_child_that_cannot_be_read_back",
+        ),
+    ),
+    (
+        "jira counts a hidden excluded child against the standalone destination",
+        "trackers/jira.py",
+        "return choice_inactive(role, records)",
+        "return False",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_unreadable_excluded_step_uses_its_own_run_under_a_standalone_parent",
+        ),
+    ),
+    (
+        "beads reports an excluded child in place of its native spawner",
+        "dotdiw",
+        '"blockedBy": native_holds,',
+        '"blockedBy": [i for i, o in before.items() if o.get("parent") == ident],',
+        (
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_a_native_wait_names_the_spawner_in_the_record_and_at_the_terminal",
+        ),
+    ),
+    (
+        "beads uses the pre-batch dependency after its prerequisite has closed",
+        "dotdiw",
+        "return beads_native_blockers(ident, records, root) or []",
+        'return beads_native_blockers(ident, records, root) or [n for n in records[ident].get("needs", []) if n in completed]',
+        (
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_an_ordered_batch_recognizes_a_prerequisite_it_just_closed",
+        ),
+    ),
+    (
+        "beads forces a target pinned after the forwarded blockers read",
+        "dotdiw",
+        "                if shared_reason is not None:",
+        '                command = command[:-2] + ["--force"] + command[-2:]\n                if shared_reason is not None:',
+        (
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_a_pin_added_after_forwarded_close_admission_is_preserved",
+        ),
+    ),
+    (
+        "beads omits a waits-for spawner from the refusal",
+        "dotdiw",
+        "            for n in blockers\n            if not (",
+        "            for n in ()\n            if not (",
+        (
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_a_native_wait_names_the_spawner_in_the_record_and_at_the_terminal",
+        ),
+    ),
+    (
+        "beads abandons independent batch targets after a refusal",
+        "dotdiw",
+        "failed = failed or code\n                else:",
+        "failed = failed or code\n                    break\n                else:",
+        (
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_mixed_batch_continues_to_the_eligible_target_after_a_refusal",
+        ),
+    ),
+    (
+        "beads extends an implicit force to every target after the first",
+        "dotdiw",
+        "                target = command[-1]\n                holds = close_blockers",
+        '                target = command[-1]\n                if target != batch[0][-1]:\n                    command = command[:-2] + ["--force"] + command[-2:]\n                holds = close_blockers',
+        (
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_batch_close_preserves_the_native_gate_check_on_another_target",
+        ),
+    ),
+    (
+        "jira drops excluded upstream parents from signoff discovery",
+        "trackers/jira.py",
+        "                inventory.native_parents.keys()\n",
+        "                set()\n",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_downstream_checks_a_signoff_indexed_under_an_excluded_upstream_step",
+        ),
+    ),
+    (
+        "jira forgets a submitted move when its acknowledgement is unavailable",
+        "trackers/jira.py",
+        'bool(receipt.get("submitted"))',
+        "False",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_unpublished_parent_acknowledgement_holds_the_destination",
+        ),
+    ),
+    (
+        "jira allows delayed confirmation of a retired parent ticket",
+        "trackers/jira.py",
+        'call("PUT", of(old_parent, "properties", PARENT_CANCELLED + ticket), True)',
+        "pass",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_late_parent_receipt_cannot_restore_a_superseded_move",
+        ),
+    ),
+    (
+        "jira ignores the owning choice of a standalone native child",
+        "trackers/jira.py",
+        "return native_id == owner.issue_id and choice_inactive(dict(child, run=owner.key), records)",
+        "return False",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_foreign_excluded_child_does_not_hold_a_standalone_parent",
+        ),
+    ),
+    (
+        "jira ready uses close admission for an independent prerequisite",
+        "trackers/jira.py",
+        "closing_choice_blocker(i, every, calls=calls, check_edges=True, ready=True)",
+        "closing_choice_blocker(i, every, calls=calls, check_edges=True)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_consumer_does_not_remove_an_independent_parent_from_ready",
+        ),
+    ),
+    (
+        "jira misses a child indexed under the other branch",
+        "trackers/jira.py",
+        "discover = frontier | siblings if not visited else frontier",
+        "discover = frontier",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_native_move_across_choice_branches_uses_the_exact_parent",
+        ),
+    ),
+    (
+        "jira postpones the acknowledged destination until readback",
+        "trackers/jira.py",
+        "                if parent_uncertain:\n                    acknowledge_parent()",
+        "                if False:\n                    acknowledge_parent()",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_an_acknowledged_parent_move_holds_while_its_readback_is_unavailable",
+        ),
+    ),
+    (
+        "jira shows only indexed native children on a plain task",
+        "trackers/jira.py",
+        "candidates = set(child_runs)",
+        "candidates = set()",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_standalone_parent_reads_and_close_follow_the_destination_receipt",
+        ),
+    ),
+    (
+        "jira skips destination receipts during standalone closure",
+        "trackers/jira.py",
+        "    for receipt in parent_receipts(parent_issue):",
+        "    for receipt in ():",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_standalone_parent_reads_and_close_follow_the_destination_receipt",
+        ),
+    ),
+    (
+        "beads accepts a completed member without rechecking its work",
+        "dotdiw",
+        "    if ident in before or run_work or native_exception:",
+        "    if ident in before:",
+        (
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_repeating_close_on_an_ordinary_step_checks_its_native_signoff",
+        ),
+    ),
+    (
+        "beads disables native checks after reading an empty blocker list",
+        "dotdiw",
+        "            native_holds = beads_native_blockers(ident, every, root)",
+        '            native_holds = beads_native_blockers(ident, every, root)\n            if native_holds == []:\n                argv.append("--force")',
+        (
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_a_native_wait_added_after_admission_still_blocks_the_close",
+        ),
+    ),
+    (
+        "local removes a ready independent parent after its first choice",
+        "dotdiw",
+        "closing_choice_blocker(i, every, calls=calls, check_edges=True, ready=True)",
+        "closing_choice_blocker(i, every, calls=calls, check_edges=True)",
+        (
+            "test_dotdiw.py",
+            "FormulaChoices.test_an_independent_native_parent_stays_ready_after_the_first_choice_pour",
+        ),
+    ),
+    (
+        "jira ignores native children recorded at a move destination",
+        "trackers/jira.py",
+        "            for move in parent_receipts(destination):",
+        "            for move in ():",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_signoff_moved_in_from_outside_a_run_holds_its_new_parent",
+        ],
+    ),
+    (
+        "local stops at a closed intermediate step",
+        "dotdiw",
+        '"JOIN descendants AS ancestor ON " + relation + ") "',
+        "\"JOIN descendants AS ancestor ON ancestor.id != '' AND (\" + relation + \") WHERE items.status != 'closed') \"",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_a_closed_required_step_keeps_its_open_native_signoff",
+        ],
+    ),
+    (
+        "beads drops all supplementary native child edges",
+        "dotdiw",
+        "        children = native_children_by_parent(context.values())",
+        "        children = {}",
+        [
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_a_closed_required_step_keeps_its_open_native_signoff",
+        ],
+    ),
+    (
+        "beads skips native children during scoped run reads",
+        "dotdiw",
+        "        children = native_children_by_parent(context.values())",
+        "        children = {} if run else native_children_by_parent(context.values())",
+        [
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_an_ordinary_claim_compares_native_children_in_the_run_etag",
+        ],
+    ),
+    (
+        "local omits supplementary native child ids from the run tag",
+        "dotdiw",
+        "            children = native_children_by_parent(dict(row) for row in edges)",
+        "            children = {}",
+        [
+            "test_dotdiw.py",
+            "FormulaChoices.test_an_ordinary_claim_compares_native_children_in_the_run_etag",
+        ],
+    ),
+    (
+        "jira requires inactive native children under ordinary parents",
+        "trackers/jira.py",
+        "and not excluded(c)",
+        'and not (every.get(key, {}).get("choice") and excluded(c))',
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_foreign_inactive_child_does_not_hold_an_ordinary_run",
+        ],
+    ),
+    (
+        "jira ready skips the completed members of an ordinary root",
+        "trackers/jira.py",
+        'item.get("kind") == "root"\n        or item.get("choice")\n        or item.get("ownsRun")',
+        'item.get("choice")\n        or item.get("ownsRun")',
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_closed_required_step_keeps_its_open_native_signoff",
+        ],
+    ),
+    (
+        "jira signs only the eligible parents of a choice run",
+        "trackers/jira.py",
+        "            for parent in siblings.intersection(observed_children):",
+        "            for parent in ():",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_choice_run_etag_covers_children_of_its_inactive_steps",
+        ],
+    ),
+    (
+        "jira forgets the confirmed parent of a recent native create",
+        "trackers/jira.py",
+        '        entry["nativeParent"] = parent\n',
+        '        entry["nativeParent"] = None\n',
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_recent_native_child_holds_close_when_both_reads_hide_it",
+        ],
+    ),
+    (
         "jira takes an open child no lookup reads for closed",
         "trackers/jira.py",
-        '        if fresh is None and k in found and found[k]["status"] != "closed":\n',
+        "        if read_child and fresh is None and expected:\n",
         "        if False:\n",
         [
             "test_jira.py",
@@ -7852,8 +11124,8 @@ MUTATIONS = [
     (
         "jira closes a root in the wake past an open step no lookup reads",
         "trackers/jira.py",
-        '        if fresh is None and k in found and found[k]["status"] != "closed":\n',
-        '        if fresh is None and k in found and found[k]["status"] != "closed" and not first:\n',
+        '            if root["status"] == "closed" or blockers(\n                checkout,\n                project,\n                root["id"],\n                root,\n                issue,\n                True,\n                choice_run=bool(\n                    ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")\n                ),\n            ):\n',
+        '            if root["status"] == "closed" or any(fetch(blocked) is not None for blocked in blockers(\n                checkout,\n                project,\n                root["id"],\n                root,\n                issue,\n                True,\n                choice_run=bool(\n                    ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")\n                ),\n            )):\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_step_a_search_has_open_and_no_lookup_reads_keeps_its_root_open",
@@ -7862,8 +11134,8 @@ MUTATIONS = [
     (
         "jira's ready reads a search as it has what was written a moment ago",
         "trackers/jira.py",
-        '                for i in as_they_stand(\n                    request.get("root"),\n                    project,\n                    search("project = %s ORDER BY created ASC" % text(project)),\n                )\n',
-        '                for i in search("project = %s ORDER BY created ASC" % text(project))\n',
+        "        rows = as_they_stand(checkout, project, found, visible_only=True)",
+        "        rows = found",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_ready_reads_what_was_written_a_moment_ago_as_show_does",
@@ -7872,8 +11144,8 @@ MUTATIONS = [
     (
         "jira's ready gives last what it read by key",
         "trackers/jira.py",
-        '        items.sort(key=lambda i: (i["createdAt"] or "", i["id"]))\n',
-        "",
+        '        items.sort(key=lambda i: (i["createdAt"] or "", i["id"]))\n    except JiraError as e:',
+        "        pass\n    except JiraError as e:",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_ready_reads_what_was_written_a_moment_ago_as_show_does",
@@ -7882,8 +11154,8 @@ MUTATIONS = [
     (
         "jira's show gives the children as a search has them",
         "trackers/jira.py",
-        '                for i in as_they_stand(\n                    request.get("root"),\n                    project,\n                    search(\n                        "project = %s AND parent = %s ORDER BY created ASC"\n                        % (text(project), text(key))\n                    ),\n                    key,\n                )\n',
-        '                for i in search(\n                    "project = %s AND parent = %s ORDER BY created ASC"\n                    % (text(project), text(key))\n                )\n',
+        "for key, hints in recent.items()\n        if parent in hints",
+        "for key, hints in {}.items()\n        if parent in hints",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_show_gives_the_children_a_listing_under_the_issue_gives_though_a_search_lags",
@@ -7893,7 +11165,7 @@ MUTATIONS = [
         "jira's show gives last the children it read by key",
         "trackers/jira.py",
         '        children.sort(key=lambda c: (c["createdAt"] or "", c["id"]))\n',
-        "",
+        '        children.sort(key=lambda c: (c["createdAt"] or "", c["id"]), reverse=True)\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_show_gives_the_children_a_listing_under_the_issue_gives_though_a_search_lags",
@@ -7920,10 +11192,10 @@ MUTATIONS = [
         ],
     ),
     (
-        "jira's cycle check reads again a child nothing wrote of late",
+        "jira accepts stale search membership without an exact parent check",
         "trackers/jira.py",
-        "        unsure = via is not None and key in lately",
         "        unsure = via is not None",
+        "        unsure = False",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_child_taken_from_under_an_issue_a_moment_ago_closes_no_cycle_through_it",
@@ -7996,8 +11268,8 @@ MUTATIONS = [
     (
         "a call's values fill the run's own means",
         "dotdiw",
-        '            found.setdefault(within, {})[kid["step"]] = own\n',
-        '            found.setdefault(None, {})[kid["step"]] = own\n            found.setdefault(within, {})[kid["step"]] = own\n',
+        '            found.setdefault(within, {}).setdefault(kid["step"], {})[kid["id"]] = own\n',
+        '            found.setdefault(within, {}).setdefault(kid["step"], {})[kid["id"]] = own\n            found.setdefault(None, {}).setdefault(kid["step"], {})[kid["id"]] = own\n',
         [
             "test_dotdiw.py",
             "NestedPoursUnderLocal.test_two_calls_of_one_formula_keep_their_claims_and_means_apart",
@@ -8093,8 +11365,8 @@ MUTATIONS = [
     (
         "a move gives a step poured within a call the calling step's old id",
         "dotdiw",
-        '                    "within": ids.get(whole["within"]) if whole.get("within") else None,\n',
-        '                    "within": whole.get("within"),\n',
+        "                        payload[field] = copy_address(source_ref)\n",
+        '                        payload[field] = source_ref if field == "within" else copy_address(source_ref)\n',
         ["test_jira.py", "ACallMoves.test_a_job_that_calls_a_formula_moves_whole"],
     ),
     (
@@ -8131,11 +11403,11 @@ MUTATIONS = [
     (
         "under jira a calling step does not need what is poured within it",
         "trackers/jira.py",
-        '            if s.get("within"):\n                edges.append((own["within"], made))\n',
+        '            if s.get("within"):\n                edges.append((targets[str(s["within"])].native_id, targets[named(s)].native_id))\n',
         "            pass\n",
         [
             "test_jira.py",
-            "NestedPoursUnderJira.test_three_levels_are_one_run_and_close_up_to_the_root",
+            "AStoppedMoveHoldsWhatItMade.test_flat_and_guarded_pours_bind_each_child_to_the_allocated_root",
         ],
     ),
     (
@@ -8232,9 +11504,12 @@ MUTATIONS = [
     (
         "jira's create forgets the item it made when it cannot read it back",
         "trackers/jira.py",
-        "            try:\n                out = dict(out, item=record(held(key)))\n            except JiraError as e:\n",
-        "            if True:\n                out = dict(out, item=record(held(key)))\n            if False:\n",
-        ["test_jira.py", "ACallMoves.test_a_move_whose_read_back_fails_makes_nothing_twice"],
+        '        out = dict(\n            out, madeId=IssueTarget.from_issue(allocation, allocation["project"]).receipt_id()\n        )\n',
+        "        out = dict(out)\n",
+        [
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_an_issue_jira_made_and_could_not_read_back_is_finished_not_made_again",
+        ],
     ),
     (
         "a calling step whose claim cannot be read is poured",
@@ -8387,8 +11662,8 @@ MUTATIONS = [
     (
         "a pour does not mark its root whole",
         "dotdiw",
-        '                {"metadata": {BEADS_KEY: {"guard": guard, "whole": True}}},\n',
-        '                {"metadata": {BEADS_KEY: {"guard": guard}}},\n',
+        '        "whole": True,\n        **({"choicesInRun": True} if has_choices else {}),',
+        '        "whole": False,\n        **({"choicesInRun": True} if has_choices else {}),',
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_whole_pour_closes_its_guard_and_shows_it_nowhere",
@@ -8397,8 +11672,8 @@ MUTATIONS = [
     (
         "the mark of a root whole drops its means",
         "dotdiw",
-        '                {"metadata": {BEADS_KEY: {"guard": guard, "whole": True}}},\n                list(request.get("verifyUsing") or []),\n',
-        '                {"metadata": {BEADS_KEY: {"guard": guard, "whole": True}}},\n                [],\n',
+        '                {"metadata": {BEADS_KEY: root_own}},\n                list(request.get("verifyUsing") or []),',
+        '                {"metadata": {BEADS_KEY: root_own}},\n                [],',
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_whole_pour_closes_its_guard_and_shows_it_nowhere",
@@ -8417,8 +11692,8 @@ MUTATIONS = [
     (
         "jira marks no root whole",
         "trackers/jira.py",
-        '        call("PUT", of(root_id, "properties", PROPERTY), {"guard": guard, "whole": True})\n',
-        "",
+        '        root_own["whole"] = True',
+        '        root_own["whole"] = False',
         ["test_jira.py", "APourUnderJiraCutShort.test_a_whole_pour_closes_its_guard"],
     ),
     (
@@ -8485,8 +11760,8 @@ MUTATIONS = [
     (
         "beads' close-item holds no pour not known to be whole",
         "dotdiw",
-        "        if pour and pour not in poured:\n            poured.append(pour)\n",
-        "",
+        "        if poured:\n",
+        "        poured = [blocker for blocker in poured if blocker != pour]\n        if poured:\n",
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_guard_deleted_outside_dotdiw_still_holds_its_pour",
@@ -8495,8 +11770,8 @@ MUTATIONS = [
     (
         "beads gives ready what a pour not known to be whole holds",
         "dotdiw",
-        '    items = [i for i in items if i.get("kind") != "guard" and i["id"] not in held]\n',
-        '    items = [i for i in items if i.get("kind") != "guard"]\n',
+        '        and every.get(i["id"], i)["status"] == "open"\n        and i["id"] not in held',
+        '        and every.get(i["id"], i)["status"] == "open"',
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_edges_to_the_guard_taken_off_outside_dotdiw_give_nothing_ready",
@@ -8696,8 +11971,8 @@ MUTATIONS = [
     (
         "jira takes a root a search lists and no lookup reads for gone",
         "trackers/jira.py",
-        '            else run_key in {r["key"] for r in rows}\n',
-        "            else False\n",
+        "        owner = verified_run(parent_issue)\n        if owner is None:\n            return [stored]\n",
+        "        owner = verified_run(parent_issue)\n        if owner is None:\n            return []\n",
         [
             "test_jira.py",
             "APourUnderJiraCutShort.test_a_root_a_search_lists_and_no_lookup_reads_holds_its_pour",

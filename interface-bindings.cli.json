@@ -797,6 +797,52 @@
         ],
         "explanation": "The command line projects the operation; it decides nothing about what the operation means."
       }
+    },
+    {
+      "bindingId": "binding.cli-choice",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.record-the-choice",
+      "affordance": {
+        "label": "dotdiw choice",
+        "shape": "Read a run choice, record an outcome for the basis checked, or reopen it in the same run.",
+        "command": "dotdiw choice <id> [<outcome> | --reopen] [--basis <basis>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "<outcome>",
+            "to": "outcome"
+          },
+          {
+            "from": "--basis <basis>",
+            "to": "basis"
+          },
+          {
+            "from": "--reopen",
+            "to": "reopen"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.keep-what-a-run-found"
+        ],
+        "journeyIds": [
+          "journey.record-the-choice"
+        ],
+        "stepIds": [
+          "step.record-choice"
+        ],
+        "explanation": "The command line projects the operation; it decides nothing about what the operation means."
+      }
     }
   ]
 }
