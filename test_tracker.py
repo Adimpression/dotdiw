@@ -159,6 +159,7 @@ class EveryAdapterPresent(unittest.TestCase):
                             "operation.update-item",
                             "operation.pour-steps",
                             "operation.record-values",
+                            "operation.record-choice",
                         ].index(op),
                     ),
                 )

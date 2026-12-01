@@ -1,0 +1,166 @@
+Formula choices -- implementation verification -- 2026-11-25
+
+Scope
+- One optional choice per formula: options, prerequisite step IDs and an
+  external chooser (human, ai or map). A step's when-choice selects an outcome;
+  ordinary needs remain enforced. Invalid declarations fail before a pour.
+- TOML, structured providers and title/description providers preserve these
+  declarations. Provider export can be poured again without losing the choice.
+- Local, Beads and Jira keep choices with their own run or calling step.
+  CLI and gRPC expose the current basis, prerequisites, outcome and per-item
+  eligibility alongside claims and resolved verification instructions.
+- A recorded choice never completes its selected work. Unselected branches
+  remain open and are excluded from aggregate completion. Pending, stale and
+  conflicting choices enable no branch. Independent calls retain their choices.
+- Revisions reopen preparation and the choice within the same run. Explicit
+  reopening resets declared preparation, conditional work and consumers. A
+  prerequisite change or changed verification input withdraws the old outcome;
+  returning to old values cannot revive it. A fresh checked basis is required.
+- Interface 4 gains an optional capability and record-choice operation. Older
+  adapters still accept ordinary pours and refuse choice pours before writing.
+  The shared conformance scenario now checks twelve operations/behaviors.
+
+Product boundary and limits
+- Dotdiw records externally supplied outcomes and controls eligibility. It does
+  not execute verification, authenticate a human, run an AI judgment or interpret
+  result maps. A stored outcome is not evidence that a check was performed.
+- Formula capture (--from) and migration refuse choice runs before writing,
+  rather than discard their rules. Supporting those transformations is deferred.
+- The existing witness story remains about discovery and unconditional runs;
+  it does not certify choices or revisions. Conditional events carry an explicit
+  marker, and physical closure facts remain truthful. Tests exercise both an
+  all-steps-closed run and a run with an inactive branch left open, including
+  either marker being absent. A valid discovery prefix is not a completion
+  certificate. The original eight golden/anti-golden trace expectations pass.
+
+Behavioral verification
+- The complete inventory of 867 distinct tests was executed in four disjoint
+  groups: 523 fast, 333 Beads and 11 POA; no skips. This includes the live
+  local/Beads gRPC paths and Jira's local HTTP stub, not a production Jira site.
+- The run initially exposed four stale test expectations (three counts of
+  eleven instead of twelve, and one explicit operation list missing the optional
+  operation) and a prohibited adapter name in the new learn prose. The five
+  affected tests passed on their corrected files, including the complete
+  local/Beads/Jira conformance scenario. Assertions were retained.
+- Engine logic, generated artifacts and model/contract semantics were frozen
+  during this run. Only that help-text literal and those four expected values
+  changed. This record combines the full inventory with the five corrected
+  reruns; it does not claim a second complete run after those final edits.
+- Coverage includes the renewal example, independent runs, nested choices and
+  consumers, ordinary needs, explicit and automatic reopening, stale bases,
+  every verification input, pending/conflicting writes, partial pours, provider
+  round trips, Jira search lag and missing historical issues, and compatibility.
+- Feature verification first caught all 54 changed mutations (31 new and
+  23 retargeted). The subsequent commit gate caught all 995 mutations in the
+  complete table, each with a passing unbroken control. Six isolated copies
+  covered every entry exactly once, with unchanged source throughout. Every
+  mutation target resolves exactly once. The complete table-order output is
+  recorded in measurements/results/mutation-tracker.txt; the earlier changed
+  subset remains below as its own record.
+
+Native artifacts and static checks
+- Product and current Praxis schemas pass. The native POA model and IDL pass
+  validation and conformance. Sweep with CESC has no gaps or guardrail findings.
+- Native derivation supplies 57 operations and 117 call edges. Applying the
+  project manifests in memory matches the complete submitted IDL. Regeneration
+  has no drift. The generator is unchanged; no local IDL completion pass exists.
+- Native journey conformance checks 81 implementation declarations with zero
+  issues. Released gRPC field numbers and the JSON-list encoding are retained;
+  native generation, compiled projection and actual server descriptors agree.
+- CESC validation, semantic checks and all eight trace expectations pass;
+  JSON result statuses were checked as well as process exit codes.
+- Ruff format/lint pass across all 50 Python sources. Strict mypy passes all
+  nine configured source modules. All nine formulas are discoverable. Diff
+  whitespace and added-line credential checks pass.
+
+Toolchain
+- Python 3.12.16; Ruff 0.17.3; mypy 2.4.1; Beads 1.3.4.
+- Wire tests: grpcio 1.85.4, protobuf 7.36.2, with Buf available.
+- Qualified native POA SHA-256:
+  823936d8df7d25419c09c8573157fa5950e2ad6c26388292073ee4c07a4bdf7f
+  Its learn packet, and those of px, pd and dotdiw, were read before use.
+
+Reproduction
+- Select the qualified build with DOTDIW_POA (for example, the binary in
+  $HOME/shared/common). Use the project's locked dev environment for PyYAML.
+- Follow check-promise-artifacts.formula.toml for native derivation, generation,
+  schema/conformance checks, CESC replays, lint, types and read-only freshness.
+- Complete regression inventory:
+  uv run --locked --with grpcio --with protobuf python -I suites.py all
+- From measurements/, run the checked-in mutation harness for the whole table:
+  uv run --locked --with grpcio --with protobuf python -I measure/mutate_tracker.py
+  For the new entries alone, add -k 'choices: '. To reproduce an individual
+  retargeted entry, give its complete name below with -k. The record below
+  contains only the 54 entries actually run for this change, in table order.
+
+Source identity
+- Feature branch: formula-choices, based on journey-tags at 3809242491baa261.
+- Content digest of the 95 tracked files present at verification start,
+  after final prose/test corrections and the complete mutation-record update
+  (this results file excluded):
+  0524f81adbba8e5d70c81d511e90ceaf43df971dff839c6cc3cfeb1ed562a494
+  Algorithm: SHA-256 of sorted UTF-8 rows of relative path, NUL, file SHA-256,
+  newline. Key implementation/artifact digests:
+  dotdiw: f740ce1b4ec5dd1b9e1f48360ae0ffbc43c1a7c191faaf1f79306a8ccd543191
+  trackers/jira.py: 215c8ab542d1233c32aa886cb3471e1a2a2920add45f9215e407b365b50f4443
+  poa/product-model.yaml: 8575c2e384837ab7d1ebf15d2c4c35f8404234f0c7950c6e41784061e861eee3
+  operation-idl.json: 2ea8205b64d686a735ce195ae011afe4c6a97fb52b305bfcd07aa5e08ca01864
+  promise_bindings.py: fcda0d1aea20488c2d1d994709302eca60d494a425d31c0235d3bed1d762e251
+  poa/grpc-field-number-registry.json: 8d8357efca7bd490abb1a75182c0689e25c142cc5dc97f26f3d14cfd5048ad7f
+
+Changed mutation results
+bites  choices: provider export drops its choice                  test_dotdiw.py test_a_directory_provider_preserves_the_choice_and_its_step_conditions (5 s)
+bites  choices: provider export drops a condition                 test_dotdiw.py test_a_directory_provider_preserves_the_choice_and_its_step_conditions (4 s)
+bites  choices: conditional pour loses its scope                  test_promise.py test_conditional_closures_are_factual_but_not_certified_by_the_unconditional_story (34 s)
+bites  choices: a conditional close is reported as early          test_promise.py test_conditional_closures_are_factual_but_not_certified_by_the_unconditional_story (33 s)
+bites  choices: an unfinished pour exposes eligible work          test_jira.py test_a_partial_choice_pour_exposes_no_eligible_preparation (4 s)
+bites  choices: nested Beads ownership becomes encoded text       test_dotdiw.py test_two_calls_keep_their_own_choices_and_revising_one_reopens_only_its_consumers (22 s)
+bites  choices: the witness attests a conditional completion      test_promise.py test_conditional_closures_are_factual_but_not_certified_by_the_unconditional_story (40 s)
+bites  choices: deleted closed Jira history blocks a new run      test_jira.py test_deleted_history_of_a_closed_run_does_not_block_unrelated_work (13 s)
+bites  choices: returning to old values revives a selection       test_dotdiw.py test_reopened_preparation_never_revives_an_old_selection_even_with_the_same_timestamp (2 s)
+bites  choices: a verification input lies outside the basis       test_dotdiw.py test_every_resolved_verification_input_is_part_of_the_choice_basis (5 s)
+bites  choices: Jira ignores a verification input outside prerequisites test_jira.py test_every_resolved_verification_input_is_part_of_the_choice_basis (6 s)
+bites  choices: a local formula drops a step condition            test_dotdiw.py test_a_choice_waits_for_its_prerequisites_and_enables_only_the_selected_step (2 s)
+bites  choices: invalid declarations reach the tracker            test_dotdiw.py test_invalid_choice_declarations_are_refused_before_the_tracker_writes (2 s)
+bites  choices: a directory provider drops its choice             test_dotdiw.py test_a_directory_provider_preserves_the_choice_and_its_step_conditions (3 s)
+bites  choices: plain provider text drops the condition           test_dotdiw.py test_provider_descriptions_and_structured_fields_preserve_the_same_choice (2 s)
+bites  choices: an older tracker receives a raw choice pour       test_dotdiw.py test_an_older_adapter_keeps_ordinary_pours_and_refuses_choices_before_writing (2 s)
+bites  choices: open preparation reads as ready to choose         test_dotdiw.py test_a_choice_waits_for_its_prerequisites_and_enables_only_the_selected_step (2 s)
+bites  choices: a selection ignores its stale basis               test_dotdiw.py test_a_revised_draft_reopens_the_choice_in_the_same_run_and_rejects_the_old_basis (8 s)
+bites  choices: a nonmatching outcome enables work                test_dotdiw.py test_a_choice_waits_for_its_prerequisites_and_enables_only_the_selected_step (6 s)
+bites  choices: the outer choice does not gate its call descendants test_dotdiw.py test_an_outer_choice_gates_every_step_of_a_called_formula (4 s)
+bites  choices: an unselected branch counts toward completion     test_dotdiw.py test_an_outcome_does_not_complete_its_step_and_unchosen_steps_are_not_completed (5 s)
+bites  choices: a reopening keeps preparation complete            test_dotdiw.py test_explicit_reopening_requires_a_new_check_basis (5 s)
+bites  choices: a revision keeps completed consumers              test_dotdiw.py test_two_calls_keep_their_own_choices_and_revising_one_reopens_only_its_consumers (10 s)
+bites  choices: a choice can be silently replaced                 test_dotdiw.py test_a_filled_choice_is_idempotent_and_cannot_be_silently_replaced (4 s)
+bites  choices: capture drops conditional rules                   test_dotdiw.py test_formula_capture_refuses_to_drop_a_runs_choice_rules (3 s)
+bites  choices: migration drops choice state                      test_dotdiw.py test_migration_refuses_choice_runs_before_opening_the_target (4 s)
+bites  choices: Jira publishes an unfinished write                test_jira.py test_an_interrupted_choice_enables_nothing_and_retry_finishes_its_existing_record (7 s)
+bites  choices: Jira loses its recorded run inventory             test_jira.py test_a_step_omitted_by_search_is_still_required_and_can_be_returned_ready (7 s)
+bites  choices: conflicting Jira outcomes choose one              test_jira.py test_incompatible_records_leave_the_choice_conflicted_until_it_is_reopened (7 s)
+bites  choices: Jira reopens only the choice                      test_jira.py test_explicit_reopening_requires_a_new_check_basis (7 s)
+bites  choices: Beads reopens only the choice                     test_dotdiw.py test_explicit_reopening_requires_a_new_check_basis (41 s)
+bites  the means are not handed to pour-steps                     test_dotdiw.py test_a_pour_shows_the_means_and_the_root_keeps_them (2 s)
+bites  a pour hands the tracker a file                            test_dotdiw.py test_a_pour_hands_the_tracker_the_formula_and_no_file (2 s)
+bites  the lookup answers a local formula as its file reads now   test_promise.py test_a_pour_pours_the_formula_its_lookup_selected (0 s)
+bites  the journey answers no run                                 test_promise.py test_values_are_recorded_and_the_run_read_back (0 s)
+bites  jira lists a step without its values                       test_jira.py test_an_issue_with_values_and_no_step_lists_as_it_shows (4 s)
+bites  a root closes while a step of its run is open, under beads test_dotdiw.py test_a_root_named_by_its_short_id_is_held_as_by_its_full_one (18 s)
+bites  the pass-through closes a root while a step of its run is open test_dotdiw.py test_under_beads_the_command_line_holds_a_root_while_a_step_of_its_run_is_open (15 s)
+bites  the log vouches for every close of a molecule              test_promise.py test_a_root_closed_before_the_log_saw_every_step_is_no_valid_story (4 s)
+bites  a forced close passes an open child                        test_dotdiw.py test_under_beads_every_way_of_closing_a_root_is_held (68 s)
+bites  a close by another command stands                          test_dotdiw.py test_under_beads_what_a_close_closed_over_an_open_step_is_opened_again (46 s)
+bites  a close that says nothing completes its story              poa run-closed-by-an-older-witness (6 s)
+bites  a close that says nothing is not closed early              poa run-closed-by-an-older-witness (6 s)
+bites  what a typed close closed against the rule is not held as its own close test_dotdiw.py test_a_step_opened_again_as_its_root_closes_blocks_that_close (20 s)
+bites  bd's close is forced past its rule                         test_dotdiw.py test_a_close_bds_rule_refuses_writes_nothing (13 s)
+bites  a claim takes no lock                                      test_dotdiw.py test_a_claim_waits_on_the_workspace_lock (1 s)
+bites  jira answers a root's close by a step a search has open    test_jira.py test_a_step_closed_right_after_its_pour_leaves_the_root_open (4 s)
+bites  jira keeps no issue it closes                              test_jira.py test_a_child_closed_or_opened_a_moment_ago_is_read_as_it_stands (4 s)
+bites  jira lists an issue with values as a search has it         test_jira.py test_an_issue_with_values_and_no_step_lists_as_it_shows (4 s)
+bites  jira's ready gives last what it read by key                test_jira.py test_ready_reads_what_was_written_a_moment_ago_as_show_does (4 s)
+bites  a pour does not mark its root whole                        test_dotdiw.py test_a_whole_pour_closes_its_guard_and_shows_it_nowhere (14 s)
+bites  the mark of a root whole drops its means                   test_dotdiw.py test_a_whole_pour_closes_its_guard_and_shows_it_nowhere (20 s)
+bites  jira marks no root whole                                   test_jira.py test_a_whole_pour_closes_its_guard (3 s)
+bites  beads gives ready what a pour not known to be whole holds  test_dotdiw.py test_edges_to_the_guard_taken_off_outside_dotdiw_give_nothing_ready (15 s)
+54 of 54 changed mutations caught

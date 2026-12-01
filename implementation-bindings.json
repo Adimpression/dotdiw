@@ -1,7 +1,7 @@
 {
   "trackerInterface": {
     "number": 4,
-    "digest": "e29ce5a9be895e93"
+    "digest": "9c3526b7a2ea21ed"
   },
   "implementationBindings": [
     {
@@ -531,6 +531,30 @@
       "implementationMode": "inline-body",
       "privateHelpersUsed": false,
       "notes": "The body is dotdiw::RemoveProvider, reached only through the door, invoke, by this operation's id; promise_bindings.py asks the door for it under this name, which is how the conformance harness calls it. test_promise.py holds the body to the calls declared here and to the door."
+    },
+    {
+      "bindingId": "impl.record-the-choice",
+      "operationId": "operation.record-the-choice",
+      "implementationUnit": "promise_bindings::RecordTheChoice",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "notes": "The native choice operation, reached through the operation door or the selected tracker door; journey tags are generated from native traceability."
+    },
+    {
+      "bindingId": "impl.beads-record-choice",
+      "operationId": "operation.record-choice",
+      "implementationUnit": "promise_bindings::BeadsRecordChoice",
+      "implementationMode": "external-product-call-only",
+      "privateHelpersUsed": false,
+      "notes": "The beads adapter's callable for this operation, dotdiw::TRACKERS[beads][operations][operation.record-choice], reached only through the tracker door, invoke_tracker, by this operation's id; promise_bindings.py re-exports it for conformance."
+    },
+    {
+      "bindingId": "impl.local-record-choice",
+      "operationId": "operation.record-choice",
+      "implementationUnit": "promise_bindings::LocalRecordChoice",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "notes": "The local adapter's callable for this operation, dotdiw::TRACKERS[local][operations][operation.record-choice], reached only through the tracker door, invoke_tracker, by this operation's id; promise_bindings.py re-exports it for conformance."
     }
   ]
 }

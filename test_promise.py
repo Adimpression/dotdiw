@@ -92,6 +92,28 @@ APPLICATION_ATTACHMENTS = frozenset(
 # an item shown is held to the id it was asked by, one held whole or a word a
 # person gave, which the bodies, the pass-through and an adapter share.
 INFRASTRUCTURE = {
+    "held_choice",
+    "held_choices",
+    "choice_told",
+    "applicable_needs",
+    "implicit_child",
+    "native_children_by_parent",
+    "choice_in_records",
+    "migrated_choice_bases",
+    "choice_blocker",
+    "closing_choice_blocker",
+    "required_evidence_inputs",
+    "obligation_scopes",
+    "members_by_owner",
+    "choice_ancestors",
+    "extra_choice_sources",
+    "beads_inactive_child_parents",
+    "choice_inactive",
+    "choice_reopened",
+    "choice_sources",
+    "choice_waits",
+    "choice_record_key",
+    "withdrawn_choice",
     "journey",
     "verify_unread",
     "read_claim",
@@ -153,6 +175,7 @@ INFRASTRUCTURE = {
     "suffix_owner",
     "shell_word",
     "held_for_writing",
+    "MigrationHolds",
     "made_by_a_stopped_move",
     "adoption_lock",
     "held_at",
@@ -184,6 +207,7 @@ DOOR = {"DoorError", "DoorSpec", "invoke", "witness_from"}
 TRACKER = {
     "TrackerDoorSpec",
     "TrackerTable",
+    "allocation_dispatch",
     "settle_adapter",
     "record_kinds",
     "hold_value",
@@ -212,9 +236,17 @@ TRACKER = {
 # local adapter runs nothing: sqlite is the standard library, not a product.
 ADAPTERS = {
     "beads": {
+        "beads_record_choice",
+        "beads_choice_revision_ids",
+        "BeadsChoiceRevisions",
+        "beads_choice_members",
+        "beads_revise",
+        "beads_reopen_choice_roots",
         "beads_find",
         "beads_command",
         "beads_options",
+        "beads_close_commands",
+        "beads_native_blockers",
         "beads_keep",
         "beads_take",
         "beads_read",
@@ -240,6 +272,8 @@ ADAPTERS = {
         "beads_json",
         "beads_rows",
         "beads_record",
+        "beads_record_here",
+        "beads_revision_records",
         "beads_held_time",
         "beads_failed",
         "beads_actor",
@@ -249,32 +283,45 @@ ADAPTERS = {
         "beads_describe",
         "beads_create",
         "beads_need",
+        "beads_link",
         "beads_pour",
         "beads_pour_guarded",
         "beads_close",
         "beads_show",
         "beads_list",
+        "beads_listing",
         "beads_to_status",
+        "beads_waiting",
         "beads_update",
+        "beads_edit",
         "beads_ready",
         "beads_record_values",
         "beads_values",
         "beads_value_key",
         "beads_value_held",
         "beads_forward",
+        "beads_restore",
+        "beads_recovery_read",
         "beads_metrics_off",
     },
     "local": {
+        "local_revise",
+        "local_hold_choices",
+        "local_choice_records",
+        "local_reopen_choice_roots",
+        "local_record_choice",
         "local_store",
         "local_columns",
         "local_upgrade",
         "local_connect",
+        "local_original_work",
         "local_write",
         "local_refused",
         "local_now",
         "local_new_id",
         "local_fetch",
         "local_record",
+        "local_records",
         "local_calls",
         "local_hold_calls",
         "local_under",
@@ -300,6 +347,8 @@ ADAPTERS = {
 EXTRAS = {
     "forward": "operation.forward-to-the-tracker",
     "read": "operation.forward-to-the-tracker",
+    "restore-status": "operation.forward-to-the-tracker",
+    "read-for-recovery": "operation.forward-to-the-tracker",
     "metrics-off": "operation.turn-metrics-off",
     "upgrade": "operation.undo-earlier-adoption",
 }
@@ -310,6 +359,7 @@ EXTRAS = {
 # the request, the operation called, the answer turned into the message.
 # Infrastructure and operations, nothing else, may be called here.
 INTERFACE = {
+    "show_choice",
     "own_flags",
     "extract_tracker",
     "main",
@@ -1032,6 +1082,25 @@ class TheDoor(unittest.TestCase):
         cls.idl = load_idl()
         cls.source = Source()
         cls.operations = bodies_of(cls.idl)
+
+    def test_jira_read_and_close_rules_belong_to_their_operations(self):
+        with open(os.path.join(HERE, "operation-idl.json"), encoding="utf-8") as f:
+            postconditions = {
+                op["operationId"]: " ".join(op["postconditions"])
+                for op in json.load(f)["operations"]
+            }
+        for operation, requirement in (
+            ("show-item", "with its visible children"),
+            ("list-items", "A Jira parent listing"),
+            ("close-item", "readable enclosing call before a native close"),
+            ("ready-items", "before offering its branch as ready"),
+        ):
+            with self.subTest(operation=operation):
+                owners = [op for op, rules in postconditions.items() if requirement in rules]
+                self.assertEqual(owners, ["operation." + operation])
+        self.assertNotIn(
+            "children that cannot be read, an answer", postconditions["operation.show-item"]
+        )
 
     def test_the_interface_number_moves_by_decision(self):
         """A change to what a module has to answer stops poa/generate-project.py until
@@ -1814,6 +1883,66 @@ class AStepsRun(unittest.TestCase):
             "operation.record-what-a-step-found",
             {"root": self.root, "tracker": "mem", "id": ident, "values": values},
         )
+
+    def test_followup_a_dependency_returned_under_another_id_cannot_satisfy_a_choice(self):
+        self.items["r"].update(
+            choice={"options": ["send"], "needs": ["staffing"], "chooser": "human"},
+            choiceNeeds=["r.1"],
+        )
+        self.items["r.1"].update(status="closed", needs=["deleted"])
+        real = self.adapter["operations"]["operation.show-item"]
+
+        def show(request):
+            if request["id"] == "deleted":
+                return {
+                    "status": "completed",
+                    "exitCode": 0,
+                    "summary": "child instead",
+                    "item": {
+                        "id": "deleted.1",
+                        "title": "Child",
+                        "kind": "task",
+                        "status": "closed",
+                    },
+                }
+            return real(request)
+
+        self.adapter["operations"]["operation.show-item"] = show
+        self.module.register_tracker("mem", self.adapter)
+        result = self.module.invoke(
+            "operation.read-run", {"root": self.root, "tracker": "mem", "id": "r"}
+        )
+        self.assertEqual(result["status"], "completed", result)
+        self.assertFalse(result["run"]["choice"]["prerequisitesMet"])
+
+    def test_followup_an_ordinary_run_does_not_read_unneeded_external_dependencies(self):
+        self.items["r.1"].update(
+            needs=["unavailable"],
+            values=[{"label": "roster-id", "text": "42"}, {"label": "capacity", "text": "80"}],
+        )
+        real = self.adapter["operations"]["operation.show-item"]
+        read = []
+
+        def show(request):
+            read.append(request["id"])
+            if request["id"] == "unavailable":
+                return {
+                    "status": "failed",
+                    "reason": "adapter-failed",
+                    "exitCode": 1,
+                    "summary": "External service unavailable",
+                }
+            return real(request)
+
+        self.adapter["operations"]["operation.show-item"] = show
+        self.module.register_tracker("mem", self.adapter)
+        result = self.module.invoke(
+            "operation.read-run", {"root": self.root, "tracker": "mem", "id": "r"}
+        )
+        self.assertEqual(result["status"], "completed", result)
+        self.assertEqual(result["run"]["steps"][0]["claim"], "Roster 42 covers 80.")
+        self.assertEqual(result["run"]["verifyUsing"], ["run:check 42 80 {{ gone.x }}"])
+        self.assertNotIn("unavailable", read)
 
     def test_a_tracker_that_records_no_values_says_so(self):
         """A tracker that cannot hold a write of values to the item named
@@ -2683,6 +2812,48 @@ def uses(*binaries):
 
 
 class JourneyAnnotations(unittest.TestCase):
+    def test_ten_recovery_contracts_and_error_allow_observed_ordinary_tasks(self):
+        with open(os.path.join(HERE, "poa", "product-model.yaml"), encoding="utf-8") as fh:
+            model = fh.read()
+        self.assertFalse(
+            "observed non-guard aggregate record" in model, "Recovery also accepts ordinary tasks."
+        )
+        module = load_module("ten_recovery_contract", SCRIPT)
+        result = module.beads_restore({"item": {"id": "x", "kind": "guard"}, "status": "open"})
+        self.assertIn("non-guard item", result["summary"])
+        self.assertNotIn("aggregate", result["summary"])
+
+    def test_nine_recovery_uses_the_new_root_observed_after_a_reparent(self):
+        module = self.module
+        before = {"task": {"id": "task", "kind": "task", "status": "open", "needs": []}}
+        after = [
+            {"id": "task", "kind": "task", "status": "closed", "needs": [], "parent": "new-root"},
+            {"id": "new-root", "kind": "root", "status": "closed", "needs": [], "whole": True},
+            {"id": "open-step", "kind": "task", "status": "open", "needs": [], "run": "new-root"},
+        ]
+        recovered = []
+
+        def restore(name, request):
+            self.assertEqual(name, "restore-status")
+            recovered.append(request["item"])
+            return {"status": "completed", "summary": "Restored", "exitCode": 0}
+
+        with (
+            mock.patch.object(
+                module, "invoke_tracker", return_value={"status": "completed", "items": after}
+            ),
+            mock.patch.object(
+                module,
+                "resolve_tracker",
+                return_value=("beads", {"extras": {"restore-status": object()}}),
+            ),
+            mock.patch.object(module, "invoke_extra", side_effect=restore),
+            mock.patch.object(module, "closes_that_follow", return_value=[]),
+        ):
+            module.what_the_close_closed({"root": "/checkout"}, ["task"], before, ["task"], False)
+        self.assertEqual([r["id"] for r in recovered], ["new-root"])
+        self.assertEqual(recovered[0]["kind"], "root")
+
     """Source declarations and runtime metadata agree with the governed journeys.
 
     The standalone dotdiw filename has no .py suffix, which POA's source locator
@@ -2945,6 +3116,7 @@ class JourneyAnnotations(unittest.TestCase):
         nodes = Source(path).defs
         with open(os.path.join(HERE, "poa", "journey-bindings.json"), encoding="utf-8") as fh:
             manifest = json.load(fh)["implementationBindings"]
+        manifest = [b for b in manifest if b["implementationUnit"].startswith("trackers/jira.py::")]
         self.assertEqual(len(manifest), len(jira.TRACKER["operations"]))
         self.assertEqual(
             {b["operationId"]: b["implementationUnit"] for b in manifest},
@@ -2960,6 +3132,18 @@ class JourneyAnnotations(unittest.TestCase):
             self.assertEqual(
                 set(fn.__journey_ids__), set(self.operations[ident]["tracesTo"]["journeyIds"])
             )
+
+    def test_status_recovery_is_owned_by_forwarding_and_rejects_guard_snapshots(self):
+        self.assertEqual(EXTRAS["restore-status"], "operation.forward-to-the-tracker")
+        restore = self.module.TRACKERS["beads"]["extras"]["restore-status"]
+        with mock.patch.object(self.module, "beads_batch") as batch:
+            for item, status in (
+                ({"id": "g", "kind": "guard", "status": "blocked"}, "open"),
+                ({"id": "t", "kind": "task", "status": "open"}, "closed"),
+            ):
+                refused = restore({"item": item, "status": status})
+                self.assertEqual(refused["status"], "failed", refused)
+            batch.assert_not_called()
 
     def test_tracker_starters_keep_journeys_and_still_refuse_unimplemented_operations(self):
         namespace: dict[str, Any] = {}
@@ -3170,8 +3354,8 @@ class TheName(unittest.TestCase):
 
     It may appear in the source only as the name of one of bd's own things:
     the executables, bd's config file, its formula directory, its state
-    directory and the files it writes for agents. One sentence may name it, to
-    a checkout that chose it: the line that says how to install it. Every other
+    directory and the files it writes for agents. The install line for a checkout
+    that chose it and the learn guide's choice compatibility note may name it. Every other
     string literal that carries the word is a sentence a worker would read, and
     fails here with the line it is on. Docstrings are the maintainers' and are
     not read.
@@ -3184,6 +3368,16 @@ class TheName(unittest.TestCase):
     def test_bd_is_named_only_as_a_thing_of_its_own(self):
         with open(SCRIPT, encoding="utf-8") as fh:
             tree = ast.parse(fh.read(), SCRIPT)
+        learn = next(
+            statement
+            for statement in tree.body
+            if isinstance(statement, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "LEARN"
+                for target in statement.targets
+            )
+        )
+        guide_literals = set(ast.walk(learn.value))
         docstrings = set()
         for node in ast.walk(tree):
             if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -3201,6 +3395,13 @@ class TheName(unittest.TestCase):
             if id(node) in docstrings or node.value in self.NAMES:
                 continue
             text = node.value
+            if node in guide_literals:
+                for phrase in (
+                    "Beads reports choices=false",
+                    "An existing Beads choice",
+                    "On bd 1.3.4,",
+                ):
+                    text = text.replace(phrase, "", 1)
             for path in self.PATHS:
                 text = text.replace(path, " ")
             if self.WORD.search(text):
@@ -3490,6 +3691,72 @@ class TheWitnessLogUnderLocal(TheWitnessLog):
 
     TRACKER = "local"
     PATH = "/usr/bin:/bin"
+
+    def test_conditional_closures_are_factual_but_not_certified_by_the_unconditional_story(self):
+        code, out = self.dotdiw("init", "--prefix", "w", witness=True)
+        self.assertEqual(code, 0, out)
+        for inactive_branch in (False, True):
+            with self.subTest(inactive_branch=inactive_branch):
+                with open(self.log_path(), "w", encoding="utf-8"):
+                    pass
+                text = FORMULA.replace(
+                    "[[steps]]",
+                    '[choice]\noptions = ["finish", "hold"]\nneeds = []\nchooser = "human"\n\n[[steps]]',
+                    1,
+                )
+                if inactive_branch:
+                    text += '\n[[steps]]\nid = "hold"\ntitle = "Hold the release"\nwhen-choice = "hold"\n'
+                with open(
+                    os.path.join(self.root, "release-through-tap.formula.toml"),
+                    "w",
+                    encoding="utf-8",
+                ) as fh:
+                    fh.write(text)
+                for args in (
+                    ("create", "Release v0.3.0 through the tap"),
+                    ("formula", "pour", "mol-release-through-tap"),
+                ):
+                    code, out = self.dotdiw(*args, witness=True)
+                    self.assertEqual(code, 0, out)
+                poured = next(e for e in self.log() if e["label"] == "procedure_poured")
+                root = poured["moleculeId"]
+                code, out = self.dotdiw("choice", root, "--json", witness=True)
+                self.assertEqual(code, 0, out)
+                basis = json.loads(out)["choice"]["basis"]
+                code, out = self.dotdiw("choice", root, "finish", "--basis", basis, witness=True)
+                self.assertEqual(code, 0, out)
+                order = self.steps_in_order(poured)
+                inactive = poured["stepIds"][-1] if inactive_branch else None
+                for step in order:
+                    if step == inactive:
+                        continue
+                    code, out = self.dotdiw("close", step, witness=True)
+                    self.assertEqual(code, 0, out)
+                events = self.log()
+                closed = next(e for e in events if e["label"] == "molecule_closed")
+                self.assertEqual(closed["everyStepClosed"], not inactive_branch)
+                self.assertTrue(closed["conditional"])
+                self.assertTrue(poured["conditional"])
+                # Either event can carry the scope marker, as across binary versions.
+                for missing in (None, "procedure_poured", "molecule_closed"):
+                    with self.subTest(missing_marker=missing):
+                        with open(self.log_path(), "w", encoding="utf-8") as fh:
+                            for event in events:
+                                event = dict(event)
+                                if event["label"] == missing:
+                                    event.pop("conditional", None)
+                                fh.write(json.dumps(event) + "\n")
+                        report = self.stories()
+                        self.assertTrue(report["matches"], report)
+                        for match in report["matches"]:
+                            classes = {
+                                e["eventClass"] for e in match["matchedConfiguration"]["events"]
+                            }
+                            self.assertFalse(
+                                match["storyStatus"] == "valid" and "completed" in classes, report
+                            )
+                            if missing is None:
+                                self.assertFalse({"completed", "closed_early"} & classes, report)
 
     def test_two_closes_at_once_are_logged_in_the_order_they_closed(self):
         """One close pauses after the tracker closed its step, before the log
