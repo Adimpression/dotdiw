@@ -99,6 +99,19 @@ INFRASTRUCTURE = {
     "implicit_child",
     "native_children_by_parent",
     "choice_in_records",
+    "choice_relationship_history",
+    "choice_attachment_evidence",
+    "PickRecords",  # Associates supplied records with their pick evaluation.
+    "PickSnapshot",  # Computes a view from supplied records, with no tracker effects.
+    "pick_choice_evidence",
+    "filter_pick_blocker",
+    "has_pick_data",
+    "staged_pick_owner",
+    "authored_pick",
+    "validate_pick_plan",
+    "valid_pick_provenance",
+    "valid_pick_report",
+    "pick_report_action",
     "migrated_choice_bases",
     "choice_blocker",
     "closing_choice_blocker",
@@ -190,6 +203,7 @@ INFRASTRUCTURE = {
 PROVIDERS = {
     "directory_store",
     "directory_describe",
+    "directory_formula",
     "directory_list",
     "directory_show",
 }
@@ -274,6 +288,24 @@ ADAPTERS = {
         "beads_record",
         "beads_record_here",
         "beads_revision_records",
+        "beads_pick_evidence_revisions",
+        "beads_pick_evidence_revision",
+        "beads_pick_graph",
+        "beads_pick_settlement_plan",
+        "beads_pick_exchange",
+        "beads_pick_activate",
+        "beads_pick_companion",
+        "beads_pick_capable",
+        "beads_pick_probe",
+        "beads_pick_conversation",
+        "beads_pick_work",
+        "beads_pick_completion_target",
+        "beads_managed_work",
+        "beads_managed_commands",
+        "beads_mark_managed",
+        "beads_value_changes",
+        "beads_pick_choice_plan",
+        "beads_record_pick",
         "beads_held_time",
         "beads_failed",
         "beads_actor",
@@ -307,9 +339,12 @@ ADAPTERS = {
     "local": {
         "local_revise",
         "local_hold_choices",
+        "local_hold_relationships",
         "local_choice_records",
         "local_reopen_choice_roots",
         "local_record_choice",
+        "local_record_pick",
+        "local_hold_picks",
         "local_store",
         "local_columns",
         "local_upgrade",
@@ -360,6 +395,7 @@ EXTRAS = {
 # Infrastructure and operations, nothing else, may be called here.
 INTERFACE = {
     "show_choice",
+    "show_pick",
     "own_flags",
     "extract_tracker",
     "main",
@@ -400,7 +436,14 @@ INTERFACE = {
 
 # Module-level definitions that are part of exactly one operation's body.
 HELPERS = {
-    "WriteFormula": {"Titles", "slug", "past_titles", "steps_from"},
+    "WriteFormula": {
+        "Titles",
+        "slug",
+        "past_titles",
+        "steps_from",
+        "PickCaptureUnsupported",
+        "CaptureSourceUnavailable",
+    },
     "CheckTracker": {"conformance_scenario", "candidate_registered"},
     "ShowProviderFormula": {"formula_body"},
     "NameTheWork": {"parent_a_guard"},
@@ -410,6 +453,8 @@ HELPERS = {
         "planned_steps",
         "poured_within",
         "claimed_steps",
+        "calls_declare_picks",
+        "ordered_pick_dependencies",
     },
     "ForwardToTheTracker": {
         "answered",
@@ -438,6 +483,10 @@ RUNNERS = {
     "beads_quiet": "product.beads",
     "beads_terminal": "product.beads",
     "beads_run": "product.beads",
+    "beads_pick_exchange": "product.beads",
+    "beads_pick_activate": "product.beads",
+    "beads_pick_work": "product.beads",
+    "beads_pick_probe": "product.beads",
 }
 
 
@@ -818,6 +867,11 @@ class TheSort(unittest.TestCase):
             "beads_quiet",
             "beads_terminal",
             "beads_run",
+            "beads_pick_exchange",
+            "beads_pick_activate",
+            "beads_pick_work",
+            "beads_pick_conversation",
+            "beads_pick_companion",
             "beads_env",
             "beads_store",
             "BD_CONFIG",
@@ -1053,7 +1107,16 @@ class TheCalls(unittest.TestCase):
         through's runner is called from the adapter alone."""
         for name in self.source.defs:
             called = self.source.names_called(name)
-            if called & {"beads_terminal", "beads_run", "beads_quiet", "beads_find"}:
+            if called & {
+                "beads_terminal",
+                "beads_run",
+                "beads_quiet",
+                "beads_find",
+                "beads_pick_exchange",
+                "beads_pick_activate",
+                "beads_pick_work",
+                "beads_pick_probe",
+            }:
                 self.assertIn(name, ADAPTERS["beads"], "%s runs the tracker" % name)
 
     def test_the_commit_is_refused(self):
@@ -3355,14 +3418,21 @@ class TheName(unittest.TestCase):
     It may appear in the source only as the name of one of bd's own things:
     the executables, bd's config file, its formula directory, its state
     directory and the files it writes for agents. The install line for a checkout
-    that chose it and the learn guide's choice compatibility note may name it. Every other
+    that chose it and the learn guide's compatibility notes may name it. Every other
     string literal that carries the word is a sentence a worker would read, and
     fails here with the line it is on. Docstrings are the maintainers' and are
     not read.
     """
 
     WORD = re.compile(r"(?i)(?<![a-z0-9_])(bd|beads)(?![a-z0-9_])")
-    NAMES = {"bd", "beads", "beads is not installed. Run: brew install beads"}
+    NAMES = {
+        "bd",
+        "beads",
+        "beads is not installed. Run: brew install beads",
+        "dotdiw-beads-picks",
+        "beads-1.4.0-rc.4-picks-v7",
+        r"^bd version 1\.4\.0-rc\.4(?:\s|$)",
+    }
     PATHS = ("~/.config/bd/config.yaml", "~/.beads/formulas", ".cursor/rules/beads.mdc", ".beads")
 
     def test_bd_is_named_only_as_a_thing_of_its_own(self):
@@ -3400,6 +3470,7 @@ class TheName(unittest.TestCase):
                     "Beads reports choices=false",
                     "An existing Beads choice",
                     "On bd 1.3.4,",
+                    "embedded Beads 1.4.0-rc.4",
                 ):
                     text = text.replace(phrase, "", 1)
             for path in self.PATHS:

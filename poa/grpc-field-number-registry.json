@@ -216,7 +216,10 @@
         "etag": 6,
         "calls": 7,
         "choice": 8,
-        "items": 9
+        "items": 9,
+        "picks": 10,
+        "disposition": 11,
+        "filteredBy": 12
       },
       "reserved": []
     },
@@ -557,7 +560,8 @@
         "claim": 4,
         "description": 5,
         "formula": 6,
-        "whenChoice": 7
+        "whenChoice": 7,
+        "pick": 8
       },
       "reserved": []
     },
@@ -712,7 +716,9 @@
         "exitCode": 7,
         "tracker": 8,
         "choiceContext": 9,
-        "runRoot": 10
+        "runRoot": 10,
+        "pickEvidenceRevisions": 11,
+        "eligibleIds": 12
       },
       "reserved": []
     },
@@ -964,6 +970,17 @@
       },
       "reserved": []
     },
+    "PickReport": {
+      "fields": {
+        "item": 1,
+        "basis": 2,
+        "result": 3,
+        "evidence": 4,
+        "evidenceVersion": 5,
+        "observedAt": 6
+      },
+      "reserved": []
+    },
     "PourProcedureRequest": {
       "fields": {
         "correlationId": 1,
@@ -994,7 +1011,8 @@
         "verifyUsing": 12,
         "calls": 13,
         "guardRef": 14,
-        "choice": 15
+        "choice": 15,
+        "pickRefs": 16
       },
       "reserved": []
     },
@@ -1152,6 +1170,37 @@
       },
       "reserved": []
     },
+    "RecordPickRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "trackerRef": 3,
+        "workRef": 4,
+        "moleculeRef": 5,
+        "root": 6,
+        "tracker": 7,
+        "id": 8,
+        "result": 9,
+        "basis": 10,
+        "evidence": 11,
+        "evidenceVersion": 12,
+        "observedAt": 13
+      },
+      "reserved": []
+    },
+    "RecordPickResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "item": 5,
+        "reason": 6,
+        "exitCode": 7,
+        "tracker": 8
+      },
+      "reserved": []
+    },
     "RecordTheChoiceRequest": {
       "fields": {
         "correlationId": 1,
@@ -1179,6 +1228,36 @@
       },
       "reserved": []
     },
+    "RecordThePickRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "root": 4,
+        "tracker": 5,
+        "id": 6,
+        "result": 7,
+        "basis": 8,
+        "evidence": 9,
+        "evidenceVersion": 10,
+        "observedAt": 11,
+        "json": 12
+      },
+      "reserved": []
+    },
+    "RecordThePickResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "run": 5,
+        "pick": 6,
+        "reason": 7,
+        "exitCode": 8
+      },
+      "reserved": []
+    },
     "RecordValuesRequest": {
       "fields": {
         "correlationId": 1,
@@ -1188,7 +1267,8 @@
         "tracker": 5,
         "root": 6,
         "id": 7,
-        "values": 8
+        "values": 8,
+        "requireOpen": 9
       },
       "reserved": []
     },
@@ -1376,6 +1456,21 @@
         "outcome": 8,
         "pending": 9,
         "evidencePending": 10
+      },
+      "reserved": []
+    },
+    "RunPick": {
+      "fields": {
+        "item": 1,
+        "within": 2,
+        "condition": 3,
+        "basis": 4,
+        "state": 5,
+        "eligible": 6,
+        "reportable": 7,
+        "context": 8,
+        "report": 9,
+        "history": 10
       },
       "reserved": []
     },
@@ -1591,7 +1686,8 @@
         "nests": 9,
         "choices": 10,
         "replacesDeletedMembers": 11,
-        "recoverableAllocations": 12
+        "recoverableAllocations": 12,
+        "picks": 13
       },
       "reserved": []
     },
@@ -1630,7 +1726,17 @@
         "choiceEvidenceRevision": 31,
         "ownsRun": 32,
         "nativeChildren": 33,
-        "choiceOwnerIdentity": 34
+        "choiceOwnerIdentity": 34,
+        "pick": 35,
+        "pickAfter": 36,
+        "pickGates": 37,
+        "pickIdentity": 38,
+        "pickInventory": 39,
+        "pickReports": 40,
+        "filteredBy": 41,
+        "parentRevision": 42,
+        "dependencyRevision": 43,
+        "childRevision": 44
       },
       "reserved": []
     },
@@ -1646,7 +1752,10 @@
         "description": 8,
         "verifyUsing": 9,
         "choice": 10,
-        "whenChoice": 11
+        "whenChoice": 11,
+        "pick": 12,
+        "pickAfter": 13,
+        "pickOrdinal": 14
       },
       "reserved": []
     },

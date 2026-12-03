@@ -483,9 +483,9 @@ owns only what is its own.
 - `carrier.yaml`, `reliant-enactments/` -- who may stand in the product's
   position, and one real occasion of reliance.
 - `poa/product-model.yaml` and `operation-idl.json` -- the governed source and
-  the operation algebra derived from it: fifty-seven operations, each traced
+  the operation algebra derived from it: fifty-nine operations, each traced
   to its source duty, journey or step, with changes bound to lawful lifecycle
-  transitions; eleven required operations and an optional choice operation form the
+  transitions; eleven required operations and optional choice and pick operations form the
   tracker interface an adapter answers. Its gRPC projection is what
   `dotdiw serve` serves, and `test_promise.py` holds the descriptor served
   to the proto POA generates, field for field, and to
@@ -662,9 +662,9 @@ an open item is held by a choice: the tracker cannot choose by these rules.
 Close without those options, then use dotdiw's choice-aware `ready`. Forwarded
 reopens and updates invalidate and reopen the same work as record-based writes.
 
-Use Local or Jira for new formulas with choices. The Beads adapter reports
-`choices=false` and refuses a choice anywhere in a new pour before creating
-the root or any steps. Ordinary Beads formulas can still be poured.
+Use Local or Jira for new formulas that contain a choice without picks. Beads
+reports `choices=false` and refuses those pours before creating any work. A
+Beads workspace with pick support can pour formulas that combine picks and choices.
 
 For an existing Beads run, `dotdiw choice <root> --json` returns its decision,
 evidence basis, steps and claims. A worker can still reopen the decision and
@@ -716,6 +716,61 @@ alone cannot exclude a native writer.
    selections, bases and claims. The excluded items stay open and retain
    their formula membership.
 
+## Inline picks
+
+Publish formulas with picks as `*.formula-picks.toml` or
+`*.formula-picks.json`. Older runners skip these files. Use a workspace
+whose runners and managed workers support picks. Local supports pick pours.
+Beads requires an embedded 1.4.0-rc.4 workspace and the matching
+`dotdiw-beads-picks` companion. Jira reports `picks=false` in v5. It refuses new
+pick pours, pick reports and transitions that depend on unverified pick evidence.
+Existing pick reports remain readable as history. Use your team's existing
+process for release exceptions. Dotdiw continues to report the evidence as
+unverified. Ordinary Jira formulas and choices without picks remain available.
+Keep older clients and native dispatchers that rely on task
+status outside the live pick workspace. Upgrade those workers before giving them
+access to execute pick runs.
+
+```toml
+[[steps]]
+pick = "The request concerns a renewal payment"
+
+[[steps]]
+id = "prepare-reply"
+title = "Prepare the renewal reply"
+```
+
+A pick entry contains only its condition. It waits for preceding applicable
+steps in its call. Later steps retain their ordinary needs and wait for an
+accepted `pass` and a closed pick task. Work between picks can still run in
+parallel.
+
+```sh
+dotdiw pick <task> --json
+dotdiw pick <task> pass --basis <basis>
+dotdiw pick <root> --json
+```
+
+The caller evaluates the condition. For external evidence, give its reference,
+version, and observation time using `--evidence`, `--evidence-version`, and
+`--observed-at`. Use a timestamp with a UTC offset. An email-age rule at intake
+uses the recorded intake time even after a restart. Check time-sensitive
+requirements again at dispatch when the work requires it. A terminal report on Local
+settles in the same transaction as the task close. Replay the same result and
+basis after an uncertain acknowledgement. The root keeps the earlier reports.
+If a pick task was closed without a report, read the pick again. An authorized
+evaluator can submit the result against the current basis to resolve the
+inconsistent state. The close status and its reason supply no report.
+
+`undetermined` keeps later steps held and suppresses another automatic offer on
+the same evidence. An authorized evaluator can report again when it has a
+resolution. Changed evidence makes the earlier report stale for work still ahead
+and preserves that report and completed work in history. A settled `filter-out`
+ends the containing run as `not-applicable`.
+Earlier work stays recorded and skipped tasks stay unperformed. Read the root
+to see the exact pick responsible. Capture and migration refuse pick runs until
+they can preserve both their order and result history.
+
 ## Choosing a tracker
 
 Nothing changes unless you choose one. A new adoption uses `local`, the store
@@ -763,7 +818,7 @@ and anything else it refuses by name.
 
 A tracker not built into dotdiw is one file, `<name>.py`, exposing a table,
 `TRACKER`, that holds the eleven required operations as callables and may
-answer the optional choice operation.
+answer the optional choice and pick operations.
 `dotdiw tracker new <name>` writes the file to start from. dotdiw finds it in
 `~/.dotdiw/trackers/`, or in `share/dotdiw/trackers/` beside the `bin/` it runs
 from, where a package named `dotdiw-tracker-<name>` installs it.

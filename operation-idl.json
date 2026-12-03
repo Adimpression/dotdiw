@@ -778,7 +778,8 @@
           "step.update-item",
           "step.ready-items",
           "step.record-values",
-          "step.record-choice"
+          "step.record-choice",
+          "step.record-pick"
         ],
         "sliIds": [],
         "sloIds": [],
@@ -896,6 +897,12 @@
         {
           "operationId": "operation.record-choice",
           "callPurpose": "Record or reopen a choice through the optional choice-capable tracker interface.",
+          "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.record-pick",
+          "callPurpose": "Exercise the optional checked-report operation of the tracker interface.",
           "required": true,
           "failurePropagation": "propagate"
         }
@@ -1464,6 +1471,111 @@
         {
           "sourceKind": "manual-decision",
           "sourceRef": "journey.record-the-choice",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.workspace",
+          "callPurpose": "The key this checkout's store sits under, read once per process by the adapter that answers.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::rev-parse --show-toplevel",
+          "callPurpose": "The checkout, when the request carries no root, to read the workspace's adapter from.",
+          "failurePropagation": "propagate"
+        }
+      ]
+    },
+    {
+      "operationId": "operation.record-the-pick",
+      "name": "RecordThePick",
+      "summary": "Orchestrate the Record a pick for its checked evidence journey from source artifacts to product-visible completion.",
+      "kind": "orchestration",
+      "status": "active",
+      "visibility": "external-facing",
+      "criticality": "medium",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.keep-what-a-run-found"
+        ],
+        "journeyIds": [
+          "journey.record-the-pick"
+        ],
+        "stepIds": [],
+        "sliIds": [],
+        "sloIds": [],
+        "goldenTraceIds": [],
+        "antiGoldenTraceIds": [],
+        "objectIds": [
+          "object.work"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter",
+          "interaction.record-what-a-step-found"
+        ],
+        "invariantIds": [
+          "invariant.one-tracker-door"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "synchronous",
+        "networkSeparationAllowed": true,
+        "causalJustification": "One tracker write and the run read back, through the adapter the checkout chose; a hosted one answers over the network."
+      },
+      "requestType": "type.record-the-pick-request",
+      "responseType": "type.record-the-pick-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "idempotency": {
+        "idempotencyClass": "naturally-idempotent",
+        "explanation": "A repeated report for the same settled basis cannot publish a second terminal result or repeat settlement."
+      },
+      "preconditions": [
+        "The run declares a pick."
+      ],
+      "postconditions": [
+        "A current pass and a closed pick task release eligible work together.",
+        "A settled filter-out finishes the run as not-applicable and preserves unperformed work.",
+        "Undetermined holds later work and preserves the evidence reference."
+      ],
+      "calls": [
+        {
+          "operationId": "operation.show-item",
+          "callPurpose": "Resolve the supplied address to its verified item.",
+          "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.record-pick",
+          "callPurpose": "Conditionally publish and settle the externally evaluated report.",
+          "required": false,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.read-run",
+          "callPurpose": "Read the run and the current result, evidence and eligibility.",
+          "required": true,
+          "failurePropagation": "propagate"
+        }
+      ],
+      "derivedFrom": [
+        {
+          "sourceKind": "journey-completion",
+          "sourceRef": "journey.record-the-pick",
+          "reason": "Derived from journey completion criteria."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "journey.record-the-pick",
           "reason": "Explicit operation contract declared in the governed source model."
         }
       ],
@@ -2118,6 +2230,12 @@
           "operationId": "operation.list-items",
           "callPurpose": "The titles the project has already given its work, and with --from the children and needs of the work already done.",
           "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.show-item",
+          "callPurpose": "Verify the explicit source of a capture by its identity, including when the project's listing has not yet discovered that work.",
+          "required": false,
           "failurePropagation": "propagate"
         }
       ],
@@ -3091,7 +3209,7 @@
         {
           "dependencyId": "dependency.beads",
           "operationRef": "product.beads::*",
-          "callPurpose": "Through the beads adapter's forward extra, the pass-through, on this body's behalf: whatever command was given and not refused, unchanged, with the worker's terminal, a close under a session of its own, and bd show after it for what closed under that session; the tracker's exit code is the worker's. Through its read extra, bd's own help: the command a word names, and how bd reads each option of it. Through restore-status, restore a non-guard item that closed over open work, identified by the controller's observed snapshot, by an exact-ID batch even when the close receipt cannot be read. Public updates use the ordinary guard and revision checks; this recovery path is not a public update-item bypass. Through read-for-recovery, read closure facts when revision receipts are unreadable; that fallback can repair state but cannot authorize a successful close.",
+          "callPurpose": "Through the beads adapter's forward extra, the pass-through, on this body's behalf: whatever command was given and not refused, unchanged, with the worker's terminal, a close under a session of its own, and bd show after it for what closed under that session; the tracker's exit code is the worker's. Adapters that advertise picks use the structured tracker operations for worker commands and refuse native execution options such as auto-claim. Through its read extra, bd's own help: the command a word names, and how bd reads each option of it. Through restore-status, restore a non-guard item that closed over open work, identified by the controller's observed snapshot, by an exact-ID batch even when the close receipt cannot be read. Public updates use the ordinary guard and revision checks; this recovery path is not a public update-item bypass. Through read-for-recovery, read closure facts when revision receipts are unreadable; that fallback can repair state but cannot authorize a successful close.",
           "failurePropagation": "propagate"
         },
         {
@@ -3169,7 +3287,7 @@
         "A write given the ETags it rests on, under the lock of the store it writes to."
       ],
       "postconditions": [
-        "An item's ETag digests its own fields, excluding the ETag and separately collected nativeChildren. Every run ETag, including one for a formula without a choice, signs the native child IDs of its root and poured members. This includes the children of unselected steps. When a sign-off moves across branches, its exact parent determines which member contributes its ID, even if search still names the former parent. A changed child relationship can retire the read token while the selected outcome stays valid. The digest covers the root and every poured item, and, for a choice run, the external records used to calculate its choice and eligibility. Missing prerequisites also participate in that digest.",
+        "An item's ETag digests its own fields, excluding the ETag and separately collected nativeChildren. Every run ETag, including one for a formula without a choice, signs the native child IDs of its root and poured members. This includes the children of unselected steps. When a sign-off moves across branches, its exact parent determines which member contributes its ID, even if search still names the former parent. A changed child relationship can retire the read token while the selected outcome stays valid. The digest covers the root, every poured item, and the external records used to calculate choices or the eligibility of run members. Missing prerequisites also participate in that digest.",
         "The same record gives the same ETag through show, list and ready, under every adapter, so a write is held to the item as it was read, whichever read it was.",
         "An item read again under another id than the whole one its ETag names, or not found, has changed.",
         "An ETag not in dotdiw's form is refused as not-an-etag, and nothing is compared.",
@@ -3784,7 +3902,8 @@
       "postconditions": [
         "The record never carries a credential.",
         "The capabilities say whether needs are native or kept in a sidecar.",
-        "The shipped Beads adapter reports choices=false because bd 1.3.4 counts open unselected native children when closing their parent.",
+        "The shipped Beads adapter reports choices=false for choice pours without picks. The picks capability includes combined pick and choice pours.",
+        "Third-party adapters must advertise both capabilities before a combined pick and choice pour can allocate work.",
         "An adapter that can say who it acts as names them and says whether the tracker checked; never with an email address.",
         "An adapter that can say where it keeps the checkout's items names that store (storeId), as two checkouts name it alike only when they reach the same items, so that what a move into one store left unfinished holds nothing in another of the same tracker; and by an id it reads and writes only the items of that store, as Jira's reaches only its project's issues, a value handed in that it puts into a query being that one value and never more of the query, so that an item a move into another store left unfinished, which nothing here holds, nothing here writes either; it makes no item under a parent, or in a run, of another store, which a close there would not see stand open; and what holds a close it reads wherever the tracker keeps it, an open child or need of another store holding it, and a need there closed being closed for ready. Where the tracker's own search may be without a write for a while after it, as Jira's is, what holds a close, what a listing of every item and ready give, the children show gives and what a cycle check follows are not left to the search -- Jira's adapter keeps by key what was written through the dotdiw home within ten minutes, and reads by key each of those that stood under the item or in its run, or that the search lacks, so that a child made a moment ago holds its parent's close, and a step its root's, a child taken from under an item a moment ago neither holds its close nor closes a cycle through it, a need written a moment ago keeps its item out of ready, and a listing, ready and show have each such issue as it stands; and one the search has open under an item that no lookup reads -- deleted, or no longer the token's to see, which Jira's answer does not tell apart -- holds the item's close as the search has it. It takes an issue's key as Jira gives it, which reads one in any case, so that what holds a close is found under the key however it was typed; puts each part of a request's path quoted, as it does each value of a query; and closing an issue that stands closed without the reason it was to keep, as a close cut short once the issue was done leaves it, writes the reason, and closes what that close would have closed in its wake, a root whose last step it was. The reason an issue shows is that of its latest close, written since Jira says it last came to be done, so that an earlier close's is not taken for it. One site is one store however it is spelled, its scheme and host read in any case. The project's record beside the workspace is written whole and put in its place, and only where it changes, so that a reader finds the project at every moment; and the file of what was written of late is written whole beside itself and put in its place under a lock of its own, so that a write cut short loses at most its own entry. A need is refused as a cycle where what it needs waits on the item through its needs, its children or the issues poured in its run, as the local adapter refuses one. A claim's values a make is given are each kept as a write of their own, so that no one property holds more than Jira lets it. A description Jira's own editor wrote reads with its paragraphs apart, its line breaks kept and each item of a list on a line of its own."
       ],
@@ -3807,6 +3926,12 @@
           "operationRef": "product.beads::--version",
           "callPurpose": "Under the beads adapter: bd's own version, reported on the tracker line of --version.",
           "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks probe",
+          "callPurpose": "Verify that the pinned companion can hold both writer gates and check work in the selected embedded store before advertising picks.",
+          "failurePropagation": "translate"
         },
         {
           "dependencyId": "dependency.git",
@@ -4119,7 +4244,8 @@
       ],
       "postconditions": [
         "The order is enforced by the edges, not hoped for.",
-        "Beads refuses a new choice in the root or any called formula with choice-unsupported before creating any native item. Ordinary pours remain available.",
+        "For formulas without picks, Beads refuses a new choice in the root or any called formula with choice-unsupported before creating any native item. Formulas that combine picks and choices need the picks capability. Ordinary pours remain available.",
+        "Before allocating a pick pour, enforce the tracker title limits on its guard, root and every step. The pinned Beads adapter supports at most 500 UTF-8 bytes. The shipped Jira v5 adapter refuses pick pours before allocation. Ordinary Jira pours remain available.",
         "The step ids come back in the formula's order.",
         "The root's description and verify-using come back from show exactly as given, however the adapter stores them, a description that reads like the means included.",
         "A pour that made a root and could not keep the means on it fails, naming the root in its answer and in the line said.",
@@ -4153,6 +4279,24 @@
       "externalCalls": [
         {
           "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::--version",
+          "callPurpose": "Verify that the Beads CLI matches the embedded pick companion's supported version before any allocation.",
+          "failurePropagation": "translate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks probe",
+          "callPurpose": "Verify native checked work on the selected embedded store before allocating any pick run items.",
+          "failurePropagation": "translate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::config set",
+          "callPurpose": "Enable retained native relationship history before allocating an inline pick run.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
           "operationRef": "product.beads::create",
           "callPurpose": "Under the beads adapter: the root, with the formula's description and the means to prove its run in its metadata, then one issue per step in the order the needs allow, each blocked by the steps it needs; for a pour of a call, the guard first, and the root and each calling step blocked by it.",
           "failurePropagation": "propagate"
@@ -4180,6 +4324,18 @@
           "operationRef": "product.beads::show",
           "callPurpose": "Read each choice owner before binding its exact prerequisite item IDs, while the pour guard still holds.",
           "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks activate",
+          "callPurpose": "Verify the exact staged run and make the complete inventory and its guard release durable in one native transaction.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config user.name",
+          "callPurpose": "Read the Beads actor for guarded activation when the environment does not supply one.",
+          "failurePropagation": "translate"
         }
       ]
     },
@@ -4238,6 +4394,7 @@
         "An open item."
       ],
       "postconditions": [
+        "Jira v5 refuses a close governed by unverified pick evidence before submitting a transition. This includes holds inherited through native attachments, verified run membership and prerequisites. If an acknowledged transition is found to be held, the response names the actual Jira status and known blocker, gives recovery instructions and supplies no closure witness.",
         "Jira checks the native children of a standalone issue both when closing it and when retrying an already closed issue. An open required child blocks both operations and neither certifies a closure. A submitted or acknowledged native move holds the destination while the child is unreadable, even in a checkout that last saw its former parent, until the move is settled or superseded. An inactive branch can excuse a native receipt only for the same child and the same native run that owns its choice. For readable sign-offs and for recorded moves of hidden sign-offs, the exclusion requires the original native run and matching branch role in both close and downstream choice checks. Before adding a missing reason on repeat close, Jira checks completion and rereads the issue by native ID to confirm its project, closed status and absent reason. A change to the target key or to the closure evidence on that read requires another completion check before the comment. Migration alone requests restoration of a missing source reason on an already closed ordinary copy. On retry the verified ordinary copy's identity, closed status and matching reason settle it, including when both reasons are absent and when Jira lost the response to the close or reason write. A reason already saved on the target remains there if the source later closes with a different reason, and migration reports the retained reason.",
         "Jira distinguishes the verified containing run from the current native parent even when they share a historical key. Each eligible root in this project can close once. A local step can finish independently of a verified foreign owner's rename; automatic transitions remain in the checkout project. Resolve each keepOpen reference once at request entry and retain that native identity across internal retries. A key reused by another root protects only the named native issue. After workflow lookup, recheck blocking children on standalone issues as well as active membership and completion evidence on runs before the Done transition. Close and repeat-close return the same public item projection as ShowItem.",
         "For a run owner or a member of a run, a repeated close checks active native children and required run members just as the first close does. This includes a selected delivery step. Before a Done transition and on a repeat close, Jira confirms children named by parent search or recent writes against their exact issue records. A child still named by search whose exact issue is unavailable holds closure even if search reports Done. The separately recorded, released guard of a whole run retains its housekeeping exception. An exact issue moved to a different parent releases its former parent unless it still belongs to the work required there.",
@@ -4273,6 +4430,18 @@
         }
       ],
       "externalCalls": [
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks work",
+          "callPurpose": "Check current pick evidence from the embedded inventory and submit one exact native checked close while the writer gates are held.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config user.name",
+          "callPurpose": "Resolve the Beads actor for the embedded companion when the environment does not supply one.",
+          "failurePropagation": "translate"
+        },
         {
           "dependencyId": "dependency.beads",
           "operationRef": "product.beads::blocked --json",
@@ -4505,6 +4674,18 @@
       "externalCalls": [
         {
           "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks work",
+          "callPurpose": "Confirm the complete pick run, evidence and eligible members together in the embedded inventory.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config user.name",
+          "callPurpose": "Resolve the Beads actor for the embedded companion when the environment does not supply one.",
+          "failurePropagation": "translate"
+        },
+        {
+          "dependencyId": "dependency.beads",
           "operationRef": "product.beads::list --json",
           "callPurpose": "Under the beads adapter: the open issues, or all of them, those bd lists only when asked included, perhaps under a parent; in a run, all of them, kept where the metadata names the run, since bd filters no nested key. Every field of each is listed, so that an item listed is the record shown, and has the same ETag.",
           "failurePropagation": "propagate"
@@ -4583,6 +4764,7 @@
         "An item."
       ],
       "postconditions": [
+        "Jira v5 refuses to start work governed by unverified pick evidence before sending the transition. If an acknowledged start is found to be held, the response preserves the actual Jira state and identifies the known blocker and recovery action.",
         "A Jira move uses the verified destination's native ID in the edit or workflow transition and confirms the child's parent against that ID. The destination's reservation and receipt identify the child by native ID, so parent listings and closure can find a renamed child while search lags. Earlier receipts containing only a key remain readable.",
         "Jira addresses field edits, transitions and their confirmation reads by the native ID obtained at the start of UpdateItem. A successful Jira update returns the same public item and item ETag as ShowItem on that revision, including the current key of the verified run.",
         "A status outside the set is refused.",
@@ -4620,6 +4802,12 @@
         }
       ],
       "externalCalls": [
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks work",
+          "callPurpose": "Check current pick evidence and native readiness before changing the exact item's assignment or start status under the embedded writer gates.",
+          "failurePropagation": "propagate"
+        },
         {
           "dependencyId": "dependency.beads",
           "operationRef": "product.beads::batch --json -f",
@@ -4748,6 +4936,18 @@
       "externalCalls": [
         {
           "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks work",
+          "callPurpose": "Read native ready items and their whole pick evidence from the same fenced embedded inventory.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config user.name",
+          "callPurpose": "Resolve the Beads actor for the embedded companion when the environment does not supply one.",
+          "failurePropagation": "translate"
+        },
+        {
+          "dependencyId": "dependency.beads",
           "operationRef": "product.beads::ready",
           "callPurpose": "Under the beads adapter: bd ready, without the steps of a cooked formula it lists among them.",
           "failurePropagation": "propagate"
@@ -4835,6 +5035,8 @@
         "When the verified choice owner is in another Jira project, RecordValues reads its evidence by native ID and reopens and confirms the affected work in the checkout project. The foreign project supplies evidence and its issues stay under that project's control.",
         "RecordValues repairs the affected choice work under its verified current run after an owner rename. It reopens each affected item and confirms its status by the native issue ID supplied by the evidence for that repair. After workflow discovery and before writing the transition, it verifies that this native issue still belongs to the checkout project. Its returned item carries the same run and item ETag as a subsequent ShowItem on the unchanged revision. Jira addresses every claim property write, including multipart writes, and its read-back by the native ID of the step initially verified. Before each property write it rechecks that issue in the configured project, including between parts of a claim.",
         "If Jira saves the values and subsequent run verification fails, the failure identifies the saved write and includes the step when it can be read by its verified native ID.",
+        "RecordClaim requires the step to remain open when it calls RecordValues. Local and managed Beads check this in their write transactions. Ordinary Beads guards the metadata update by native status. Jira checks status before each part, then reads back the write and reports any confirmed value if open-step admission fails. Tracker migration can restore values without the open-step condition.",
+        "After a lost Jira acknowledgement, identify the exact write group by its generated property names and contents. Report whether that group is visible, and verify a confirmed write before reporting completion.",
         "Writers recording different labels on one item at once all keep what they recorded; no write replaces the values it did not name.",
         "A write is applied whole or not at all, so that a write cut short reads as it was and writers of the same labels at once leave one write whole, never old values beside new ones; a tracker that sets one field at a time keeps each write whole in a field of its own and reads the writes in order.",
         "Each label given gets its value, replacing any earlier one.",
@@ -4862,6 +5064,18 @@
         }
       ],
       "externalCalls": [
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks work",
+          "callPurpose": "Check the claim against current pick evidence and merge the changed labels under the embedded writer gates.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config user.name",
+          "callPurpose": "Resolve the Beads actor for the guarded claim when the environment does not supply one.",
+          "failurePropagation": "translate"
+        },
         {
           "dependencyId": "dependency.beads",
           "operationRef": "product.beads::show",
@@ -5251,6 +5465,12 @@
         {
           "operationId": "operation.record-choice",
           "callPurpose": "Record or reopen a choice through the optional choice-capable tracker interface.",
+          "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.record-pick",
+          "callPurpose": "Exercise the optional checked-report operation of the tracker interface.",
           "required": true,
           "failurePropagation": "propagate"
         }
@@ -5856,6 +6076,7 @@
         "A pour of it carries nothing about the provider.",
         "Its answer is held to its shape before anything is taken from it -- a description that is text, steps that are a list, each with an id and a title once and needs that are step ids, and means to prove each one line in a form check reads -- and a formula outside it is refused in one line naming the provider. Only the means to prove and a step's needs may be left out, and nothing given is replaced by a default.",
         "A step's claim in the answer is held to its shape too -- a statement, and its slots' labels in lowercase kebab-case, each once, every placeholder naming one -- and may be left out; a claim outside it refuses the formula in the same line.",
+        "Each inline pick is a sole-field entry in its authored order. A provider must declare pick support before the runner takes such a formula. A provider serves picks only to runners that expose the pick capability. The directory provider uses the protected pick formula suffixes.",
         "Nothing is written for it; a pour hands the tracker the steps it answered, and formula show prints it in the form a .formula.json file takes.",
         "It is asked when a formula is shown or poured, and never while the project is indexed."
       ],
@@ -6247,6 +6468,9 @@
         "A partial pour or partial reopening publishes no new outcome. Confirmed writes remain identifiable and the choice stays open.",
         "The map format, map execution, AI judgment, human identity verification and execution of verify-using are outside dotdiw. The chooser field declares who supplies the outcome.",
         "Prerequisite and verification-input write revisions are bound before the first outcome. Equal timestamps or returning to earlier values do not restore a previously read basis.",
+        "A choice basis retains the revision of its authorizing relationships after the last pick requirement is removed. Pick-capable adapters also bind the current bases of required picks. Removing or replacing a required link, or passing a pick on revised evidence, requires a fresh choice basis. Adding an existing link leaves the basis unchanged. The adapter's declared capability governs the same proof on read and write under any registered name.",
+        "Read and write withhold an inner choice until its enclosing branch is authorized. The inner choice basis covers that authorization, so a token read while the enclosing branch is held cannot authorize a later vote.",
+        "Jira v5 uses the verified choice inputs and their attachments when checking pick holds for selection and selected work. Ready can reuse a confirmed choice scope for candidates in the same listing. Retirement of a staged vote must be confirmed in Jira. If it cannot be confirmed, the response names the blocker and identifies whether Jira has admitted the vote or another client could still publish it after the hold clears.",
         "Reads and writes use the same ordinary dependency closure, including prerequisite tasks outside the run. A requested Jira choice reads its recorded members and dependencies without hydrating unrelated runs.",
         "Invalidation may reopen an enclosing aggregate, but never descends through that aggregate into independent siblings. Only conditional work, explicitly reopened preparation and actual downstream consumers are redone.",
         "Removing an already absent dependency changes neither updatedAt nor revision. A retry can finish outstanding invalidation in repair-only mode while preserving a valid choice made after the original write. Retrying unchanged item fields and dependency removals together preserves the current decision and completed work on all three shipped adapters.",
@@ -6311,9 +6535,121 @@
         },
         {
           "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks work",
+          "callPurpose": "Compare pick evidence, reset affected work and publish the choice in one embedded transaction.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config user.name",
+          "callPurpose": "Resolve the actor of the embedded writer when no override is configured.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
           "operationRef": "product.beads::query",
           "callPurpose": "Check the completeness of the native item listing before interpreting choice prerequisites, including items the ordinary listing may omit.",
           "failurePropagation": "propagate"
+        }
+      ]
+    },
+    {
+      "operationId": "operation.record-pick",
+      "name": "RecordPick",
+      "summary": "Record a report for an exact poured pick: The adapter validates current evidence before publishing the report on the containing root.",
+      "kind": "command",
+      "status": "active",
+      "visibility": "internal-only",
+      "criticality": "high",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.answer-through-the-tracker"
+        ],
+        "stepIds": [
+          "step.record-pick"
+        ],
+        "invariantIds": [
+          "invariant.one-door",
+          "invariant.one-tracker-door"
+        ],
+        "objectIds": [
+          "object.tracker",
+          "object.work",
+          "object.molecule"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "mixed",
+        "networkSeparationAllowed": true,
+        "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
+      },
+      "requestType": "type.record-pick-request",
+      "responseType": "type.record-pick-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "stateTransitions": [],
+      "idempotency": {
+        "idempotencyClass": "naturally-idempotent",
+        "explanation": "A repeated report for the same settled basis cannot publish a second terminal result or repeat settlement."
+      },
+      "preconditions": [
+        "A poured pick, its checked basis, the reported result and its evidence reference."
+      ],
+      "postconditions": [
+        "The result and the task are separate facts. Later work requires a current durable pass and a closed pick.",
+        "The first terminal report for one basis is durable. A matching retry is idempotent. An incompatible report cannot change it.",
+        "The basis includes the choice that admits or excludes a conditional call or prerequisite. Reopening and reselecting that choice requires a fresh pick report for work still held by it.",
+        "A later tracker evidence revision requires a fresh basis for work still held by the pick, even when the original values or dependency graph are restored. Settling the exact pick's task preserves the accepted report on those unchanged inputs. Required native child relationships contribute to that revision.",
+        "Opposing terminal reports for one basis are inconsistent evidence. Keep the history visible and withhold downstream eligibility.",
+        "A filter-out remains pending until closure of the exact pick task and its containing root is confirmed. The settled run is not-applicable and leaves skipped work unperformed. An ordinary status update cannot reopen the settled run or the pick that ended it. Work attached beneath a held step inherits the hold even if it was poured in another run.",
+        "Replaying an identical earlier undetermined observation preserves later observations and their order.",
+        "The Local adapter accepts and settles a report in one SQLite transaction. Unsupported adapters refuse before allocation.",
+        "An adapter without pick support can expose the recorded history of an existing run. It withholds reporting and work held by those picks, including work reached through native parentage or prerequisites.",
+        "Jira v5 refuses before reserving or publishing a report. An empty search cannot verify relationship history for filter-out. A previously stored report remains visible as unverified history. Teams use their existing release exception process."
+      ],
+      "calls": [],
+      "derivedFrom": [
+        {
+          "sourceKind": "gwt-step",
+          "sourceRef": "step.record-pick",
+          "reason": "Derived from a product-visible GWT step."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "step.record-pick",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.workspace",
+          "callPurpose": "The key this checkout's store sits under, read once per process by the adapter that answers.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks",
+          "callPurpose": "For a complete existing Beads pick run, evaluate the exact native inventory while the installed settlement companion holds the embedded writer gates. Record the report and settle only through that companion. A missing companion refuses the report and a pending settlement retains its accepted report for retry.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config user.name",
+          "callPurpose": "The actor Beads records when the environment does not supply one. Use the system user if the checkout has no name.",
+          "failurePropagation": "translate"
         }
       ]
     }
@@ -6952,7 +7288,9 @@
               "call-with-claim",
               "call-unsupported",
               "bad-choice",
-              "choice-unsupported"
+              "bad-pick",
+              "choice-unsupported",
+              "pick-unsupported"
             ]
           },
           "required": false,
@@ -7009,6 +7347,19 @@
             "typeId": "type.formula-choice"
           },
           "required": false
+        },
+        {
+          "name": "pickRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "cardinality": "many",
+          "summary": "The exact reported pick task IDs in formula order."
         }
       ]
     },
@@ -7486,7 +7837,8 @@
               "exists",
               "unwritable",
               "not-installed",
-              "choice-unsupported"
+              "choice-unsupported",
+              "pick-unsupported"
             ]
           },
           "required": false,
@@ -8729,7 +9081,7 @@
             }
           },
           "required": false,
-          "summary": "The command-line arguments as typed, forwarded to the tracker unchanged.",
+          "summary": "The command-line arguments as typed. A pick-capable adapter answers supported worker commands through structured operations. Its native execution options are refused before forwarding any command.",
           "cardinality": "many"
         },
         {
@@ -9545,6 +9897,7 @@
               "provider-formula-unserved",
               "provider-failed",
               "bad-choice",
+              "bad-pick",
               "choice-unsupported"
             ]
           },
@@ -9722,6 +10075,7 @@
               "provider-formula-unserved",
               "provider-failed",
               "bad-choice",
+              "bad-pick",
               "choice-unsupported"
             ]
           },
@@ -11016,7 +11370,9 @@
               "cycle",
               "duplicate-step",
               "bad-choice",
-              "choice-unsupported"
+              "choice-unsupported",
+              "pick-unsupported",
+              "bad-pick"
             ]
           },
           "required": false,
@@ -11772,6 +12128,35 @@
           "summary": "On an unfiltered whole-run listing, the external records used to evaluate that run's choices and required work. When supplied this covers the relevant foreign calls and verification inputs. These records are separate from the run's members."
         },
         {
+          "name": "eligibleIds",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "cardinality": "many",
+          "summary": "The eligible members of this full run, checked with the returned inventory and evidence in one native snapshot."
+        },
+        {
+          "name": "pickEvidenceRevisions",
+          "valueType": {
+            "kind": "map",
+            "keyType": {
+              "kind": "scalar",
+              "scalar": "string"
+            },
+            "valueType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Opaque native evidence revisions keyed by exact tracker item ID for the picks in this whole-run listing. Beads includes the observed dependency records and the revisions of evidence items. ReadRun uses them for the pick bases and the run ETag."
+        },
+        {
           "name": "runRoot",
           "valueType": {
             "kind": "type-ref",
@@ -11912,7 +12297,7 @@
             ]
           },
           "required": false,
-          "summary": "The status asked for. closed is refused as close-through-update: close is the one way to close."
+          "summary": "The status asked for. closed is refused as close-through-update: close is the one way to close. On a pick-capable tracker, a combined start or assignment and relationship edit must satisfy the pick holds of the resulting work. Refuse the entire update if held."
         },
         {
           "name": "priority",
@@ -12355,6 +12740,15 @@
           "summary": "The item whose claim the values are for."
         },
         {
+          "name": "requireOpen",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "Check that the step is not closed when publishing the values. RecordClaim requires this check."
+        },
+        {
           "name": "values",
           "valueType": {
             "kind": "list",
@@ -12443,7 +12837,8 @@
               "item-not-found",
               "not-installed",
               "no-workspace",
-              "unsupported"
+              "unsupported",
+              "step-closed"
             ]
           },
           "required": false,
@@ -13204,7 +13599,8 @@
               "adapter-failed",
               "same-tracker",
               "item-refused",
-              "choice-unsupported"
+              "choice-unsupported",
+              "pick-unsupported"
             ]
           },
           "required": false,
@@ -14795,6 +15191,237 @@
       ]
     },
     {
+      "typeId": "type.record-pick-request",
+      "name": "RecordPickRequest",
+      "kind": "record",
+      "description": "Request for RecordPick.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "trackerRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.tracker"
+          },
+          "required": false,
+          "summary": "Reference to object.tracker.",
+          "semanticSourceRefs": [
+            "object.tracker"
+          ]
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "moleculeRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.molecule"
+          },
+          "required": false,
+          "summary": "Reference to object.molecule.",
+          "semanticSourceRefs": [
+            "object.molecule"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "result",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "basis",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "evidence",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "evidenceVersion",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "observedAt",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.record-pick-response",
+      "name": "RecordPickResponse",
+      "kind": "record",
+      "description": "Response for RecordPick.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "item",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.tracker-item"
+          },
+          "required": false
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "item-not-found",
+              "not-installed",
+              "no-workspace",
+              "unsupported",
+              "no-pick",
+              "bad-pick",
+              "pick-waiting",
+              "changed-since-read",
+              "pick-filled"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
       "typeId": "type.start-named-work-request",
       "name": "StartNamedWorkRequest",
       "kind": "record",
@@ -15838,6 +16465,7 @@
               "provider-formula-unserved",
               "provider-failed",
               "bad-choice",
+              "bad-pick",
               "choice-unsupported"
             ]
           },
@@ -17406,6 +18034,221 @@
       ]
     },
     {
+      "typeId": "type.record-the-pick-request",
+      "name": "RecordThePickRequest",
+      "kind": "record",
+      "description": "Request for RecordThePick.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "result",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "basis",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "evidence",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "evidenceVersion",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "observedAt",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "json",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.record-the-pick-response",
+      "name": "RecordThePickResponse",
+      "kind": "record",
+      "description": "Response for RecordThePick.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "run",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.claim-run"
+          },
+          "required": false
+        },
+        {
+          "name": "pick",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.run-pick"
+          },
+          "required": false
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "item-not-found",
+              "not-installed",
+              "no-workspace",
+              "unsupported",
+              "no-pick",
+              "bad-pick",
+              "pick-waiting",
+              "changed-since-read",
+              "pick-filled"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
       "typeId": "type.formula-choice",
       "name": "FormulaChoice",
       "kind": "record",
@@ -18152,6 +18995,171 @@
       ]
     },
     {
+      "typeId": "type.pick-report",
+      "name": "PickReport",
+      "kind": "record",
+      "description": "A durable report on the root, bound to one exact pick and basis.",
+      "fields": [
+        {
+          "name": "item",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "basis",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "result",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "pass",
+              "filter-out",
+              "undetermined"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "evidence",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "evidenceVersion",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "observedAt",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.run-pick",
+      "name": "RunPick",
+      "kind": "record",
+      "description": "The checked state of one poured pick in its run.",
+      "fields": [
+        {
+          "name": "item",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "within",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "condition",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "basis",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "state",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "unevaluated",
+              "waiting",
+              "undetermined",
+              "passed",
+              "filtered",
+              "pending",
+              "stale",
+              "inconsistent"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "eligible",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": true
+        },
+        {
+          "name": "reportable",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": true
+        },
+        {
+          "name": "context",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        },
+        {
+          "name": "report",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.pick-report"
+          },
+          "required": false
+        },
+        {
+          "name": "history",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "type-ref",
+              "typeId": "type.pick-report"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        }
+      ]
+    },
+    {
       "typeId": "type.tracker-item",
       "name": "TrackerItem",
       "kind": "record",
@@ -18498,6 +19506,105 @@
           },
           "required": false,
           "summary": "The stable identity of the choice owner within its tracker store, used to bind the choice basis."
+        },
+        {
+          "name": "pick",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "pickAfter",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        },
+        {
+          "name": "pickGates",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        },
+        {
+          "name": "pickIdentity",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "pickInventory",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        },
+        {
+          "name": "pickReports",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "type-ref",
+              "typeId": "type.pick-report"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        },
+        {
+          "name": "filteredBy",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "parentRevision",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The scoped revision of the native attachment, including prior moves that restored the original parent."
+        },
+        {
+          "name": "dependencyRevision",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The scoped revision of the native prerequisite list, including edits that restored its original contents."
+        },
+        {
+          "name": "childRevision",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The scoped revision of the native child collection, including additions and removals that restored the original membership."
         }
       ]
     },
@@ -18630,6 +19737,36 @@
           "required": false,
           "summary": "For a run with choices, every poured step, including unclaimed steps, with its current eligibility.",
           "cardinality": "many"
+        },
+        {
+          "name": "picks",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "type-ref",
+              "typeId": "type.run-pick"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        },
+        {
+          "name": "disposition",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "not-applicable"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "filteredBy",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
         }
       ]
     },
@@ -18770,6 +19907,36 @@
           },
           "required": false,
           "summary": "The outcome required of the choice belonging to this step's own formula instance; its ordinary needs still apply."
+        },
+        {
+          "name": "pick",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The exact condition to evaluate. The poured item is an ordinary task."
+        },
+        {
+          "name": "pickAfter",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Keys of earlier steps in this pick's stage. Require completion only from applicable steps.",
+          "cardinality": "many"
+        },
+        {
+          "name": "pickOrdinal",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
         }
       ]
     },
@@ -18845,6 +20012,15 @@
           },
           "required": false,
           "summary": "The outcome required of the choice belonging to this step's own formula instance; its ordinary needs still apply."
+        },
+        {
+          "name": "pick",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The condition of an inline pick. Its task title is the same text. The reader assigns the pick an ID within this authored formula."
         }
       ]
     },
@@ -19078,7 +20254,7 @@
             "scalar": "boolean"
           },
           "required": false,
-          "summary": "True when new choice pours support conditional eligibility, completion of the selected path and reopening in the same run. False or absent refuses new choice pours. An existing Beads choice can still be read, selected or reopened."
+          "summary": "True when new choice pours without picks support conditional eligibility, completion of the selected path and reopening in the same run. An existing Beads choice can still be read, selected or reopened."
         },
         {
           "name": "replacesDeletedMembers",
@@ -19097,6 +20273,15 @@
           },
           "required": false,
           "summary": "A migration records its original submission before dispatch. A proven unsent create can be sent, while an uncertain submission waits for its authenticated allocation. The recovered copy is reconciled with the current source before settlement."
+        },
+        {
+          "name": "picks",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "True when public pours can activate inline picks, including formulas that combine picks with a choice, and managed work checks accepted reports and exact task completion."
         }
       ]
     },
@@ -19624,6 +20809,12 @@
       "reason": "The titles the project has already given its work, and with --from the children and needs of the work already done."
     },
     {
+      "fromOperationId": "operation.write-formula",
+      "toOperationId": "operation.show-item",
+      "callKind": "asynchronous",
+      "reason": "Verify the explicit source of a capture by its identity, including when the project's listing has not yet discovered that work."
+    },
+    {
       "fromOperationId": "operation.describe-and-check",
       "toOperationId": "operation.index-the-project",
       "callKind": "synchronous",
@@ -19844,6 +21035,12 @@
       "toOperationId": "operation.record-choice",
       "callKind": "synchronous",
       "reason": "Record or reopen a choice through the optional choice-capable tracker interface."
+    },
+    {
+      "fromOperationId": "operation.check-tracker",
+      "toOperationId": "operation.record-pick",
+      "callKind": "synchronous",
+      "reason": "Exercise the optional checked-report operation of the tracker interface."
     },
     {
       "fromOperationId": "operation.migrate-workspace",
@@ -20176,6 +21373,12 @@
       "reason": "Record or reopen a choice through the optional choice-capable tracker interface."
     },
     {
+      "fromOperationId": "operation.answer-through-the-tracker",
+      "toOperationId": "operation.record-pick",
+      "callKind": "synchronous",
+      "reason": "Exercise the optional checked-report operation of the tracker interface."
+    },
+    {
       "fromOperationId": "operation.choose-a-tracker",
       "toOperationId": "operation.list-trackers",
       "callKind": "synchronous",
@@ -20252,6 +21455,24 @@
       "toOperationId": "operation.read-run",
       "callKind": "synchronous",
       "reason": "Expose the current prerequisites, outcome, resolved verification instructions and separately tracked step eligibility."
+    },
+    {
+      "fromOperationId": "operation.record-the-pick",
+      "toOperationId": "operation.show-item",
+      "callKind": "synchronous",
+      "reason": "Resolve the supplied address to its verified item."
+    },
+    {
+      "fromOperationId": "operation.record-the-pick",
+      "toOperationId": "operation.record-pick",
+      "callKind": "synchronous",
+      "reason": "Conditionally publish and settle the externally evaluated report."
+    },
+    {
+      "fromOperationId": "operation.record-the-pick",
+      "toOperationId": "operation.read-run",
+      "callKind": "synchronous",
+      "reason": "Read the run and the current result, evidence and eligibility."
     }
   ],
   "boundaries": [
@@ -20409,6 +21630,10 @@
         "update",
         "ready",
         "--version",
+        "dotdiw-beads-picks",
+        "dotdiw-beads-picks activate",
+        "dotdiw-beads-picks probe",
+        "dotdiw-beads-picks work",
         "every command dotdiw does not own, forwarded unchanged"
       ]
     },
@@ -21279,6 +22504,60 @@
         ],
         "explanation": "The command line projects the operation; it decides nothing about what the operation means."
       }
+    },
+    {
+      "bindingId": "binding.cli-pick",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.record-the-pick",
+      "affordance": {
+        "label": "dotdiw pick",
+        "shape": "Read or report an inline pick for its checked basis.",
+        "command": "dotdiw pick <id> [<result> --basis <basis>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "<result>",
+            "to": "result"
+          },
+          {
+            "from": "--basis <basis>",
+            "to": "basis"
+          },
+          {
+            "from": "--evidence <ref>",
+            "to": "evidence"
+          },
+          {
+            "from": "--evidence-version <version>",
+            "to": "evidenceVersion"
+          },
+          {
+            "from": "--observed-at <time>",
+            "to": "observedAt"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.keep-what-a-run-found"
+        ],
+        "journeyIds": [
+          "journey.record-the-pick"
+        ],
+        "stepIds": [
+          "step.record-pick"
+        ],
+        "explanation": "This CLI command projects the pick operation."
+      }
     }
   ],
   "implementationBindings": [
@@ -21386,7 +22665,8 @@
         "operation.update-item",
         "operation.ready-items",
         "operation.record-values",
-        "operation.record-choice"
+        "operation.record-choice",
+        "operation.record-pick"
       ],
       "notes": "The body is dotdiw::AnswerThroughTheTracker, reached only through the door, invoke, by this operation's id; promise_bindings.py asks the door for it under this name, which is how the conformance harness calls it. test_promise.py holds the body to the calls declared here and to the door."
     },
@@ -21493,7 +22773,8 @@
       "privateHelpersUsed": false,
       "calledOperationIds": [
         "operation.index-the-project",
-        "operation.list-items"
+        "operation.list-items",
+        "operation.show-item"
       ],
       "notes": "The body is dotdiw::WriteFormula, reached only through the door, invoke, by this operation's id; promise_bindings.py asks the door for it under this name, which is how the conformance harness calls it. test_promise.py holds the body to the calls declared here and to the door."
     },
@@ -21931,7 +23212,8 @@
         "operation.update-item",
         "operation.ready-items",
         "operation.record-values",
-        "operation.record-choice"
+        "operation.record-choice",
+        "operation.record-pick"
       ],
       "notes": "The body is dotdiw::CheckTracker, reached only through the door, invoke, by this operation's id; promise_bindings.py asks the door for it under this name, which is how the conformance harness calls it. test_promise.py holds the body to the calls declared here and to the door."
     },
@@ -22054,6 +23336,37 @@
       "privateHelpersUsed": false,
       "calledOperationIds": [],
       "notes": "The local adapter's callable for this operation, dotdiw::TRACKERS[local][operations][operation.record-choice], reached only through the tracker door, invoke_tracker, by this operation's id; promise_bindings.py re-exports it for conformance."
+    },
+    {
+      "bindingId": "impl.record-the-pick",
+      "operationId": "operation.record-the-pick",
+      "implementationUnit": "promise_bindings::RecordThePick",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [
+        "operation.show-item",
+        "operation.record-pick",
+        "operation.read-run"
+      ],
+      "notes": "The public operation delegates report acceptance to the selected adapter."
+    },
+    {
+      "bindingId": "impl.beads-record-pick",
+      "operationId": "operation.record-pick",
+      "implementationUnit": "promise_bindings::BeadsRecordPick",
+      "implementationMode": "external-product-call-only",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [],
+      "notes": "The callable dotdiw::TRACKERS[beads][operations][operation.record-pick] exchanges a checked report with the installed embedded settlement companion."
+    },
+    {
+      "bindingId": "impl.local-record-pick",
+      "operationId": "operation.record-pick",
+      "implementationUnit": "promise_bindings::LocalRecordPick",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [],
+      "notes": "The callable dotdiw::TRACKERS[local][operations][operation.record-pick] records and settles the report in one SQLite transaction."
     }
   ],
   "projections": [
@@ -22585,7 +23898,8 @@
         "operationIds": [
           "operation.name-the-work",
           "operation.match-formulas",
-          "operation.pour-procedure"
+          "operation.pour-procedure",
+          "operation.record-the-pick"
         ],
         "invariantIds": [
           "invariant.work-starts-named"
@@ -22780,6 +24094,32 @@
         "observedAt"
       ],
       "source": "beadsIssues"
+    },
+    {
+      "bindingId": "binding.obs.pick-report-read-back",
+      "operationId": "operation.record-the-pick",
+      "eventClassId": "event.pick-report-read-back",
+      "observedLabels": [
+        "pick_report_read_back"
+      ],
+      "requiredFields": [
+        "moleculeId",
+        "pickId",
+        "result",
+        "settled",
+        "occurredAt",
+        "observedAt"
+      ],
+      "objectPassage": {
+        "observes": [
+          {
+            "objectId": "object.molecule",
+            "state": "poured",
+            "keyField": "moleculeId"
+          }
+        ]
+      },
+      "source": "dotdiwInvocations"
     }
   ],
   "reportBindings": [

@@ -33,6 +33,63 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 # (name, file, the text as it stands, the text that breaks the rule, the test that must fail)
 MUTATIONS = [
     (
+        "jira approval omits the decision that excluded required native work",
+        "trackers/jira.py",
+        "        exclusions=bases,\n",
+        "",
+        (
+            "test_jira.py",
+            "JiraPickV5Refusal.test_excluding_a_native_signoff_requires_a_current_decision",
+        ),
+    ),
+    (
+        "the public approval evaluator omits the decision that excluded native work",
+        "dotdiw",
+        "        exclusions=bases,\n",
+        "",
+        (
+            "test_dotdiw.py",
+            "ApprovalReachability.test_only_reachable_decisions_affect_the_approval_with_each_branch_state",
+        ),
+    ),
+    (
+        "jira keeps an exclusion but omits its revision after a child becomes unreadable",
+        "trackers/jira.py",
+        '                        records[parent]["childRevision"] = hashlib.sha256(',
+        '                        records[parent]["unusedRevision"] = hashlib.sha256(',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_hidden_inactive_native_child_preserves_the_receiving_choice",
+        ),
+    ),
+    (
+        "an inline pick pass releases work before the task closes",
+        "dotdiw",
+        '            state = "passed" if closed else "pending"',
+        '            state = "passed"',
+        (
+            "test_dotdiw.py",
+            "LocalPickRuns.test_a_durable_report_alone_does_not_offer_or_start_later_work",
+        ),
+    ),
+    (
+        "a Jira inline pick pour publishes inventory as a property-only issue edit",
+        "trackers/jira.py",
+        '            call("PUT", root_target.path("properties", PICK_INVENTORY), pick_inventory)',
+        '            call("PUT", root_target.path(), {"properties": [{"key": PICK_INVENTORY, "value": pick_inventory}]})',
+        ("test_jira.py", "JiraPickReleaseRestart.test_release_in_http_fixture"),
+    ),
+    (
+        "a Jira inline pick activates without its guard receipt",
+        "trackers/jira.py",
+        "        and (not confirm_receipt or props.get(PICK_ACTIVATION) == expected)",
+        "",
+        (
+            "test_jira.py",
+            "JiraPickPropertyArbitration.test_failed_guard_receipt_leaves_the_activated_inventory_held",
+        ),
+    ),
+    (
         "a confirmed replacement hides a different generation reusing its former key",
         "trackers/jira.py",
         "    return roles, obsolete - current.keys()",
@@ -266,8 +323,8 @@ MUTATIONS = [
     (
         "Jira continues a multipart claim after the step leaves the project",
         "trackers/jira.py",
-        'call("PUT", target.path("properties", name), body)',
-        'call("PUT", of(target.native_id, "properties", name), body)',
+        "if authorize is not None:\n            authorize()\n        name = write_name(properties)",
+        "name = write_name(properties)",
         (
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_scoped_claim_writes_stop_after_the_issue_moves_projects",
@@ -306,8 +363,8 @@ MUTATIONS = [
     (
         "a guarded pour releases its guard after a member key has changed",
         "trackers/jira.py",
-        "before_transition=confirm_members",
-        "before_transition=None",
+        "            before_transition=confirm,\n",
+        "            before_transition=None,\n",
         (
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_guard_release_keeps_the_allocated_steps_identity_through_its_transition",
@@ -506,7 +563,7 @@ MUTATIONS = [
     (
         "a missing native endpoint is treated as a different issue",
         "trackers/jira.py",
-        'if native_prerequisite(issue, link)["id"] != native_id:',
+        'if native_prerequisite(issue, link, expected_site=expected_site)["id"] != native_id:',
         'if endpoint.get("id") != native_id:',
         (
             "test_jira.py",
@@ -556,8 +613,8 @@ MUTATIONS = [
     (
         "jira sends a dependency to the current holder of the checked prerequisite key",
         "trackers/jira.py",
-        '"outwardIssue": {"id": prerequisite.native_id}',
-        '"outwardIssue": {"key": needs}',
+        '"inwardIssue": {"id": prerequisite.native_id}',
+        '"inwardIssue": {"key": needs}',
         (
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_resumed_dependency_uses_both_verified_native_ids",
@@ -566,8 +623,8 @@ MUTATIONS = [
     (
         "jira sends a dependency from the current holder of the checked waiter key",
         "trackers/jira.py",
-        '"inwardIssue": {"id": waiter.native_id}',
-        '"inwardIssue": {"key": ident}',
+        '"outwardIssue": {"id": waiter.native_id}',
+        '"outwardIssue": {"key": ident}',
         (
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_resumed_dependency_uses_both_verified_native_ids",
@@ -676,7 +733,7 @@ MUTATIONS = [
     (
         "jira forgets the verified inactive role of an unavailable native child",
         "trackers/jira.py",
-        "excluded_children.add((parent, key))",
+        "excluded_children[parent, key] = bases",
         "pass",
         (
             "test_jira.py",
@@ -756,8 +813,8 @@ MUTATIONS = [
     (
         "jira releases an unreadable acknowledged move against an older checkout observation",
         "trackers/jira.py",
-        "if fresh is None and outstanding:",
-        "if False:",
+        "if fresh is None and (outstanding or k in exact_children):",
+        "if fresh is None and k in exact_children:",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_an_acknowledged_move_outweighs_an_older_checkout_parent",
@@ -786,7 +843,7 @@ MUTATIONS = [
     (
         "jira records the normal reason before checking an already closed step",
         "trackers/jira.py",
-        "if waiting and not restore_reason:",
+        'if waiting and (\n                not restore_reason or (waiting.get("item") or {}).get("evidencePending")\n            ):',
         "if False:",
         (
             "test_jira.py",
@@ -855,9 +912,9 @@ MUTATIONS = [
     ),
     (
         "choices: an unfinished pour exposes eligible work",
-        "dotdiw",
-        '                and i["id"] not in held\n                and closing_choice_blocker(i, every, calls=calls, check_edges=True) is None',
-        "                and closing_choice_blocker(i, every, calls=calls, check_edges=True) is None",
+        "trackers/jira.py",
+        '        and i["id"] not in held\n        and (i.get("run") or i["id"]) not in incomplete\n',
+        '        and (i.get("run") or i["id"]) not in incomplete\n',
         [
             "test_jira.py",
             "JiraFormulaChoices.test_a_partial_choice_pour_exposes_no_eligible_preparation",
@@ -1016,7 +1073,7 @@ MUTATIONS = [
     (
         "choices: an unselected branch counts toward completion",
         "dotdiw",
-        '            if view and view["status"] == "filled" and view.get("outcome") != at["whenChoice"]:\n                return True',
+        '            if view and view["status"] == "filled" and view.get("outcome") != at["whenChoice"]:\n                if pick_bases is not None:\n                    pick_bases[owner["id"]] = pick_choice_evidence(owner, view)\n                return True',
         '            if view and view["status"] == "filled" and view.get("outcome") != at["whenChoice"]:\n                return False',
         [
             "test_dotdiw.py",
@@ -1053,7 +1110,7 @@ MUTATIONS = [
     (
         "choices: capture drops conditional rules",
         "dotdiw",
-        '    if byid[parent].get("choice") or any(\n        r.get("choice") or r.get("whenChoice") is not None for r in members\n    ):',
+        '    if source.get("choice") or any(\n        r.get("choice") or r.get("whenChoice") is not None for r in members\n    ):',
         "    if False:",
         [
             "test_dotdiw.py",
@@ -2812,8 +2869,8 @@ MUTATIONS = [
     (
         "local storage follows a symbolic link",
         "dotdiw",
-        '            if not name.endswith((".formula.toml", ".formula.json")) or os.path.islink(path):\n',
-        '            if not name.endswith((".formula.toml", ".formula.json")):\n',
+        "            if not name.endswith(FORMULA_SUFFIXES) or os.path.islink(path):\n",
+        "            if not name.endswith(FORMULA_SUFFIXES):\n",
         [
             "test_dotdiw.py",
             "TheFormulaProviders.test_local_storage_leaves_out_dot_directories_and_symbolic_links",
@@ -3447,8 +3504,8 @@ MUTATIONS = [
     (
         "formula new --from reads the first 300 items alone",
         "dotdiw",
-        '        "operation.list-items", {"root": root, "tracker": tracker, "scope": "all"}\n    )\n    if listed["status"] != "completed":\n        return None\n',
-        '        "operation.list-items", {"root": root, "tracker": tracker, "scope": "all", "limit": 300}\n    )\n    if listed["status"] != "completed":\n        return None\n',
+        '    listed = invoke_tracker(\n        "operation.list-items", dict(where, scope="all", **({"run": scope} if scope else {}))\n    )\n    if listed["status"] != "completed":\n        raise CaptureSourceUnavailable(listed["summary"])\n    rows = list(\n        {\n            r["id"]: r for r in [*(listed.get("items") or []), *(shown.get("children") or [])]\n        }.values()\n    )\n',
+        '    listed = invoke_tracker(\n        "operation.list-items", dict(where, scope="all", limit=300, **({"run": scope} if scope else {}))\n    )\n    if listed["status"] != "completed":\n        raise CaptureSourceUnavailable(listed["summary"])\n    rows = listed.get("items") or []\n',
         [
             "test_dotdiw.py",
             "TheLocalAdapter.test_the_notice_the_past_titles_and_from_read_every_item",
@@ -3512,15 +3569,15 @@ MUTATIONS = [
     (
         "local pours steps that share an id",
         "dotdiw",
-        '    transaction (local_hold_calls)."""\n    steps = list(request.get("steps") or [])\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = shared_step_id(steps)\n',
-        '    transaction (local_hold_calls)."""\n    steps = list(request.get("steps") or [])\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = None\n',
+        '    pick_steps = {step_named(step) for step in steps if "pick" in step}\n    if pick_steps or any("pickAfter" in step or "pickOrdinal" in step for step in steps):\n        try:\n            validate_pick_plan(steps)\n        except ValueError as error:\n            return failed_as(PourStepsResponse, "bad-pick", "%s Nothing was poured." % error)\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = shared_step_id(steps)\n',
+        '    pick_steps = {step_named(step) for step in steps if "pick" in step}\n    if pick_steps or any("pickAfter" in step or "pickOrdinal" in step for step in steps):\n        try:\n            validate_pick_plan(steps)\n        except ValueError as error:\n            return failed_as(PourStepsResponse, "bad-pick", "%s Nothing was poured." % error)\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = None\n',
         ["test_dotdiw.py", "TheLocalAdapter.test_steps_that_share_an_id_pour_nothing"],
     ),
     (
         "beads pours steps that share an id",
         "dotdiw",
-        '        return failed_as(PourStepsResponse, *BEADS_NO_WORKSPACE)\n    steps = list(request.get("steps") or [])\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = shared_step_id(steps)\n',
-        '        return failed_as(PourStepsResponse, *BEADS_NO_WORKSPACE)\n    steps = list(request.get("steps") or [])\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = None\n',
+        '    picks = any({"pick", "pickAfter", "pickOrdinal"} & step.keys() for step in steps)\n    if picks and not beads_pick_capable(root):\n        return failed_as(\n            PourStepsResponse,\n            "pick-unsupported",\n            "Inline picks require the embedded 1.4.0-rc.4 tracker and its matching companion. "\n            "Nothing was poured.",\n        )\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = shared_step_id(steps)\n',
+        '    picks = any({"pick", "pickAfter", "pickOrdinal"} & step.keys() for step in steps)\n    if picks and not beads_pick_capable(root):\n        return failed_as(\n            PourStepsResponse,\n            "pick-unsupported",\n            "Inline picks require the embedded 1.4.0-rc.4 tracker and its matching companion. "\n            "Nothing was poured.",\n        )\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = None\n',
         ["test_dotdiw.py", "TheBeadsAdapter.test_steps_that_share_an_id_pour_nothing"],
     ),
     (
@@ -4414,8 +4471,8 @@ MUTATIONS = [
     (
         "jira lists a step without its values",
         "trackers/jira.py",
-        'for whole in full_project_rows(request.get("root"), project, sources).values()',
-        "for whole in sources",
+        'pick_sources = full_project_rows(request.get("root"), project, sources)',
+        'pick_sources = {i["key"]: i for i in sources}',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_issue_with_values_and_no_step_lists_as_it_shows",
@@ -4755,8 +4812,8 @@ MUTATIONS = [
     (
         "local waits by needs alone",
         "dotdiw",
-        "        for nxt in needs + choice_waits(every.get(at) or {}, every, sources) + under:\n",
-        "        for nxt in needs + choice_waits(every.get(at) or {}, every):\n",
+        "        for nxt in needs + choice_waits(record, every, sources) + under + gates:\n",
+        "        for nxt in needs + choice_waits(record, every, sources) + gates:\n",
         [
             "test_dotdiw.py",
             "TheLocalAdapter.test_a_root_and_its_step_cannot_come_to_wait_on_each_other",
@@ -4765,7 +4822,7 @@ MUTATIONS = [
     (
         "local takes a parent that waits on the item",
         "dotdiw",
-        "            if parent and (parent == ident or parent in local_waiting(conn, ident, drop)):\n",
+        "            if parent and (\n                parent == ident or parent in local_waiting(conn, ident, drop) or inherited_cycle\n            ):\n",
         "            if False:\n",
         [
             "test_dotdiw.py",
@@ -4808,8 +4865,8 @@ MUTATIONS = [
     (
         "local checks a parent before its write",
         "dotdiw",
-        '    try:\n        with local_write(conn):\n            before = local_fetch(conn, ident)\n            if before is None:\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (parent == ident or parent in local_waiting(conn, ident, drop)):\n',
-        '    try:\n        early = local_waiting(conn, ident, [str(n) for n in request.get("dropNeeds") or []])\n        with local_write(conn):\n            before = local_fetch(conn, ident)\n            if before is None:\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (parent == ident or parent in early):\n',
+        '    try:\n        with local_write(conn):\n            before = local_fetch(conn, ident)\n            if before is None:\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            if "pick" in before.keys():\n                if request.get("status") not in (None, "closed"):\n                    owner = (\n                        local_fetch(conn, before["run"])\n                        if before["pick"] and before["run"]\n                        else None\n                    )\n                    if before["filtered_by"] or (owner and owner["filtered_by"] == ident):\n                        return failed_as(\n                            UpdateItemResponse, "unsupported", "The pick has ended this run."\n                        )\n                held_gates = json.loads(before["pick_gates"] or "[]")\n                if set(held_gates) & set(drop):\n                    return failed_as(\n                        UpdateItemResponse, "unsupported", "A pick gate cannot be removed."\n                    )\n            starting = {"choice", "pick"}.intersection(before.keys()) and (\n                (request.get("status") == "in_progress" and before["status"] != "in_progress")\n                or bool(request.get("assignee") and request["assignee"] != before["assignee"])\n            )\n            if starting:\n                every = local_choice_records(conn)\n                if gate := PickSnapshot(every).blocker(every[ident]):\n                    return failed_as(\n                        UpdateItemResponse,\n                        "unsupported",\n                        "%s is held by %s." % (ident, gate),\n                    )\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            inherited_cycle = False\n            if parent and parent != before["parent"] and "pick" in before.keys():\n                picks = PickSnapshot(local_choice_records(conn))\n                inherited_cycle = any(\n                    ident == gate or ident in local_waiting(conn, gate)\n                    for gate in picks.gates(picks.every[parent])\n                )\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (\n                parent == ident or parent in local_waiting(conn, ident, drop) or inherited_cycle\n            ):\n',
+        '    try:\n        early = local_waiting(conn, ident, [str(n) for n in request.get("dropNeeds") or []])\n        with local_write(conn):\n            before = local_fetch(conn, ident)\n            if before is None:\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            if "pick" in before.keys():\n                if request.get("status") not in (None, "closed"):\n                    owner = (\n                        local_fetch(conn, before["run"])\n                        if before["pick"] and before["run"]\n                        else None\n                    )\n                    if before["filtered_by"] or (owner and owner["filtered_by"] == ident):\n                        return failed_as(\n                            UpdateItemResponse, "unsupported", "The pick has ended this run."\n                        )\n                held_gates = json.loads(before["pick_gates"] or "[]")\n                if set(held_gates) & set(drop):\n                    return failed_as(\n                        UpdateItemResponse, "unsupported", "A pick gate cannot be removed."\n                    )\n            starting = {"choice", "pick"}.intersection(before.keys()) and (\n                (request.get("status") == "in_progress" and before["status"] != "in_progress")\n                or bool(request.get("assignee") and request["assignee"] != before["assignee"])\n            )\n            if starting:\n                every = local_choice_records(conn)\n                if gate := PickSnapshot(every).blocker(every[ident]):\n                    return failed_as(\n                        UpdateItemResponse,\n                        "unsupported",\n                        "%s is held by %s." % (ident, gate),\n                    )\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            inherited_cycle = False\n            if parent and parent != before["parent"] and "pick" in before.keys():\n                picks = PickSnapshot(local_choice_records(conn))\n                inherited_cycle = any(\n                    ident == gate or ident in local_waiting(conn, gate)\n                    for gate in picks.gates(picks.every[parent])\n                )\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (parent == ident or parent in early or inherited_cycle):\n',
         [
             "test_dotdiw.py",
             "TheLocalAdapter.test_a_parent_and_a_need_cannot_close_a_cycle_between_them",
@@ -5100,8 +5157,8 @@ MUTATIONS = [
     (
         "a close checks a run by the id as given, not as bd reads it",
         "dotdiw",
-        '    ident = str(found[0].get("id"))\n    listed = beads_list({"root": root, "scope": "all"})\n',
-        '    ident = request["id"]\n    listed = beads_list({"root": root, "scope": "all"})\n',
+        '    ident = str(found[0].get("id"))\n    listed = beads_listing({"root": root, "scope": "all"})\n',
+        '    ident = request["id"]\n    listed = beads_listing({"root": root, "scope": "all"})\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_a_root_named_by_its_short_id_is_held_as_by_its_full_one",
@@ -6076,8 +6133,8 @@ MUTATIONS = [
     (
         "a claim the tracker declines is reported as its failure",
         "dotdiw",
-        '            if recorded.get("reason") in ("item-not-found", "unsupported")\n',
-        '            if recorded.get("reason") in ("item-not-found",)\n',
+        '            if recorded.get("reason") in ("item-not-found", "unsupported", "step-closed")\n',
+        '            if recorded.get("reason") in ("item-not-found", "step-closed")\n',
         ["test_promise.py", "AStepsRun.test_a_tracker_that_records_no_values_says_so"],
     ),
     (
@@ -6863,8 +6920,8 @@ MUTATIONS = [
     (
         "jira updates an issue of another project",
         "trackers/jira.py",
-        '        issue = fetch_here(key, project)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        target = IssueTarget.from_issue(issue, project)\n        key = target.key\n        if request.get("reconfirmDeletedIds"):',
-        '        issue = fetch(key)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        target = IssueTarget.from_issue(issue, project)\n        key = target.key\n        if request.get("reconfirmDeletedIds"):',
+        '        issue = fetch_here(key, project)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        target = IssueTarget.from_issue(issue, project)\n        key = target.key\n',
+        '        issue = fetch(key)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        project = issue["fields"]["project"]["key"]\n        target = IssueTarget.from_issue(issue, project)\n        key = target.key\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_checkout_on_another_project_reaches_no_issue_of_this_one",
@@ -8191,8 +8248,8 @@ MUTATIONS = [
     (
         "local checks a parent as though no need were taken off",
         "dotdiw",
-        "parent in local_waiting(conn, ident, drop)):",
-        "parent in local_waiting(conn, ident)):",
+        "parent in local_waiting(conn, ident, drop) or inherited_cycle",
+        "parent in local_waiting(conn, ident) or inherited_cycle",
         [
             "test_dotdiw.py",
             "TheLocalAdapter.test_a_need_taken_off_as_the_item_is_put_under_what_it_needed_is_no_cycle",
@@ -8441,8 +8498,8 @@ MUTATIONS = [
     (
         "jira checks no parent for a cycle",
         "trackers/jira.py",
-        '            if above["key"] == key or reaches(',
-        "            if False and reaches(",
+        '            if (\n                above["key"] == key\n                or reaches(',
+        '            if False and (\n                above["key"] == key\n                or reaches(',
         [
             "test_jira.py",
             "TheHostedAdapter.test_a_parent_that_waits_on_the_issue_is_refused_unless_the_need_it_waits_through_comes_off",
@@ -8985,7 +9042,7 @@ MUTATIONS = [
     (
         "jira loses the recorded branch of an unreadable native child",
         "trackers/jira.py",
-        "        return choice_inactive(role, records)\n\n\ndef parent_receipts(",
+        "        return choice_inactive(role, records, bases=bases)\n\n\ndef parent_receipts(",
         "        return False\n\n\ndef parent_receipts(",
         [
             "test_jira.py",
@@ -9035,8 +9092,8 @@ MUTATIONS = [
     (
         "learn advertises new choice pours on Beads",
         "dotdiw",
-        "new choice runs. Beads reports choices=false and refuses a choice anywhere",
-        "new choice runs. Beads reports choices=true and accepts a choice anywhere",
+        "new choice runs without picks. Beads reports choices=false and refuses a",
+        "new choice runs without picks. Beads reports choices=true and accepts a",
         (
             "test_dotdiw.py",
             "FormulaChoices.test_learn_identifies_the_adapters_for_new_and_historical_choice_runs",
@@ -9242,8 +9299,8 @@ MUTATIONS = [
     (
         "jira writes claim parts to the former key",
         "trackers/jira.py",
-        "keep_values(target, values, properties)",
-        "keep_values(IssueTarget(target.key, key, project), values, properties)",
+        "keep_values(target, values, properties, authorize=authorize)",
+        "keep_values(IssueTarget(target.key, key, project), values, properties, authorize=authorize)",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_claim_values_survive_a_step_key_reassignment_during_the_write",
@@ -9252,8 +9309,8 @@ MUTATIONS = [
     (
         "jira reads claim results from a key that can change owners",
         "trackers/jira.py",
-        'issue = target.read()\n        repaired = reopen_choice_roots(request.get("root"), project, issue, repair_only=not changed)',
-        'issue = held(key)\n        repaired = reopen_choice_roots(request.get("root"), project, issue, repair_only=not changed)',
+        "acknowledged = True\n        issue = target.read()\n        if changed and not saved(issue):",
+        "acknowledged = True\n        issue = held(key)\n        if changed and not saved(issue):",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_claim_values_survive_a_step_key_reassignment_during_the_write",
@@ -9372,8 +9429,8 @@ MUTATIONS = [
     (
         "jira certifies a closed standalone task without confirming its children",
         "trackers/jira.py",
-        'if not owner and current["status"] == "closed":\n            inactive =',
-        'if not owner and current["status"] == "closed" and current.get("run"):\n            inactive =',
+        'if not owner and current["status"] == "closed" and not pick_scope:\n            inactive =',
+        'if not owner and current["status"] == "closed" and not pick_scope and current.get("run"):\n            inactive =',
         (
             "test_jira.py",
             "JiraFormulaChoices.test_repeat_standalone_close_still_requires_its_reopened_child",
@@ -9583,8 +9640,8 @@ MUTATIONS = [
     (
         "a run certifies a different root in its inventory",
         "dotdiw",
-        'if listed_root and (\n        listed_root["id"] != top["id"]\n        or (\n            top.get("choiceOwnerIdentity")\n            and listed_root.get("choiceOwnerIdentity") != top["choiceOwnerIdentity"]\n        )\n    ):',
-        "if False:",
+        '    if listed_root and (\n        listed_root["id"] != top["id"]\n        or any(\n            top.get(field) and listed_root.get(field) != top[field]\n            for field in ("choiceOwnerIdentity", "pickIdentity")\n        )\n    ):\n',
+        "    if False:\n",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_a_scoped_inventory_cannot_substitute_another_root",
@@ -9803,8 +9860,8 @@ MUTATIONS = [
     (
         "jira closes the current occupant of a reused key",
         "trackers/jira.py",
-        'call("POST", of(target.native_id, "transitions"), {"transition": {"id": transition}})',
-        'call("POST", of(target.key, "transitions"), {"transition": {"id": transition}})',
+        'call("POST", of(target.native_id, "transitions"), body, expected_site=expected_site)',
+        'call("POST", of(target.key, "transitions"), body, expected_site=expected_site)',
         (
             "test_jira.py",
             "JiraFormulaChoices.test_close_transitions_and_confirms_the_immutable_issue_after_key_reuse",
@@ -10834,7 +10891,7 @@ MUTATIONS = [
     (
         "jira counts a hidden excluded child against the standalone destination",
         "trackers/jira.py",
-        "return choice_inactive(role, records)",
+        "return choice_inactive(role, records, bases=bases)",
         "return False",
         (
             "test_jira.py",
@@ -11124,8 +11181,8 @@ MUTATIONS = [
     (
         "jira closes a root in the wake past an open step no lookup reads",
         "trackers/jira.py",
-        '            if root["status"] == "closed" or blockers(\n                checkout,\n                project,\n                root["id"],\n                root,\n                issue,\n                True,\n                choice_run=bool(\n                    ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")\n                ),\n            ):\n',
-        '            if root["status"] == "closed" or any(fetch(blocked) is not None for blocked in blockers(\n                checkout,\n                project,\n                root["id"],\n                root,\n                issue,\n                True,\n                choice_run=bool(\n                    ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")\n                ),\n            )):\n',
+        '                if root["status"] == "closed" or blockers(\n                    checkout,\n                    project,\n                    root["id"],\n                    root,\n                    issue,\n                    True,\n                    choice_run=bool(\n                        ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")\n                    ),\n                ):\n',
+        '                if root["status"] == "closed" or any(fetch(blocked) is not None for blocked in blockers(\n                    checkout,\n                    project,\n                    root["id"],\n                    root,\n                    issue,\n                    True,\n                    choice_run=bool(\n                        ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")\n                    ),\n                )):\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_step_a_search_has_open_and_no_lookup_reads_keeps_its_root_open",
@@ -11345,8 +11402,8 @@ MUTATIONS = [
     (
         "under beads a pour's guard is given no run",
         "dotdiw",
-        '            "--metadata=" + json.dumps({BEADS_KEY: {"kind": "guard", "run": root_id}}),\n',
-        '            "--metadata=" + json.dumps({BEADS_KEY: {"kind": "guard"}}),\n',
+        '    guard_metadata["run"] = root_id\n',
+        "",
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_whole_pour_closes_its_guard_and_shows_it_nowhere",
@@ -11662,7 +11719,7 @@ MUTATIONS = [
     (
         "a pour does not mark its root whole",
         "dotdiw",
-        '        "whole": True,\n        **({"choicesInRun": True} if has_choices else {}),',
+        '        "whole": not pick_steps,\n        **({"choicesInRun": True} if has_choices else {}),',
         '        "whole": False,\n        **({"choicesInRun": True} if has_choices else {}),',
         [
             "test_dotdiw.py",
@@ -11672,8 +11729,8 @@ MUTATIONS = [
     (
         "the mark of a root whole drops its means",
         "dotdiw",
-        '                {"metadata": {BEADS_KEY: root_own}},\n                list(request.get("verifyUsing") or []),',
-        '                {"metadata": {BEADS_KEY: root_own}},\n                [],',
+        '                {"metadata": {**root_metadata, BEADS_KEY: root_own}},\n                list(request.get("verifyUsing") or []),',
+        '                {"metadata": {**root_metadata, BEADS_KEY: root_own}},\n                [],',
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_whole_pour_closes_its_guard_and_shows_it_nowhere",

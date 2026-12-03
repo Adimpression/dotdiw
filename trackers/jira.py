@@ -84,6 +84,14 @@ REPAIR_TICKET = "dotdiw.legacy-repair."
 RETIRED_VOTE = "dotdiw.retired-choice."
 WORK_BASIS = "dotdiw.choice-work-basis."
 CHOICE_MIGRATION = "dotdiw.choice-native-links."
+PICK_INVENTORY = "dotdiw.pick-inventory"
+PICK_MEMBER = "dotdiw.pick-member"
+PICK_TERMINAL_REPORT = "dotdiw.pick-terminal."
+PICK_OBSERVATION = "dotdiw.pick-observation."
+PICK_EVIDENCE_CONFIRMED = "dotdiw.pick-confirmed."
+PICK_ACTIVATION = "dotdiw.pick-activation"
+PICK_FILTER = "dotdiw.pick-filter"
+PICK_FILTER_ADMITTED = "dotdiw.pick-filter-admitted."
 
 JourneyFunction = TypeVar("JourneyFunction", bound=Callable[..., Any])
 
@@ -236,6 +244,68 @@ class UnorderedParentRead(RunChanged):
     """Two exact reads disagree and neither can supersede the other."""
 
 
+class UnverifiedPickWork(JiraError):
+    def __init__(self, issue: dict[str, Any], blocker: str, *, saved: bool = False) -> None:
+        self.issue = issue
+        self.blocker = blocker
+        self.saved = saved
+        status = issue["fields"]["status"]["name"]
+        summary = f"Jira reports {issue['key']} as {status}. Evidence for {blocker} is unverified."
+        if saved:
+            summary = f"Jira saved the transition. {summary} Restore the prior status in Jira."
+        super().__init__(
+            409, summary + " Resolve the blocker through your team's existing process."
+        )
+
+    def response(self, *, closing: bool) -> Response:
+        answer: Response = {
+            "status": "blocked" if closing else "failed",
+            "reason": "blocked" if closing else "adapter-failed" if self.saved else "unsupported",
+            "item": dict(public_record(self.issue), evidencePending=True),
+            "summary": self.text,
+            "exitCode": 1,
+        }
+        if closing:
+            answer.update(blockedBy=[self.blocker], closedIds=[])
+        return answer
+
+
+class UnconfirmedVoteRetirement(JiraError):
+    def __init__(self, issue: dict[str, Any], blocker: str, writes: set[str]) -> None:
+        self.issue = issue
+        props = issue.get("properties") or {}
+        admitted = admitted_writes(props)
+        outcomes = ", ".join(sorted({props[CHOICE_WRITE + key]["outcome"] for key in writes}))
+        state = "admitted" if writes & admitted.keys() else "staged"
+        exposure = (
+            "The admitted vote can authorize work once the hold clears."
+            if state == "admitted"
+            else "Another client can still publish the staged vote once the hold clears."
+        )
+        super().__init__(
+            409,
+            f"Jira {state} {outcomes} on {issue['key']}. "
+            f"Pick evidence for {blocker} is unverified. "
+            f"Jira did not confirm retirement. {exposure} "
+            "Have a Jira editor reopen the choice before clearing the hold.",
+        )
+
+    def response(self) -> Response:
+        return {
+            "status": "failed",
+            "reason": "adapter-failed",
+            "summary": self.text,
+            "item": dict(record(self.issue), evidencePending=True),
+            "exitCode": 1,
+        }
+
+
+class ClaimStepClosed(JiraError):
+    def __init__(self, issue: dict[str, Any]) -> None:
+        self.issue = issue
+        super().__init__(409, f"Jira reports {issue['key']} as closed.")
+
+
 def of(key: str, *more: str) -> str:
     """The path of an issue, or of what it holds, each part quoted, so that
     whatever a key handed in holds -- a space, a slash, a question mark --
@@ -268,12 +338,64 @@ def open_allocation(req: urllib.request.Request, dispatch: Callable[[], None]) -
     return urllib.request.build_opener(Plain(), Secure()).open(req, timeout=30)
 
 
-def call(method: str, path: str, body: Any = None, query: dict[str, Any] | None = None) -> Any:
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Return redirects to the caller rather than forwarding its request."""
+
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
+        return None
+
+
+JIRA_TASK_PATH = re.compile(r"/rest/api/3/task/[A-Za-z0-9_-]{1,128}\Z")
+
+
+class PropertyTask(NamedTuple):
+    """The native task receipt and the single issue property submitted to it."""
+
+    site: str
+    path: str
+    native_id: str | None = None
+    property_name: str | None = None
+
+
+def task_location(site: str, location: str) -> str:
+    """Accept only a task endpoint on the Jira site which accepted the write."""
+    try:
+        origin = urllib.parse.urlsplit(site)
+        target = urllib.parse.urlsplit(urllib.parse.urljoin(site + "/", location))
+    except ValueError as e:
+        raise JiraError(0, "Jira returned an invalid property task location") from e
+    if (
+        target.scheme != origin.scheme
+        or target.netloc != origin.netloc
+        or target.query
+        or target.fragment
+        or not JIRA_TASK_PATH.fullmatch(target.path)
+    ):
+        raise JiraError(0, "Jira did not return a property task on the configured site")
+    return target.path
+
+
+def call(
+    method: str,
+    path: str,
+    body: Any = None,
+    query: dict[str, Any] | None = None,
+    *,
+    task: Literal["submit"] | PropertyTask | None = None,
+    no_redirect: bool = False,
+    expected_site: str | None = None,
+) -> Any:
     """One request to the site, Basic auth from the config; the JSON answer."""
     cfg = config()
     if cfg is None:
         raise JiraError(0, "JIRA_SITE, JIRA_EMAIL and JIRA_API_TOKEN are not set")
     site, email, token = cfg
+    if expected_site is not None and site != expected_site:
+        raise JiraError(0, "The request belongs to a different Jira site")
+    if isinstance(task, PropertyTask) and (task.site != site or task.path != path):
+        raise JiraError(0, "The property task belongs to a different Jira site or path")
     url = site + path + ("?" + urllib.parse.urlencode(query) if query else "")
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
@@ -293,15 +415,22 @@ def call(method: str, path: str, body: Any = None, query: dict[str, Any] | None 
                     before_send = functools.partial(dispatch, prop["value"]["token"])
                     break
     try:
+        open_request: Callable[..., Any] = (
+            urllib.request.build_opener(NoRedirect()).open
+            if task or no_redirect
+            else urllib.request.urlopen
+        )
         with (
-            open_allocation(req, before_send)
-            if before_send
-            else urllib.request.urlopen(req, timeout=30)
+            open_allocation(req, before_send) if before_send else open_request(req, timeout=30)
         ) as resp:
+            if task == "submit":
+                raise JiraError(0, "Jira accepted a property write without returning its task")
             text = resp.read().decode("utf-8")
             return json.loads(text) if text.strip() else {}
     except urllib.error.HTTPError as e:
         with e:
+            if task == "submit" and e.code == 303:
+                return PropertyTask(site, task_location(site, e.headers.get("Location", "")))
             try:
                 detail = e.read(300).decode("utf-8", "replace")
             except (OSError, http.client.HTTPException):
@@ -315,6 +444,94 @@ def call(method: str, path: str, body: Any = None, query: dict[str, Any] | None 
         ValueError,
     ) as e:
         raise JiraError(0, str(e)) from e
+
+
+def property_target(native_id: str) -> int:
+    """The native decimal identity required by the bulk property API."""
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", native_id) or int(native_id) > 2**63 - 1:
+        raise ValueError("A Jira property comparison needs an exact numeric issue ID")
+    return int(native_id)
+
+
+def submit_property_comparison(
+    native_id: str,
+    name: str,
+    expected: Mapping[str, Any] | None,
+    value: Mapping[str, Any] | None = None,
+    *,
+    expression: str | None = None,
+    expected_site: str | None = None,
+) -> PropertyTask:
+    """Submit one candidate property change addressed to one native issue.
+
+    The receipt identifies a task. It does not confirm a match, compare and
+    commit isolation, or the outcome of an unrelated issue's revision.
+    """
+    ident = property_target(native_id)
+    if not name or len(name) > 255:
+        raise ValueError("A Jira property comparison needs a valid property name")
+    if (value is None) == (expression is None):
+        raise ValueError("Supply one value or Jira expression for the property comparison")
+    if expression is not None:
+        if not expression.strip():
+            raise ValueError("The Jira expression cannot be empty")
+        written: Record = {"expression": expression}
+    else:
+        if not value or len(json.dumps(value).encode()) > 32_768:
+            raise ValueError("A Jira property comparison needs a valid property value")
+        written = {"value": value}
+    filters: dict[str, Any] = {"entityIds": [ident], "hasProperty": expected is not None}
+    if expected is not None:
+        filters["currentValue"] = expected
+    path = "/rest/api/3/issue/properties/" + urllib.parse.quote(name, safe="")
+    receipt: PropertyTask = call(
+        "PUT", path, {"filter": filters, **written}, task="submit", expected_site=expected_site
+    )
+    return receipt._replace(native_id=native_id, property_name=name)
+
+
+def read_property_task(receipt: PropertyTask) -> Record:
+    """Read the exact task and preserve the site's outcome evidence for arbitration."""
+    path = receipt.path
+    if not JIRA_TASK_PATH.fullmatch(path):
+        raise ValueError("A Jira property comparison needs its validated task path")
+    found = call("GET", path, task=receipt)
+    if (
+        not isinstance(found, dict)
+        or not isinstance(found.get("id"), (int, str))
+        or isinstance(found["id"], bool)
+        or str(found.get("id")) != path.rsplit("/", 1)[1]
+        or not isinstance(found.get("status"), str)
+    ):
+        raise JiraError(0, "Jira did not return the requested property task status")
+    return found
+
+
+def property_update_count(native_id: str, result: Any) -> int:
+    """Interpret a result for a task already bound to one issue in its request."""
+    error = JiraError(409, "Jira did not confirm the exact pick report recipient")
+    if not isinstance(result, dict):
+        raise error
+    total = result.get("updatedTotal")
+    if "updatedTotal" in result and (type(total) is not int or total not in (0, 1)):
+        raise error
+    if "updatedIssues" not in result:
+        if type(total) is not int:
+            raise error
+        return total
+    recipients = result["updatedIssues"]
+    if not isinstance(recipients, list) or (
+        recipients
+        and (
+            len(recipients) != 1
+            or type(recipients[0]) not in (int, str)
+            or str(recipients[0]) != native_id
+        )
+    ):
+        raise error
+    if total is not None and total != len(recipients):
+        raise error
+    return len(recipients)
 
 
 def failed(e: JiraError, reasons: Sequence[tuple[str, int]] = ()) -> Response:
@@ -681,18 +898,26 @@ def in_writes(values: list[Any]) -> list[list[dict[str, Any]]]:
     return writes
 
 
-def keep_values(target: "IssueTarget", values: list[Any], properties: dict[str, Any]) -> None:
+def keep_values(
+    target: "IssueTarget",
+    values: list[Any],
+    properties: dict[str, Any],
+    *,
+    authorize: Callable[[], None] | None = None,
+) -> None:
     """The values written on the issue, after every write it holds
     (properties): in one property where they fit, or in as few as hold
     them, one group, so that the write is read whole or not at all."""
     writes = in_writes(values)
     group = os.urandom(8).hex() if len(writes) > 1 else None
     for n, part in enumerate(writes):
+        if authorize is not None:
+            authorize()
         name = write_name(properties)
-        properties[name] = None
         body: dict[str, Any] = {"values": part, "workBasis": True}
         if group is not None:
             body.update(group=group, part=n, of=len(writes))
+        properties[name] = body
         call("PUT", target.path("properties", name), body)
 
 
@@ -822,6 +1047,9 @@ def choice_in_records(
     """
     definition = owner.get("choice")
     if not definition or owner["id"] in evaluating:
+        return None
+    picks = getattr(every, "picks", None)
+    if picks and owner["id"] in picks.evaluating_choices:
         return None
     if cache is None:
         cache = {}
@@ -1084,6 +1312,53 @@ def choice_in_records(
     if required_bases:
         snapshot["requiredDecisions"] = required_bases
 
+    attachment_items: set[str] = set()
+    if not historical:
+        enclosing: dict[str, Any] = {}
+        if choice_blocker(owner, every, bases=enclosing, evaluating=evaluating, cache=cache):
+            complete = False
+        if enclosing:
+            snapshot["enclosingChoices"] = enclosing
+        if picks is None and owner.get("choiceOwnerIdentity"):
+            waiting, extra, attachment_items = choice_attachment_evidence(
+                owner,
+                every,
+                items.keys() | visited_members,
+                obligations.keys() | enclosing.keys(),
+                evaluating=evaluating,
+                cache=cache,
+            )
+            if waiting:
+                complete = False
+            if extra:
+                snapshot["ancestorChoices"] = extra
+
+    pick_items: set[str] = set()
+    if picks and not historical:
+        waiting, proof, pick_items = picks.choice_evidence(owner)
+        snapshot.update({name: value for name, value in proof.items() if name != "inputChoices"})
+        # Decisions already covered by the declared work or enclosing scope
+        # do not need a second signature.
+        if additional := {
+            key: value
+            for key, value in (proof.get("inputChoices") or {}).items()
+            if key not in obligations and key not in enclosing
+        }:
+            snapshot["ancestorChoices"] = {**additional, **proof.get("ancestorChoices", {})}
+        if waiting:
+            complete = False
+    if not historical and (
+        relationships := choice_relationship_history(
+            owner,
+            every,
+            items.keys() | visited_members,
+            context=pick_items | attachment_items,
+            evaluating=evaluating,
+            cache=cache,
+        )
+    ):
+        snapshot["choiceRelationships"] = relationships
+
     if owner.get("choiceEvidenceRevision"):
         snapshot["observedRevision"] = owner["choiceEvidenceRevision"]
     basis = "v2:" + digest(snapshot)
@@ -1256,7 +1531,9 @@ def choice_in_records(
         "options": list(definition["options"]),
         "needs": list(definition["needs"]),
         "chooser": definition["chooser"],
-        "prerequisiteItems": sorted(found.keys() | visited_members),
+        "prerequisiteItems": sorted(
+            (found.keys() | visited_members | pick_items | attachment_items) - {owner["id"]}
+        ),
         "prerequisitesMet": met,
         "basis": basis,
         "status": status,
@@ -1382,7 +1659,8 @@ def held_choices(choice: Any, steps: list[Any], verify_using: list[str] | None =
         if step.get("choice") and not step.get("calls"):
             raise ValueError("only a formula root or calling step holds a choice")
 
-    if not any(definition for _, definition, _ in definitions):
+    has_picks = any("pick" in step for step in steps)
+    if not has_picks and not any(definition for _, definition, _ in definitions):
         return
     every: dict[str, dict[str, Any]] = {}
     root_key = "@formula"
@@ -1406,6 +1684,7 @@ def held_choices(choice: Any, steps: list[Any], verify_using: list[str] | None =
     edges: dict[str, set[str]] = {}
     for ident, item in every.items():
         dependencies = set(item.get("needs") or [])
+        dependencies.update(item.get("pickAfter") or [])
         dependencies.update(choice_waits(item, every, sources))
         if item.get("calls"):
             dependencies.update(str(s.get("key") or s["id"]) for s in scoped.get(ident, []))
@@ -1426,11 +1705,31 @@ def held_choices(choice: Any, steps: list[Any], verify_using: list[str] | None =
             if not edges[consumer]:
                 ready.append(consumer)
     if visited != len(every):
+        if has_picks:
+            raise ValueError("a pick, call, or choice cannot wait on its own downstream work")
         raise ValueError("choice preparation or verification depends on its own outcome")
 
 
+def choice_authorization(
+    owner: Mapping[str, Any], view: RunChoice | None
+) -> tuple[str, str | None, str] | None:
+    if view is None:
+        return None
+    reopened = max(
+        (r["key"] for r in owner.get("choiceRecords") or [] if r.get("reopen")),
+        default="",
+    )
+    return view["basis"], view.get("outcome"), reopened
+
+
 def choice_blocker(
-    item: Mapping[str, Any], every: Mapping[str, Mapping[str, Any]], closing: bool = False
+    item: Mapping[str, Any],
+    every: Mapping[str, Mapping[str, Any]],
+    closing: bool = False,
+    *,
+    bases: dict[str, Any] | None = None,
+    evaluating: frozenset[str] = frozenset(),
+    cache: dict[tuple[str, bool, bool], RunChoice] | None = None,
 ) -> str | None:
     """The unresolved or nonmatching choice holding an item or its enclosing call."""
     if closing and item.get("choice"):
@@ -1444,7 +1743,9 @@ def choice_blocker(
         if at.get("whenChoice") is not None:
             owner_id = str(at.get("within") or at.get("run") or at["id"])
             owner = every.get(owner_id) or {}
-            view = choice_in_records(owner, every)
+            view = choice_in_records(owner, every, evaluating=evaluating, cache=cache)
+            if bases is not None:
+                bases[owner_id] = choice_authorization(owner, view)
             if not view or view["status"] != "filled" or view.get("outcome") != at["whenChoice"]:
                 return owner_id
         within = at.get("within")
@@ -1452,6 +1753,104 @@ def choice_blocker(
             return str(within)
         at = every.get(str(within or "")) or {}
     return None
+
+
+def choice_relationship_history(
+    owner: Mapping[str, Any],
+    every: Mapping[str, Mapping[str, Any]],
+    inputs: Iterable[str],
+    *,
+    context: Iterable[str] = (),
+    evaluating: frozenset[str],
+    cache: dict[tuple[str, bool, bool], RunChoice],
+) -> dict[str, Any]:
+    """Keep the revision of an authorizing relationship even after its last link is gone."""
+    history: dict[str, Any] = {}
+    seen: set[tuple[str, bool]] = set()
+    members: dict[str, list[str]] | None = None
+    todo = [(key, False) for key in set(context) | {owner["id"]}]
+    todo.extend((key, True) for key in inputs if key != owner["id"])
+    while todo:
+        key, required = todo.pop()
+        if (key, required) in seen or not (row := every.get(key)):
+            continue
+        seen.add((key, required))
+        revisions = (row.get("parentRevision"), row.get("dependencyRevision"))
+        if any(revisions):
+            history.setdefault(key, revisions)
+        todo.extend((row[field], False) for field in ("parent", "within", "run") if row.get(field))
+        todo.extend(
+            (name, True)
+            for name in row.get("needs") or ()
+            if not implicit_child(row, name, every.get(name) or {})
+        )
+        if row.get("whenChoice") is not None and (
+            authority_id := row.get("within") or row.get("run")
+        ):
+            authority = every.get(authority_id) or {}
+            todo.extend((name, True) for name in authority.get("choiceNeeds") or ())
+        if required:
+            todo.extend((name, True) for name in row.get("choiceNeeds") or ())
+            children = [
+                name
+                for name in row.get("nativeChildren") or ()
+                if name not in every
+                or not choice_inactive(
+                    every[name], every, check_evidence=False, evaluating=evaluating, cache=cache
+                )
+            ]
+            if children:
+                history[key] = (*revisions, sorted(children))
+                todo.extend((name, True) for name in children)
+            if child_revision := row.get("childRevision"):
+                history[key] = (*revisions, sorted(children), child_revision)
+            if any(obligation_scopes(row)):
+                if members is None:
+                    members = members_by_owner(every)
+                todo.extend(
+                    (name, True)
+                    for name in members.get(key, ())
+                    if not choice_inactive(
+                        every[name], every, check_evidence=False, evaluating=evaluating, cache=cache
+                    )
+                )
+    return history
+
+
+def choice_attachment_evidence(
+    owner: Mapping[str, Any],
+    every: Mapping[str, Mapping[str, Any]],
+    inputs: set[str],
+    signed: set[str],
+    *,
+    evaluating: frozenset[str],
+    cache: dict[tuple[str, bool, bool], RunChoice],
+) -> tuple[bool, dict[str, Any], set[str]]:
+    """Verify the choices governing native attachments in an adapter's scoped graph."""
+
+    used: set[str] = set()
+    bases: dict[str, Any] = {}
+    waiting = False
+    for row in required_evidence_inputs(
+        (every[key] for key in sorted(inputs) if key in every and key != owner["id"]),
+        every,
+        attachment_owner=owner,
+        evaluating=evaluating,
+        cache=cache,
+        exclusions=bases,
+    ):
+        key = row["id"]
+        if key == owner["id"] or key in used:
+            continue
+        used.add(key)
+        if (
+            row.get("whenChoice") is not None
+            and (row.get("within") or row.get("run")) != owner["id"]
+        ):
+            waiting |= bool(
+                choice_blocker(row, every, bases=bases, evaluating=evaluating, cache=cache)
+            )
+    return waiting, {key: value for key, value in bases.items() if key not in signed}, used
 
 
 def choice_inactive(
@@ -1462,6 +1861,7 @@ def choice_inactive(
     historical: bool = False,
     evaluating: frozenset[str] = frozenset(),
     cache: dict[tuple[str, bool, bool], RunChoice] | None = None,
+    bases: dict[str, tuple[str, str | None, str] | None] | None = None,
 ) -> bool:
     """Whether a filled choice excludes this branch from this run's completion."""
     seen: set[str] = set()
@@ -1479,6 +1879,8 @@ def choice_inactive(
                 historical=historical,
             )
             if view and view["status"] == "filled" and view.get("outcome") != at["whenChoice"]:
+                if bases is not None:
+                    bases[owner["id"]] = choice_authorization(owner, view)
                 return True
         at = every.get(str(at.get("within") or "")) or {}
     return False
@@ -1600,7 +2002,9 @@ def admitted_writes(props: Mapping[str, Any]) -> dict[str, set[tuple[str, str]]]
             continue
         suffix = name[len(CHOICE_ADMITTED) :]
         write, _, attempt = suffix.partition(".")
-        if attempt and props.get(CHOICE_CANCELLED + attempt):
+        if (attempt and props.get(CHOICE_CANCELLED + attempt)) or props.get(
+            RETIRED_VOTE + write
+        ) == {"basis": receipt.get("basis")}:
             continue
         if isinstance(receipt.get("basis"), str) and isinstance(receipt.get("outcome"), str):
             accepted.setdefault(write, set()).add((receipt["basis"], receipt["outcome"]))
@@ -1651,6 +2055,7 @@ def admission_finished(props: Mapping[str, Any], name: str, grant: Mapping[str, 
     accepted = admitted_writes(props)
     return bool(
         superseded_choice_write(props, write, vote.get("basis"), accepted)
+        or (vote and props.get(RETIRED_VOTE + write) == {"basis": vote.get("basis")})
         or props.get(CHOICE_CANCELLED + name[len(CHOICE_GRANT) :])
         or (vote and not publication_pending(vote, props, accepted))
     )
@@ -1746,6 +2151,14 @@ def admit_choice(
             every = execution_items(
                 checkout, project, scope["key"], owner=scope, evidence=raw, migrate=False
             )
+            current = raw.get(owner)
+            if current and current["id"] == target.native_id:
+                if refuse_held_pick_choice(checkout, current):
+                    return False
+                if (current.get("properties") or {}).get(RETIRED_VOTE + write) == {
+                    "basis": vote["basis"]
+                }:
+                    return False
             view = choice_in_records(every[owner], every) if owner in every else None
             if (
                 not view
@@ -1785,7 +2198,13 @@ def admit_choice(
                     os.unlink(path)
 
 
-def record(issue: dict[str, Any], *, previous: bool = False, original_work: bool = False) -> Record:
+def record(
+    issue: dict[str, Any],
+    *,
+    previous: bool = False,
+    original_work: bool = False,
+    hold_picks: bool = True,
+) -> Record:
     """An issue as the interface's record."""
     f = issue.get("fields") or {}
     labels = f.get("labels") or []
@@ -1838,6 +2257,15 @@ def record(issue: dict[str, Any], *, previous: bool = False, original_work: bool
         revision = revision.get("value")
     writes = complete_writes(issue.get("properties") or {})
     props = issue.get("properties") or {}
+    inline_picks = own.get("inlinePicks") is True
+    pick_root = PICK_INVENTORY in props or (inline_picks and not own.get("run"))
+    if pick_root and (cfg := config()) and "id" in issue:
+        scope = json.dumps([cfg[0], (f.get("project") or {}).get("key"), issue["id"]])
+        out["pickIdentity"] = hashlib.sha256(scope.encode("utf-8")).hexdigest()
+    if hold_picks and (pick_root or inline_picks or PICK_MEMBER in props):
+        out["evidencePending"] = True
+    if PICK_MEMBER in props or (inline_picks and own.get("run")):
+        out["pickGates"] = []  # The scoped run read resolves the native gate IDs.
     live_links = {str(link["id"]) for link in f.get("issuelinks") or [] if "id" in link}
     removed = sorted(
         name
@@ -1876,6 +2304,18 @@ def record(issue: dict[str, Any], *, previous: bool = False, original_work: bool
     ):
         out["evidencePending"] = True
     unrecorded = sorted(name for name in props if name.startswith(UNRECORDED_LINK))
+    if not previous and (removed or additions or unrecorded):
+        link_revision = [sorted(additions), removed, unrecorded]
+        out["dependencyRevision"] = hashlib.sha256(json.dumps(link_revision).encode()).hexdigest()
+    parent = f.get("parent") or {}
+    parent_ticket = props.get(PARENT_CURRENT)
+    if not previous and (
+        isinstance(parent_ticket, str)
+        or (parent.get("id") and not parent.get("key"))
+        or parent.get("key") not in (None, own.get("run"), own.get("within"))
+    ):
+        relation = [parent.get("id") or parent.get("key"), parent_ticket]
+        out["parentRevision"] = hashlib.sha256(json.dumps(relation).encode()).hexdigest()
     if isinstance(revision, str) or writes or removed or additions or unrecorded:
         parts: list[Any] = [revision if isinstance(revision, str) else None, writes]
         if removed:
@@ -2085,7 +2525,9 @@ def text(value: str) -> str:
     return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def search(jql: str, *, role_keys: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+def search(
+    jql: str, *, role_keys: tuple[str, ...] = (), fields: str = FIELDS
+) -> list[dict[str, Any]]:
     """Every issue the JQL names, in pages. A page that holds no list of
     issues fails the search: it says nothing of the issues it leaves out, and
     those would be taken for not there -- an open step, for one, under a root
@@ -2096,9 +2538,10 @@ def search(jql: str, *, role_keys: tuple[str, ...] = ()) -> list[dict[str, Any]]
         query = {
             "jql": jql,
             "maxResults": 100,
-            "fields": FIELDS,
-            "properties": ",".join((PROPERTY, "dotdiw.revision", LINK_HISTORY, *role_keys)),
+            "fields": fields,
         }
+        if fields == FIELDS:
+            query["properties"] = ",".join((PROPERTY, "dotdiw.revision", LINK_HISTORY, *role_keys))
         if token:
             query["nextPageToken"] = token
         page = call("GET", "/rest/api/3/search/jql", query=query)
@@ -2111,20 +2554,30 @@ def search(jql: str, *, role_keys: tuple[str, ...] = ()) -> list[dict[str, Any]]
             return out
 
 
+def full_issue_query() -> dict[str, str]:
+    query = {"fields": FIELDS, "properties": "*all"}
+    if TRACKER["info"].get("picks"):
+        query["expand"] = "changelog"
+    return query
+
+
+def normalize_issue_order(issue: dict[str, Any]) -> dict[str, Any]:
+    fields = issue.get("fields") or {}
+    if isinstance(fields.get("labels"), list):
+        fields["labels"] = sorted(set(fields["labels"]))
+    if fields.get("issuelinks"):
+        fields["issuelinks"] = sorted(
+            fields["issuelinks"],
+            key=lambda link: (str(link.get("id", "")), json.dumps(link, sort_keys=True)),
+        )
+    return issue
+
+
 def read_issue(key: str) -> dict[str, Any] | None:
     """Read Jira's full response, which may give the current key for a former key."""
     try:
-        issue: dict[str, Any] = call("GET", of(key), query={"fields": FIELDS, "properties": "*all"})
-        actual = issue.get("key")
-        fields = issue.get("fields") or {}
-        if isinstance(fields.get("labels"), list):
-            fields["labels"] = sorted(set(fields["labels"]))
-        if fields.get("issuelinks"):
-            fields["issuelinks"] = sorted(
-                fields["issuelinks"],
-                key=lambda link: (str(link.get("id", "")), json.dumps(link, sort_keys=True)),
-            )
-        return issue if isinstance(actual, str) else None
+        issue: dict[str, Any] = call("GET", of(key), query=full_issue_query())
+        return normalize_issue_order(issue) if isinstance(issue.get("key"), str) else None
     except JiraError as e:
         if e.status == 404:
             return None
@@ -3537,7 +3990,7 @@ def in_order(steps: list[Any]) -> list[Any]:
         return str(s.get("key") or s["id"])
 
     def waits(s: Any) -> list[str]:
-        return [str(n) for n in s.get("needs") or []] + (
+        return [str(n) for n in (s.get("needs") or []) + (s.get("pickAfter") or [])] + (
             [str(s["within"])] if s.get("within") else []
         )
 
@@ -3667,6 +4120,10 @@ def jira_describe(request: Request) -> Response:
             version = VERSION
     path = store(request.get("root"))
     project = project_of(request.get("root"))
+    picks = False
+    if cfg is not None and project and TRACKER["info"].get("picks"):
+        with contextlib.suppress(JiraError):
+            picks = jira_project_has_pick_types(project)
     return {
         "status": "completed",
         "summary": "Jira Cloud, through its REST API.",
@@ -3680,6 +4137,7 @@ def jira_describe(request: Request) -> Response:
             "nativeNeeds": True,
             "nests": True,
             "choices": True,
+            "picks": picks,
             "checkTarget": os.environ.get("JIRA_CHECK_PROJECT"),
             "extras": [],
             "replacesDeletedMembers": True,
@@ -4193,27 +4651,38 @@ def save_need_state(path: str, state: dict[str, Any]) -> None:
         os.fsync(lease.fileno())
 
 
-def native_prerequisite(issue: Mapping[str, Any], link: dict[str, Any]) -> dict[str, Any]:
+def native_prerequisite(
+    issue: Mapping[str, Any], link: dict[str, Any], *, expected_site: str | None = None
+) -> dict[str, Any]:
     """Identify both native ends when the issue projection omits the other ID."""
     endpoint: dict[str, Any] = link["inwardIssue"]
     if endpoint.get("id"):
         return endpoint
-    detail = call("GET", "/rest/api/3/issueLink/" + urllib.parse.quote(str(link["id"]), safe=""))
+    detail = call(
+        "GET",
+        "/rest/api/3/issueLink/" + urllib.parse.quote(str(link["id"]), safe=""),
+        no_redirect=expected_site is not None,
+        expected_site=expected_site,
+    )
     if (
         not isinstance(detail, dict)
         or str(detail.get("id")) != str(link["id"])
         or (detail.get("type") or {}).get("name") != "Blocks"
-        or (detail.get("inwardIssue") or {}).get("id") != issue["id"]
-        or not reported_holder(detail.get("outwardIssue"))
+        or (detail.get("outwardIssue") or {}).get("id") != issue["id"]
+        or not reported_holder(detail.get("inwardIssue"))
     ):
         raise JiraError(409, "Jira could not identify both endpoints of link %s." % link["id"])
-    endpoint = detail["outwardIssue"]
+    endpoint = detail["inwardIssue"]
     link["inwardIssue"] = endpoint
     return endpoint
 
 
 def blocking_link_ids(
-    issue: Mapping[str, Any], needs: str | None, native_id: str | None
+    issue: Mapping[str, Any],
+    needs: str | None,
+    native_id: str | None,
+    *,
+    expected_site: str | None = None,
 ) -> list[str]:
     """Identify the prerequisite on Jira's native link, including a renamed endpoint."""
     found = []
@@ -4222,7 +4691,7 @@ def blocking_link_ids(
         if not endpoint or (link.get("type") or {}).get("name") != "Blocks":
             continue
         if native_id:
-            if native_prerequisite(issue, link)["id"] != native_id:
+            if native_prerequisite(issue, link, expected_site=expected_site)["id"] != native_id:
                 continue
         elif needs and endpoint.get("key") != needs:
             continue
@@ -4431,6 +4900,31 @@ def proposed_need(
             settle_need(waiter, ticket, path, state)
 
 
+def pick_structural_needs(issue: Mapping[str, Any], *, include_stage: bool = True) -> Iterator[str]:
+    """Read the immutable pick edges, including gates inherited by native children."""
+    pending = [issue]
+    seen: set[str] = set()
+    while pending:
+        current = pending.pop()
+        if current["id"] in seen:
+            continue
+        seen.add(current["id"])
+        props = current.get("properties") or {}
+        member = props.get(PICK_MEMBER) or {}
+        yield from member.get("gates") or []
+        if include_stage and current is issue:
+            yield from member.get("after") or []
+        own = props.get(PROPERTY) or {}
+        parent = (current.get("fields") or {}).get("parent") or {}
+        for address in {
+            own.get("callerId") or own.get("within"),
+            parent.get("id") or parent.get("key"),
+        } - {None, ""}:
+            above = fetch(str(address))
+            if above and PICK_INVENTORY not in (above.get("properties") or {}):
+                pending.append(above)
+
+
 def reaches(
     root: str | None,
     project: str,
@@ -4596,6 +5090,7 @@ def reaches(
         if not committed:
             needs += proposed_needs(root, fetched)
         needs += choice_waits(now, ancestors, sources)
+        needs += pick_structural_needs(fetched)
         needs += [now["guard"]] if now.get("guard") else []
         children = {i["key"] for i in search("parent = %s" % text(key))} | {
             i["key"] for i in as_they_stand(root, project, [], key)
@@ -4765,8 +5260,8 @@ def linked_to(request: Request, fresh: bool) -> Response:
                         "/rest/api/3/issueLink",
                         {
                             "type": {"name": "Blocks"},
-                            "outwardIssue": {"id": prerequisite.native_id},
-                            "inwardIssue": {"id": waiter.native_id},
+                            "inwardIssue": {"id": prerequisite.native_id},
+                            "outwardIssue": {"id": waiter.native_id},
                         },
                     )
                 except JiraError as error:
@@ -4870,9 +5365,53 @@ def linked_to(request: Request, fresh: bool) -> Response:
     }
 
 
+def jira_project_has_pick_types(project: str) -> bool:
+    found = call("GET", "/rest/api/3/project/" + urllib.parse.quote(project, safe=""))
+    issue_types = found.get("issueTypes") if isinstance(found, dict) else None
+    if not isinstance(issue_types, list):
+        return False
+    types = {
+        name
+        for typ in issue_types
+        if isinstance(typ, dict)
+        and isinstance(name := typ.get("name"), str)
+        and not typ.get("subtask")
+    }
+    return {"Epic", "Task"}.issubset(types)
+
+
 @journey("journey.answer-through-the-tracker")
 def jira_pour(request: Request) -> Response:
+    if TRACKER["info"].get("picks") and any(
+        {"pick", "pickAfter", "pickOrdinal"} & step.keys() for step in request.get("steps") or []
+    ):
+        if config() is None:
+            return dict(NOT_CONFIGURED)
+        project, refused = opened(request.get("root"))
+        if refused or not project:
+            return refused or dict(NO_WORKSPACE)
+        try:
+            supported = jira_project_has_pick_types(project)
+        except JiraError as error:
+            return failed(error)
+        if not supported:
+            return pick_refusal(
+                "pick-unsupported", "%s needs Epic and Task issue types for picks." % project
+            )
+        return pour_steps(request, stage_picks=True, activate_picks=True)
+    return pour_steps(request, stage_picks=False)
+
+
+def pour_steps(request: Request, *, stage_picks: bool, activate_picks: bool = False) -> Response:
     steps = list(request.get("steps") or [])
+    has_pick_fields = any({"pick", "pickAfter", "pickOrdinal"} & s.keys() for s in steps)
+    if has_pick_fields and not stage_picks:
+        return {
+            "status": "failed",
+            "reason": "pick-unsupported",
+            "exitCode": 1,
+            "summary": "Jira cannot settle inline picks.",
+        }
     if not steps:
         return {
             "status": "failed",
@@ -4896,6 +5435,42 @@ def jira_pour(request: Request) -> Response:
             }
         seen.add(named)
         authored.add(scoped)
+    if stage_picks:
+        ref = request.get("formulaRef") or request["title"]
+        if len(request["title"]) > 255 or len("Pour of " + ref) > 255:
+            return bad_pick_pour("The run or pour guard title exceeds Jira's 255-character limit.")
+        stages: dict[str | None, set[str]] = {}
+        previous: dict[str | None, str] = {}
+        for s in steps:
+            step_key, within = str(s.get("key") or s["id"]), s.get("within")
+            if len(s["title"]) > 255:
+                return bad_pick_pour("Step %s exceeds Jira's 255-character title limit." % step_key)
+            stage = stages.setdefault(within, set())
+            if within in previous and previous[within] not in (s.get("needs") or []):
+                return bad_pick_pour("Step %s omits its preceding pick." % step_key)
+            if "pick" not in s:
+                if "pickAfter" in s or "pickOrdinal" in s:
+                    return bad_pick_pour("Only a pick can declare a stage or position.")
+                stage.add(step_key)
+                continue
+            condition = s["pick"]
+            if (
+                not isinstance(condition, str)
+                or not condition.strip()
+                or condition != s["title"]
+                or any(s.get(k) is not None for k in ("claim", "calls", "whenChoice", "choice"))
+                or not isinstance(s.get("pickAfter"), list)
+                or not all(isinstance(n, str) for n in s["pickAfter"])
+                or set(s["pickAfter"]) != stage
+                or ("pickOrdinal" in s and type(s["pickOrdinal"]) is not int)
+            ):
+                return bad_pick_pour(
+                    "Pick %s has an invalid condition or incomplete stage." % step_key
+                )
+            stage.clear()
+            previous[within] = step_key
+        if not previous:
+            return bad_pick_pour("The staged formula needs a pick.")
     try:
         ordered = in_order(steps)
     except LookupError as e:
@@ -4907,11 +5482,47 @@ def jira_pour(request: Request) -> Response:
     except ValueError as e:
         return {
             "status": "failed",
-            "reason": "bad-choice",
+            "reason": "bad-pick" if stage_picks else "bad-choice",
             "exitCode": 1,
             "summary": "%s Nothing was poured." % e,
         }
     root = request.get("root")
+    if stage_picks:
+        indexed = {(step.get("key") or step["id"]): step for step in steps}
+        scopes: dict[str | None, list[str]] = {}
+        for key, step in indexed.items():
+            scopes.setdefault(step.get("within"), []).append(key)
+        for start, step in indexed.items():
+            if not step.get("pick"):
+                continue
+            pending = [(start, True)]
+            seen_inputs: set[tuple[str, bool]] = set()
+            while pending:
+                key, required = pending.pop()
+                if (key, required) in seen_inputs or key not in indexed:
+                    continue
+                seen_inputs.add((key, required))
+                evidence = indexed[key]
+                for need in evidence.get("needs") or []:
+                    # Calling steps need their children to close. A pick
+                    # inside that call inherits only its explicit prerequisites.
+                    if required or indexed.get(need, {}).get("within") != key:
+                        pending.append((need, True))
+                pending.extend((n, True) for n in evidence.get("pickAfter") or [])
+                pending.extend((n, True) for n in evidence.get("pickGates") or [])
+                if caller := evidence.get("within"):
+                    pending.append((caller, False))
+                if required and evidence.get("calls"):
+                    pending.extend((n, True) for n in scopes.get(key, []))
+            if len({key for key, _ in seen_inputs}) + 1 > PICK_EXPRESSION_ISSUES:
+                return pick_refusal(
+                    "pick-unsupported",
+                    "Pick %s exceeds Jira's confirmation limit of %s evidence issues. "
+                    "Nothing was poured." % (start, PICK_EXPRESSION_ISSUES),
+                )
+        return pour_guarded(
+            request, steps, ordered, stage_picks=True, activate_picks=activate_picks
+        )
     if request.get("choice") or any(
         s.get("within") or s.get("calls") or s.get("whenChoice") is not None for s in steps
     ):
@@ -5029,15 +5640,29 @@ def jira_pour(request: Request) -> Response:
     }
 
 
+def bad_pick_pour(summary: str) -> Response:
+    return {"status": "failed", "reason": "bad-pick", "summary": summary, "exitCode": 1}
+
+
 def made_at_once(
-    checkout: str | None, fields: dict[str, Any], own: dict[str, Any]
+    checkout: str | None,
+    fields: dict[str, Any],
+    own: dict[str, Any],
+    *,
+    properties: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One issue made by one write: its fields and the adapter's property
     together in the create, so that what holds it -- the guard it names --
     holds it from the moment Jira has made it; its key. Jira takes no more
     than one link in a create, so a need is written after it, by itself. The create
     receipt identifies the issue by key and native ID."""
-    body: dict[str, Any] = {"fields": fields, "properties": [{"key": PROPERTY, "value": own}]}
+    body = {
+        "fields": fields,
+        "properties": [
+            {"key": name, "value": value}
+            for name, value in {PROPERTY: own, **(properties or {})}.items()
+        ],
+    }
     made: dict[str, Any] = call("POST", "/rest/api/3/issue", body)
     if not isinstance(made, dict) or not reported_holder(made):
         raise JiraError(0, "Jira did not return a complete allocation receipt.")
@@ -5070,7 +5695,14 @@ class LinkRefused(Exception):
     """A need a guarded pour asked for and did not get, in Jira's words."""
 
 
-def pour_guarded(request: Request, steps: list[Any], ordered: list[Any]) -> Response:
+def pour_guarded(
+    request: Request,
+    steps: list[Any],
+    ordered: list[Any],
+    *,
+    stage_picks: bool = False,
+    activate_picks: bool = False,
+) -> Response:
     """A pour of steps that call a formula, which Jira cannot write at once,
     held on a guard until it is whole, one write at a time:
 
@@ -5104,6 +5736,9 @@ def pour_guarded(request: Request, steps: list[Any], ordered: list[Any]) -> Resp
     root_id: str | None = None
     ids: dict[str, str] = {}
     targets: dict[str, IssueTarget] = {}
+    pick_steps = {str(s.get("key") or s["id"]) for s in steps if "pick" in s}
+    pick_members: dict[str, dict[str, Any]] = {}
+    pick_links: list[tuple[str, str]] = []
 
     def named(s: Any) -> str:
         return str(s.get("key") or s["id"])
@@ -5133,8 +5768,15 @@ def pour_guarded(request: Request, steps: list[Any], ordered: list[Any]) -> Resp
             "guard": guard,
             **({"choice": request["choice"]} if request.get("choice") else {}),
             **({"choicesInRun": True} if has_choices else {}),
+            **({"inlinePicks": True} if stage_picks else {}),
         }
-        root_receipt = made_at_once(checkout, fields, root_own)
+        pending_inventory = {"version": 1, "guard": guard_target.native_id, "picks": []}
+        root_receipt = made_at_once(
+            checkout,
+            fields,
+            root_own,
+            properties={PICK_INVENTORY: pending_inventory} if stage_picks else None,
+        )
         root_target = IssueTarget.from_issue(root_receipt, project)
         root_id = root_target.key
         root_id = root_target.read()["key"]
@@ -5169,10 +5811,30 @@ def pour_guarded(request: Request, steps: list[Any], ordered: list[Any]) -> Resp
                 caller = targets[str(s["within"])]
                 own["within"] = caller.read()["key"]
                 own["callerId"] = caller.native_id
-            created = made_at_once(checkout, task(s["title"], [], **more), own)
+            pick_member: dict[str, Any] | None = None
+            if stage_picks:
+                own["inlinePicks"] = True
+                pick_member = {
+                    "run": root_target.native_id,
+                    "gates": [
+                        targets[n].native_id for n in s.get("needs") or [] if n in pick_steps
+                    ],
+                }
+                if "pick" in s:
+                    pick_member.update(
+                        condition=s["pick"], after=[targets[n].native_id for n in s["pickAfter"]]
+                    )
+            created = made_at_once(
+                checkout,
+                task(s["title"], [], **more),
+                own,
+                properties={PICK_MEMBER: pick_member} if pick_member is not None else None,
+            )
             targets[named(s)] = IssueTarget.from_issue(created, project)
             made = str(created["key"])
             ids[named(s)] = made
+            if pick_member is not None:
+                pick_members[made] = pick_member
             if has_choices:
                 # Publish membership as each create succeeds. If publishing
                 # fails, parent search and the write journal recover this
@@ -5192,15 +5854,25 @@ def pour_guarded(request: Request, steps: list[Any], ordered: list[Any]) -> Resp
                 edge = linked_to({"root": checkout, "id": waiter, "needs": needed}, fresh=True)
                 if edge["status"] != "completed":
                     raise LinkRefused(edge["summary"])
+            if stage_picks:
+                pick_links.extend(edges)
         # Before publishing completion confirm the identity and project of every allocation.
         root_id = root_target.read()["key"]
 
+        exact: dict[str, dict[str, Any]] = {}
+
         def confirm_members() -> None:
-            if root_target.read()["key"] != root_id or guard_target.read()["key"] != guard:
+            top, guard_issue = root_target.read(), guard_target.read()
+            if top["key"] != root_id or guard_issue["key"] != guard:
                 raise JiraError(409, "The pour root or guard was renamed during completion.")
+            if stage_picks:
+                exact.update({top["key"]: top, guard_issue["key"]: guard_issue})
             for name, target in targets.items():
-                if ids[name] != target.read()["key"]:
+                current = target.read()
+                if ids[name] != current["key"]:
                     raise JiraError(409, "Step %s was renamed during the pour." % ids[name])
+                if stage_picks:
+                    exact[current["key"]] = current
 
         confirm_members()
         definitions = [(None, request.get("choice"))] + [(named(s), s.get("choice")) for s in steps]
@@ -5220,14 +5892,77 @@ def pour_guarded(request: Request, steps: list[Any], ordered: list[Any]) -> Resp
         # Store the roles relevant to checking this run on its root. A deleted
         # issue cannot tell a consumer whether it was a required calling step.
         # Separate properties keep each value bounded as the run grows.
-        roles = []
+        roles: list[dict[str, Any]] = []
         for step in steps:
             role = {k: step[k] for k in ("step", "calls", "whenChoice") if k in step}
             role["step"] = step["id"]
             if step.get("within"):
                 role["within"] = ids[step["within"]]
-            roles.append({"key": MEMBER_ROLE + ids[named(step)], "value": stored_member_role(role)})
-        if has_choices:
+            held = stored_member_role(role)
+            if stage_picks:
+                held["memberId"] = targets[named(step)].native_id
+            roles.append({"key": MEMBER_ROLE + ids[named(step)], "value": held})
+        if stage_picks:
+            assert root_id is not None and guard is not None
+            staged_root, staged_guard = root_id, guard
+            root_own.update(indexedChoiceRoles=True, choiceItems=[ids[named(s)] for s in steps])
+            pick_order = [
+                named(s)
+                for s in sorted(steps, key=lambda s: s.get("pickOrdinal", 0))
+                if "pick" in s
+            ]
+            pick_inventory = dict(
+                pending_inventory,
+                picks=[targets[key].native_id for key in pick_order],
+            )
+            # Jira requires fields or update on an issue edit. Publish properties
+            # individually while the guard still holds the staged inventory.
+            for role in roles:
+                call("PUT", root_target.path("properties", role["key"]), role["value"])
+            call("PUT", root_target.path("properties", PROPERTY), root_own)
+            call("PUT", root_target.path("properties", PICK_INVENTORY), pick_inventory)
+
+            def verify_pick_pour(*, confirm_guard_receipt: bool = True) -> None:
+                confirm_members()
+                root_properties = exact[staged_root].get("properties") or {}
+                if (
+                    root_properties.get(PROPERTY) != root_own
+                    or root_properties.get(PICK_INVENTORY) != pick_inventory
+                    or any(root_properties.get(role["key"]) != role["value"] for role in roles)
+                ):
+                    raise IncompleteRun(staged_root, "the staged pick inventory")
+                for key, expected in pick_members.items():
+                    member_properties = exact[key].get("properties") or {}
+                    if (member_properties.get(PROPERTY) or {}).get(
+                        "inlinePicks"
+                    ) is not True or member_properties.get(PICK_MEMBER) != expected:
+                        raise IncompleteRun(staged_root, key)
+                by_native = {row["id"]: row for row in exact.values()}
+                for waiter, needed in pick_links:
+                    if not blocking_link_ids(by_native[waiter], None, needed):
+                        raise IncompleteRun(staged_root, by_native[waiter]["key"])
+                top = record(exact[staged_root])
+                members = [record(exact[key]) for key in [staged_guard, *ids.values()]]
+                read_held_pick_inventory(
+                    exact[staged_root],
+                    exact,
+                    top,
+                    members,
+                    confirm_guard_receipt=confirm_guard_receipt,
+                )
+
+            verify_pick_pour()
+            if not activate_picks:
+                return {
+                    "status": "blocked",
+                    "exitCode": 1,
+                    "rootId": root_id,
+                    "guardId": guard,
+                    "stepIds": [ids[named(s)] for s in steps],
+                    "summary": "Staged %d steps under %s. Work is held on %s."
+                    % (len(ids), root_id, guard),
+                }
+        if not stage_picks and has_choices:
             if roles:
                 call("PUT", root_target.path(), {"properties": roles})
             root_own["indexedChoiceRoles"] = True
@@ -5240,7 +5975,7 @@ def pour_guarded(request: Request, steps: list[Any], ordered: list[Any]) -> Resp
         # The root marked whole: so a guard Jira no longer holds -- deleted,
         # as old done issues are, once it closed -- holds nothing of the run.
         wrote(checkout, root_id)
-        if roles and not has_choices:
+        if roles and not has_choices and not stage_picks:
             # Preserve the guard's write boundary for ordinary nested pours.
             # Call membership and the complete root become visible together.
             call(
@@ -5252,11 +5987,29 @@ def pour_guarded(request: Request, steps: list[Any], ordered: list[Any]) -> Resp
             call("PUT", root_target.path("properties", PROPERTY), root_own)
         # Closed by the transition alone: a reason is a comment, a write of
         # its own, which could fail once the guard was closed.
+        confirm = verify_pick_pour if stage_picks else confirm_members
         if not close_one(
-            guard_target, None, ObservedParents(checkout), before_transition=confirm_members
+            guard_target,
+            None,
+            ObservedParents(checkout),
+            before_transition=confirm,
         ):
             raise JiraError(0, "the guard %s has no transition to done" % guard)
-        confirm_members()
+        if stage_picks:
+            # Jira can accept the transition without applying its properties.
+            # The run remains held until the observed Done has its own receipt.
+            verify_pick_pour(confirm_guard_receipt=False)
+            activation = pick_guard_receipt(exact[staged_root], exact[staged_guard])
+            if activation is None:
+                raise IncompleteRun(staged_root, "its closed pick pour guard")
+            call(
+                "PUT",
+                guard_target.path("properties", PICK_ACTIVATION),
+                activation,
+            )
+        confirm()
+        if stage_picks and not pick_guard_released(exact[root_id], exact[guard]):
+            raise IncompleteRun(root_id, "its released pick pour guard")
     except (JiraError, LinkRefused) as e:
         said = failed(e)["summary"] if isinstance(e, JiraError) else str(e)
         root_id = root_target.receipt_id() if root_id else None
@@ -5659,6 +6412,12 @@ def choice_write_waits(
     checkout: str | None,
     reopening: bool,
 ) -> bool:
+    if isinstance(every, PickChoiceRecords):
+        item = every[owner]
+        if every.picks.owner(item).get("filteredBy") or (
+            not reopening and every.picks.choice_waiting(item)
+        ):
+            return True
     if not reopening and (view.get("evidencePending") or pending_propagations(raw[owner])):
         return True
     if not reopening and any(
@@ -6498,6 +7257,7 @@ def choice_issues(
     for_ready: bool = False,
     require_members: bool = False,
     additional: frozenset[str] = frozenset(),
+    authorizers: frozenset[str] = frozenset(),
 ) -> dict[str, dict[str, Any]]:
     """Read choice runs by their recorded membership, across search-index lag."""
     if run:
@@ -6556,7 +7316,13 @@ def choice_issues(
             continue
         for key in own.get("choiceItems") or []:
             role = (issue.get("properties") or {}).get(MEMBER_ROLE + key)
-            member = listed_issue(key, project, visible_only=True, observations=observations)
+            native = role.get("memberId") if isinstance(role, dict) else None
+            member = listed_issue(
+                native or key,
+                None if native else project,
+                visible_only=True,
+                observations=observations,
+            )
             if member is None or not verified_run(member, issue["key"], role, issue):
                 if require_members and run == issue["key"]:
                     raise IncompleteRun(issue["key"], key)
@@ -6573,6 +7339,8 @@ def choice_issues(
                 continue
             inventory.verified_runs[member["key"]] = issue["key"]
             raw[member["key"]] = member
+            if native:
+                inventory.native_child_ids[member["key"]] = native
             remember_member_role(issue, key, (member.get("properties") or {}).get(PROPERTY) or {})
         for key, role in inventory.added(issue).items():
             native = (role or {}).get("memberId")
@@ -6627,6 +7395,7 @@ def choice_issues(
         + ([item["guard"]] if item.get("guard") else [])
     ]
     todo.extend((key, True) for key in additional)
+    todo.extend((key, False) for key in authorizers)
     if run and run in raw:
         top_record = record(raw[run])
         # A close can scope this lookup to a single nested step. Its enclosing
@@ -6897,6 +7666,11 @@ def choice_evidence_records(
     verified_runs: Mapping[str, str],
 ) -> dict[str, Record]:
     records = {key: record(issue) for key, issue in issues.items()}
+    by_native_id = {issue["id"]: key for key, issue in issues.items()}
+    for key, issue in issues.items():
+        parent = issue["fields"].get("parent") or {}
+        if not parent.get("key") and (confirmed := by_native_id.get(parent.get("id"))):
+            records[key]["parent"] = confirmed
     for key, owner in verified_runs.items():
         if key in records:
             records[key]["run"] = owner
@@ -6907,14 +7681,126 @@ def choice_evidence_records(
     return records
 
 
+def choice_attachment_sources(
+    issues: dict[str, dict[str, Any]],
+    graph: dict[str, Record],
+    missing: dict[str, list[Record]],
+    additional: set[str],
+) -> tuple[set[str], set[str], set[str]]:
+    """Read attachments and their prerequisites by native ID before signing their history."""
+    decisions = [i for i in graph.values() if i.get("choice")]
+    if not decisions:
+        return set(), set(), set()
+    named = choice_sources(graph) if any(extra_choice_sources(i) for i in decisions) else {}
+    inputs = {
+        n
+        for owner in decisions
+        for n in [*(owner.get("choiceNeeds") or ()), *named.get(owner["id"], ())]
+    }
+    todo = [
+        *(owner["id"] for owner in decisions),
+        *additional,
+        *(
+            i["id"]
+            for i in required_evidence_inputs((graph[key] for key in inputs if key in graph), graph)
+        ),
+    ]
+    native = {issues[key]["id"]: issues[key] for key in todo if key in issues}
+    seen: set[str] = set()
+    exact: dict[str, dict[str, Any] | None] = {}
+    owners: dict[str, dict[str, Any] | None] = {}
+    related: set[str] = set()
+    required: set[str] = set()
+    authorizers: set[str] = set()
+
+    def read(address: str) -> dict[str, Any] | None:
+        if address not in exact:
+            exact[address] = native.get(address) or listed_issue(address, None, visible_only=True)
+        return exact[address]
+
+    def reach(key: str, row: dict[str, Any] | None, expected: str) -> str | None:
+        if not row or row["key"] != expected:
+            missing.setdefault(key, []).append({"id": expected})
+            return None
+        name = str(row["key"])
+        if name in issues and issues[name]["id"] != row["id"]:
+            raise RunChanged(name)
+        issues[name] = row
+        related.add(name)
+        todo.append(name)
+        return name
+
+    while todo:
+        key = todo.pop()
+        if key in seen or key not in issues:
+            continue
+        seen.add(key)
+        issue = issues[key]
+        own = (issue.get("properties") or {}).get(PROPERTY) or {}
+        run_key = (graph.get(key) or {}).get("run") or own.get("run")
+        owner = issues.get(run_key) if run_key else None
+        if owner:
+            owner = verified_run(issue, owner=owner)
+        if run_key and owner is None:
+            try:
+                owner = verified_run(issue, owners=owners)
+            except JiraError as error:
+                if error.status not in (403, 404):
+                    raise
+            reach(key, owner, owner["key"] if owner else str(run_key))
+        if owner:
+            todo.append(owner["key"])
+        caller = None
+        if within := own.get("within"):
+            caller_id = stored_caller_id(issue, owner)
+            caller = issues.get(within)
+            if not caller or (caller_id and caller["id"] != caller_id):
+                caller = read(str(caller_id or within))
+            if (
+                caller
+                and owner
+                and (not caller_id or caller["id"] == caller_id)
+                and verified_run(caller, owner=owner)
+                and (caller_id or blocking_link_ids(caller, None, issue["id"]))
+            ):
+                reach(key, caller, caller["key"])
+            else:
+                missing.setdefault(key, []).append({"id": within})
+                caller = None
+        if own.get("whenChoice") is not None and (authority := caller or owner):
+            if authority["key"] not in graph:
+                authorizers.add(authority["key"])
+        parent = issue["fields"].get("parent") or {}
+        native_parent = parent.get("id")
+        if (address := str(native_parent or parent.get("key") or "")) and not any(
+            row and row["id" if native_parent else "key"] == address for row in (owner, caller)
+        ):
+            above = read(address)
+            reach(
+                key,
+                above if not native_parent or (above and above["id"] == address) else None,
+                str(parent.get("key") or (above or {}).get("key") or address),
+            )
+        for label, prerequisite in pick_prerequisite_rows(
+            issue, owner, bool(own.get("calls")), read
+        ):
+            if needed := reach(key, prerequisite, label):
+                required.add(needed)
+    return related, required, authorizers
+
+
 OBSERVATION = "dotdiw.choice-observation."
+PICK_CHILD_OBSERVATION = "dotdiw.pick-child-observation."
+PICK_KNOWN_CHILD = "dotdiw.pick-known-child."
 
 
-def observed_bases(props: Mapping[str, Any]) -> list[tuple[int, str, str]]:
+def observed_bases(
+    props: Mapping[str, Any], prefix: str = OBSERVATION
+) -> list[tuple[int, str, str]]:
     events = []
     for name in props:
-        if name.startswith(OBSERVATION):
-            parts = name[len(OBSERVATION) :].split(".")
+        if name.startswith(prefix):
+            parts = name[len(prefix) :].split(".")
             if (
                 len(parts) == 3
                 and parts[0].isdigit()
@@ -6953,22 +7839,32 @@ def observation_view(owner: Record, graph: Mapping[str, Record]) -> RunChoice | 
 
 
 def remember_observation(
-    issue: dict[str, Any], basis: str | None = None, *, preserve_vote: bool = False
+    issue: dict[str, Any],
+    basis: str | None = None,
+    *,
+    preserve_vote: bool = False,
+    pick_children: bool = False,
 ) -> None:
-    """Append observed changes to a choice's evidence. Concurrent readers of
+    """Append observed changes to required evidence. Concurrent readers of
     the same change produce the same event. Different branches remain visible."""
-    props = issue["properties"]
+    props = issue.setdefault("properties", {})
     site = (config() or ("",))[0]
-    owner = hashlib.sha256(json.dumps([site, issue["key"]]).encode()).hexdigest()
-    directory = os.path.expanduser("~/.dotdiw/trackers/jira-choice-observations/" + owner)
+    owner = hashlib.sha256(
+        json.dumps([site, issue["id"] if pick_children else issue["key"]]).encode()
+    ).hexdigest()
+    family = "pick-child" if pick_children else "choice"
+    prefix = PICK_CHILD_OBSERVATION if pick_children else OBSERVATION
+    directory = os.path.expanduser("~/.dotdiw/trackers/jira-%s-observations/%s" % (family, owner))
     try:
         local = os.listdir(directory) if os.path.isdir(directory) else []
-        names = {name for name in local if name.startswith(OBSERVATION)}
-        events = observed_bases(dict.fromkeys(props.keys() | names))
+        names = {name for name in local if name.startswith(prefix)}
+        events = observed_bases(dict.fromkeys(props.keys() | names), prefix)
         if basis is not None:
             raw = basis.removeprefix("v2:")
             depth = max((e[0] for e in events), default=0)
             heads = sorted(e for e in events if e[0] == depth)
+            if pick_children and not events and raw == hashlib.sha256(b"[]").hexdigest():
+                return  # The unobserved empty set needs no tracker write.
             if len(heads) != 1 or heads[0][1] != raw:
                 token = hashlib.sha256(json.dumps([heads, raw]).encode()).hexdigest()
                 # Older writers stopped observing after the first vote. A vote
@@ -6976,12 +7872,13 @@ def remember_observation(
                 # its existing revision. This applies only at the transition.
                 baseline = preserve_vote and all("-" not in e[2] for e in events)
                 kind = "base" if baseline else "v2"
-                names.add("%s%d.%s.%s-%s" % (OBSERVATION, depth + 1, raw, kind, token))
+                names.add("%s%d.%s.%s-%s" % (prefix, depth + 1, raw, kind, token))
         for name in sorted(names):
             path = os.path.join(directory, name)
             if name not in props or name in local:
                 try:
-                    call("PUT", of(issue["key"], "properties", name), {"observed": True})
+                    address = issue["id"] if pick_children else issue["key"]
+                    call("PUT", of(address, "properties", name), {"observed": True})
                 except JiraError as error:
                     os.makedirs(directory, exist_ok=True)
                     with open(path, "ab") as marker:
@@ -7009,7 +7906,9 @@ def work_edited_since_upgrade(issue: dict[str, Any]) -> bool:
     )
 
 
-def remember_retired_votes(issue: dict[str, Any], newly_stale: set[str] | None = None) -> bool:
+def remember_retired_votes(
+    issue: dict[str, Any], newly_stale: set[str] | None = None, *, retain_locally: bool = True
+) -> bool:
     """Replay a withdrawal for its exact native vote, including after read-only access."""
     props = issue.get("properties") or {}
     site = (config() or ("",))[0].rstrip("/")
@@ -7034,14 +7933,16 @@ def remember_retired_votes(issue: dict[str, Any], newly_stale: set[str] | None =
         try:
             if props.get(prop) != receipt:
                 try:
-                    call("PUT", of(issue["key"], "properties", prop), receipt)
+                    call("PUT", of(issue["id"], "properties", prop), receipt)
                 except JiraError as error:
-                    os.makedirs(directory, exist_ok=True)
-                    with open(path, "ab") as marker:
-                        os.fsync(marker.fileno())
+                    if retain_locally:
+                        os.makedirs(directory, exist_ok=True)
+                        with open(path, "ab") as marker:
+                            os.fsync(marker.fileno())
+                        if error.status in (400, 403, 404):
+                            props[prop] = receipt
                     if error.status not in (400, 403, 404):
                         raise
-                    props[prop] = receipt
                     published = False
                     continue
                 props[prop] = receipt
@@ -7054,6 +7955,55 @@ def remember_retired_votes(issue: dict[str, Any], newly_stale: set[str] | None =
     return published
 
 
+def refuse_held_pick_choice(
+    checkout: str | None, issue: dict[str, Any], confirming: set[str] | None = None
+) -> str | None:
+    """Retire stages not yet confirmed to their caller when a pick holds selection."""
+    if TRACKER["info"].get("picks"):
+        return None
+    blocker = unsupported_pick_need(issue, checkout=checkout, choosing=True)
+    if blocker is None:
+        return None
+    props = issue.get("properties") or {}
+    admitted = admitted_writes(props)
+    rejected = {
+        vote["key"]
+        for name, vote in props.items()
+        if name.startswith(CHOICE_WRITE)
+        and isinstance(vote, dict)
+        and vote.get("key") == name[len(CHOICE_WRITE) :]
+        and isinstance(vote.get("basis"), str)
+        and isinstance(vote.get("outcome"), str)
+        and (
+            vote.get("pending")
+            or publication_pending(vote, props, admitted)
+            or vote["key"] in (confirming or ())
+        )
+    }
+    if rejected:
+        expected = {key: {"basis": props[CHOICE_WRITE + key]["basis"]} for key in rejected}
+        try:
+            remember_retired_votes(issue, rejected, retain_locally=False)
+        except JiraError as error:
+            latest = None
+            with contextlib.suppress(JiraError):
+                latest = read_issue(issue["id"])
+            if not latest or latest["id"] != issue["id"]:
+                raise UnconfirmedVoteRetirement(issue, blocker, rejected) from error
+            issue.update(latest)
+        current = issue.get("properties") or {}
+        remaining = {
+            key
+            for key, receipt in expected.items()
+            if current.get(RETIRED_VOTE + key) != receipt
+            and isinstance(current.get(CHOICE_WRITE + key), dict)
+            and isinstance(current[CHOICE_WRITE + key].get("outcome"), str)
+        }
+        if remaining:
+            raise UnconfirmedVoteRetirement(issue, blocker, remaining)
+    return UnverifiedPickWork(issue, blocker).text
+
+
 def confirm_run_members(
     run: str, issues: Iterable[dict[str, Any]], native_child_ids: Mapping[str, str]
 ) -> None:
@@ -7063,7 +8013,7 @@ def confirm_run_members(
         current = listed_issue(native_child_ids.get(key, key), None, visible_only=True)
         if current is None or any(
             current.get(field) != issue.get(field)
-            for field in ("id", "key", "fields", "properties")
+            for field in ("id", "key", "fields", "properties", "changelog")
         ):
             raise RunChanged(run)
 
@@ -7159,6 +8109,8 @@ class NativeChildChoices:
         child: str,
         run: str | None,
         observations: ObservedParents,
+        *,
+        bases: dict[str, tuple[str, str | None, str] | None] | None = None,
     ) -> bool:
         owner_id = None
         if move:
@@ -7177,7 +8129,7 @@ class NativeChildChoices:
             native_id != owner_id or (move.role is not None and member_role(role) != move.role)
         ):
             return False
-        return choice_inactive(role, records)
+        return choice_inactive(role, records, bases=bases)
 
 
 def parent_receipts(issue: Mapping[str, Any]) -> Iterator[ChildMoveReceipt]:
@@ -7243,7 +8195,7 @@ def member_parent(key: str) -> dict[str, Any] | None:
         if error.status in (403, 404):
             return None
         raise
-    return issue
+    return exact_parent_fields(issue)
 
 
 def parent_projection(key: str) -> dict[str, Any] | None:
@@ -7268,6 +8220,13 @@ def projected_parent(issue: Any) -> tuple[str, str | None]:
     return issue["key"], parent["key"] if parent is not None else None
 
 
+def exact_parent_fields(issue: dict[str, Any]) -> dict[str, Any]:
+    """Jira omits fields on a successful parent-only read of an unparented issue."""
+    if isinstance(issue, dict) and "fields" not in issue and reported_holder(issue):
+        return dict(issue, fields={})
+    return issue
+
+
 def bulk_parents(batch: list[str], observations: ObservedParents) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     try:
@@ -7283,6 +8242,7 @@ def bulk_parents(batch: list[str], observations: ObservedParents) -> dict[str, d
         if not isinstance(response, dict) or not isinstance(response.get("issues"), list):
             raise JiraError(200, "Jira did not return the requested parent fields.")
         for row in response["issues"]:
+            row = exact_parent_fields(row)
             key, _ = projected_parent(row)
             observations.observe_identity(None, row, None)
             if key in found and found[key] != row:
@@ -7377,7 +8337,7 @@ def native_completion_children(
     inventory: RunMembership | None = None,
     unknown_scopes: dict[str, str] | None = None,
     unverified_parents: set[str] | None = None,
-    excluded_children: set[tuple[str, str]] | None = None,
+    excluded_children: dict[tuple[str, str], dict[str, Any]] | None = None,
 ) -> dict[str, list[str]]:
     """Collect extra native children by exact parent. Search and recent writes discover keys."""
     if not parents:
@@ -7506,11 +8466,14 @@ def native_completion_children(
                             receipts = [
                                 move for dest, move in moves.get(requested, ()) if dest == parent
                             ]
+                            bases: dict[str, Any] = {}
                             if receipts and all(
-                                choices.excluded_receipt(move, key, move.run, observations)
+                                choices.excluded_receipt(
+                                    move, key, move.run, observations, bases=bases
+                                )
                                 for move in receipts
                             ):
-                                excluded_children.add((parent, key))
+                                excluded_children[parent, key] = bases
                     continue
                 current = record(issue)
                 parent = observed_parent
@@ -7548,6 +8511,39 @@ def native_completion_children(
     return scoped
 
 
+def required_native_children(
+    checkout: str | None, parents: Mapping[str, Mapping[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    """Resolve the native sign-offs required to certify an ordinary parent."""
+    issues = {parent["key"]: dict(parent) for parent in parents.values()}
+    unverified: set[str] = set()
+    excluded: dict[tuple[str, str], dict[str, Any]] = {}
+    children = native_completion_children(
+        checkout,
+        set(issues),
+        issues,
+        descendants=False,
+        unverified_parents=unverified,
+        excluded_children=excluded,
+    )
+    if unverified:
+        raise IncompleteRun(sorted(unverified)[0], "its native children")
+    choices = NativeChildChoices(checkout)
+    required: dict[str, list[dict[str, Any]]] = {native: [] for native in parents}
+    for native, parent in parents.items():
+        key = parent["key"]
+        for child in children.get(key, ()):
+            if (key, child) in excluded:
+                continue
+            if child not in issues:
+                raise IncompleteRun(key, child)
+            issue = issues[child]
+            item = record(issue)
+            if not choice_ancestors(item) or not choices.excluded_member(issue, item):
+                required[native].append(issue)
+    return required
+
+
 def execution_items(
     checkout: str | None,
     project: str,
@@ -7561,28 +8557,47 @@ def execution_items(
 ) -> dict[str, Record]:
     """Recollect once when a native edit crosses a choice, ready or close decision."""
 
+    if owner is not None and PICK_INVENTORY in (owner.get("properties") or {}):
+        picked = pick_run_read(checkout, project, owner["id"])
+        if picked is not None:
+            if evidence is not None:
+                evidence.update(picked.issues)
+            return PickChoiceRecords(picked.graph)
     owner_id = owner["id"] if owner else None
     foreign_owner = bool(owner and owner["fields"]["project"]["key"] != project)
 
+    raw = evidence if evidence is not None else {}
+
     def collect() -> dict[str, Record]:
-        return choice_items(
+        records = choice_items(
             checkout,
             project,
             run,
             owner_id=owner_id,
             migrate=migrate and not foreign_owner,
             observe=True,
-            evidence=evidence,
+            evidence=raw,
             incomplete=incomplete,
             unavailable=unavailable,
             confirm=True,
         )
+        if not TRACKER["info"].get("picks"):
+            return records
+        candidates = [
+            key
+            for key, item in records.items()
+            if (
+                (key == run or item.get("run") == run)
+                if run is not None
+                else item["status"] == "open" and item["kind"] != "guard"
+            )
+        ]
+        return pick_context(checkout, records, raw, candidates)
 
     try:
         return collect()
     except RunChanged:
-        if evidence is not None:
-            evidence.clear()
+        raw.clear()
         return collect()
 
 
@@ -7606,6 +8621,7 @@ def choice_items(
         inactive_edges: dict[str, set[str]] = {}
         inventory = RunMembership(checkout, run if require_members and confirm else None)
         additional: set[str] = set()
+        authorizers: set[str] = set()
         while True:
             observations = ObservedParents(checkout) if require_members else None
             if observations is not None:
@@ -7627,8 +8643,14 @@ def choice_items(
                     for_ready=confirm and run is None,
                     require_members=require_members,
                     additional=frozenset(additional),
+                    authorizers=frozenset(authorizers),
                 )
             graph = choice_evidence_records(issues, inactive_edges, inventory.verified_runs)
+            attachments, attached_needs, attached_authorizers = choice_attachment_sources(
+                issues, graph, missing, additional
+            )
+            if attachments:
+                graph = choice_evidence_records(issues, inactive_edges, inventory.verified_runs)
             if (
                 repair_only
                 and run is not None
@@ -7662,7 +8684,7 @@ def choice_items(
                     )
                 )
             )
-            parents = {
+            parents = attached_needs | {
                 str(item["id"])
                 for item in required_evidence_inputs(candidates_for_completion, graph, cache=cache)
                 if item.get("kind") != "guard"
@@ -7675,7 +8697,7 @@ def choice_items(
             ) - parents
             unverified_parents: set[str] = set()
             unknown_scopes: dict[str, str] = {}
-            excluded_children: set[tuple[str, str]] = set()
+            excluded_children: dict[tuple[str, str], dict[str, Any]] = {}
             observed_children = native_completion_children(
                 checkout,
                 parents,
@@ -7697,9 +8719,17 @@ def choice_items(
                 for key in children
                 if key not in additional and key in issues and ready_evidence(record(issues[key]))
             }
-            if not more:
+            more.update(
+                key
+                for key in attached_needs - additional
+                if any(obligation_scopes(graph[key]))
+                or graph[key].get("run")
+                or graph[key].get("within")
+            )
+            if not more and not (attached_authorizers - authorizers):
                 break
             additional.update(more)
+            authorizers.update(attached_authorizers)
             missing.clear()
             inactive_edges.clear()
         if confirm and run:
@@ -7723,7 +8753,9 @@ def choice_items(
                     and issues[item["id"]]["fields"]["project"]["key"] == project
                 )
             )
-            inputs = {item["id"] for item in required_evidence_inputs(candidates, graph)}
+            inputs = attachments | {
+                item["id"] for item in required_evidence_inputs(candidates, graph)
+            }
             confirm_run_members(
                 project, (issues[key] for key in sorted(inputs)), inventory.native_child_ids
             )
@@ -7731,7 +8763,7 @@ def choice_items(
         if confirm:
             confirmed_unverified: set[str] = set()
             confirmed_unknown: dict[str, str] = {}
-            confirmed_exclusions: set[tuple[str, str]] = set()
+            confirmed_exclusions: dict[tuple[str, str], dict[str, Any]] = {}
             again = native_completion_children(
                 checkout,
                 parents,
@@ -7783,15 +8815,16 @@ def choice_items(
         if unavailable is not None:
             unavailable.clear()
             unavailable.update((role["id"], role) for roles in missing.values() for role in roles)
-        inactive_missing: set[str] = set()
+        inactive_missing: dict[str, dict[str, Any]] = {}
         for key, roles in missing.items():
             if key not in records:
                 continue
             required = []
             for role in roles:
-                if choice_inactive(role, records, check_evidence=False):
+                bases: dict[str, Any] = {}
+                if choice_inactive(role, records, bases=bases):
                     if role["id"] not in records:
-                        inactive_missing.add(role["id"])
+                        inactive_missing[role["id"]] = bases
                     if role.get("within") == key and role["id"] in records[key].get("needs", []):
                         skipped = set(records[key].get("inactiveCallNeeds", []))
                         records[key]["inactiveCallNeeds"] = sorted(skipped | {role["id"]})
@@ -7846,11 +8879,18 @@ def choice_items(
         if inactive_missing or excluded_children:
             for parent, children in native.items():
                 if parent in records:
-                    records[parent]["nativeChildren"] = [
-                        k
+                    proofs = {
+                        k: excluded_children.get((parent, k), inactive_missing.get(k))
                         for k in children
-                        if k not in inactive_missing and (parent, k) not in excluded_children
-                    ]
+                        if k in inactive_missing or (parent, k) in excluded_children
+                    }
+                    if proofs:
+                        # Hidden children certify absence through their owners,
+                        # including reopenings that leave the same branch chosen.
+                        records[parent]["childRevision"] = hashlib.sha256(
+                            json.dumps(proofs, sort_keys=True, separators=(",", ":")).encode()
+                        ).hexdigest()
+                    records[parent]["nativeChildren"] = [k for k in children if k not in proofs]
         if require_members and run:
             for parent in siblings.intersection(observed_children):
                 if parent in records and records[parent].get("run") == run:
@@ -8365,6 +9405,13 @@ def reopen_choice_roots(
                 )
             )
             evidence.update(run_evidence)
+        if TRACKER["info"].get("picks"):
+            every = pick_context(
+                checkout,
+                every,
+                evidence,
+                [key for key, owner in every.items() if owner.get("choice")],
+            )
         if migrating:
             changed_by_repair: set[str] = set()
             for key, owner in every.items():
@@ -8516,46 +9563,79 @@ def required_evidence_inputs(
     every: Mapping[str, Mapping[str, Any]],
     *,
     cache: dict[tuple[str, bool, bool], RunChoice] | None = None,
+    attachment_owner: Mapping[str, Any] | None = None,
+    evaluating: frozenset[str] = frozenset(),
+    exclusions: dict[str, tuple[str, str | None, str] | None] | None = None,
 ) -> Iterator[Mapping[str, Any]]:
     """Follow the inputs of required work and of the choices authorizing it."""
     if cache is None:
         cache = {}
     todo = [(item, True) for item in items]
+    if attachment_owner is not None:
+        todo.append((attachment_owner, False))
     seen: set[tuple[str, bool]] = set()
     sources: dict[str, list[str]] | None = None
     calls: dict[str, list[str]] | None = None
+
+    def inactive(item: Mapping[str, Any]) -> bool:
+        # Signing an exclusion requires the decision that authorizes it.
+        return choice_inactive(
+            item,
+            every,
+            check_evidence=exclusions is not None,
+            evaluating=evaluating,
+            cache=cache,
+            bases=exclusions,
+        )
+
     while todo:
         current, required = todo.pop()
         key = str(current["id"])
+        if attachment_owner is not None and key == attachment_owner["id"]:
+            required = False
         if (key, required) in seen:
             continue
         seen.add((key, required))
         yield current
-        inputs = list(current.get("choiceNeeds") or [])
-        if current.get("choice") and any("{{" in line for line in current.get("verifyUsing") or []):
+        checked_work = required or attachment_owner is None
+        inputs = list(current.get("choiceNeeds") or []) if checked_work else []
+        inputs.extend(current.get("pickGates") or [])
+        if (
+            checked_work
+            and current.get("choice")
+            and any("{{" in line for line in current.get("verifyUsing") or [])
+        ):
             if sources is None:
                 sources = choice_sources(every)
             inputs.extend(sources.get(key, ()))
+        if not required and attachment_owner is not None:
+            # An attachment inherits explicit prerequisites at every level.
+            # The ancestor's other children remain outside the required work.
+            inputs.extend(
+                n
+                for n in applicable_needs(current)
+                if not implicit_child(current, n, every.get(n) or {})
+            )
         if required:
+            inputs.extend(
+                n for n in (current.get("pickAfter") or []) if not inactive(every.get(n) or {})
+            )
             for n in applicable_needs(current):
                 child = every.get(n)
-                if (
-                    child
-                    and implicit_child(current, n, child)
-                    and choice_inactive(child, every, check_evidence=False, cache=cache)
-                ):
+                if child and implicit_child(current, n, child) and inactive(child):
                     continue
                 inputs.append(n)
             if current.get("kind") == "root" or current.get("ownsRun"):
                 if calls is None:
                     calls = members_by_owner(every)
-                inputs.extend(
-                    n
-                    for n in calls.get(key, ())
-                    if not choice_inactive(every[n], every, check_evidence=False, cache=cache)
-                )
+                inputs.extend(n for n in calls.get(key, ()) if not inactive(every[n]))
         todo.extend((every[n], True) for n in inputs if n in every)
-        todo.extend((every[n], False) for n in choice_ancestors(current) if n in every)
+        ancestors = (
+            choice_ancestors(current)
+            if attachment_owner is None
+            else (current.get(field) for field in ("run", "within", "parent"))
+        )
+        todo.extend((every[n], False) for n in ancestors if isinstance(n, str) and n in every)
 
 
 def closing_choice_blocker(
@@ -8565,8 +9645,34 @@ def closing_choice_blocker(
     calls: Mapping[str, list[str]] | None = None,
     check_edges: bool = False,
     ready: bool = False,
+    picks: Any = None,
+    working: bool = False,
 ) -> str | None:
     """Check a close against the choices of the work it requires, even if Jira reports Done."""
+    if picks is None:
+        picks = getattr(every, "picks", None)
+    if picks is not None:
+        evaluating = (
+            working
+            and item.get("pick")
+            and item["status"] == "in_progress"
+            and picks.view(item)["reportable"]
+        )
+        if not evaluating and (gate := picks.blocker(item, closing=not ready)):
+            return str(gate)
+    if picks is not None:
+        ancestor = item
+        parents: set[str] = set()
+        while (parent := ancestor.get("parent")) and parent not in (
+            ancestor.get("run"),
+            ancestor.get("within"),
+        ):
+            if parent in parents or parent not in every:
+                break
+            parents.add(parent)
+            ancestor = every[parent]
+            if wait := choice_blocker(ancestor, every):
+                return wait
     if calls is None:
         calls = members_by_owner(every)
     # An independent native parent can be picked up while its children are
@@ -8586,9 +9692,17 @@ def closing_choice_blocker(
         if key in seen:
             continue
         seen.add(key)
+        run = every.get(current.get("run") or "") or {}
+        if run.get("pickIdentity") and (picks is None or not picks.verified(run)):
+            return str(run["id"])
         if current.get("unverifiedMembership") or (
             current.get("evidencePending")
-            and (current.get("calls") or current.get("kind") == "root" or current.get("ownsRun"))
+            and (
+                "pickGates" in current
+                or current.get("calls")
+                or current.get("kind") == "root"
+                or current.get("ownsRun")
+            )
         ):
             return str(key)
         if owner := choice_blocker(current, every, closing=True):
@@ -8645,6 +9759,8 @@ def open_children(
     first: bool,
     parent_issue: Mapping[str, Any],
     namers: list[Record] | None = None,
+    *,
+    exact: bool = False,
 ) -> list[str]:
     """Reconcile parent search and locally known membership before certifying closure."""
     choices = NativeChildChoices(root)
@@ -8706,6 +9822,9 @@ def open_children(
             ]
         )
     )
+    exact_children: set[str] = set()
+    if ident and (exact or PICK_INVENTORY in (parent_issue.get("properties") or {})):
+        exact_children.update(exact_pick_children([ident])[ident])
     receipts: dict[str, list[ChildMoveReceipt]] = {}
     for receipt in parent_receipts(parent_issue):
         if receipt.address not in inactive:
@@ -8715,7 +9834,15 @@ def open_children(
     ]
     legacy = [names for names, parent in observations.unresolved() if parent == key]
     again = list(
-        dict.fromkeys([*again, *receipts, *observed_here, *(n for names in legacy for n in names)])
+        dict.fromkeys(
+            [
+                *again,
+                *receipts,
+                *observed_here,
+                *(n for names in legacy for n in names),
+                *sorted(exact_children),
+            ]
+        )
     )
     with observations.batch():
         if first:
@@ -8746,7 +9873,9 @@ def open_children(
                 found.pop(k, None)
             if ident in observations.parents or ident != k:
                 expected = key in (observed_parent, candidate.get("run"), candidate.get("within"))
-            if fresh is None and outstanding:
+            if k in exact_children and fresh is not None and key != observed_parent:
+                raise RunChanged(key)
+            if fresh is None and (outstanding or k in exact_children):
                 expected = True
             if read_child and fresh is None and expected:
                 obligations: Iterable[ChildMoveReceipt | None] = outstanding or moves or (None,)
@@ -8777,8 +9906,22 @@ def open_children(
             if now is None or key not in (now.get("parent"), now.get("run"), now.get("within")):
                 found.pop(k, None)
                 continue
-            if fresh is not None and now["status"] != "closed" and choice_ancestors(now):
+            pick_hold = (
+                fresh is not None
+                and not TRACKER["info"].get("picks")
+                and now["status"] == "closed"
+                and staged_pick_hold(fresh)
+            )
+            if (
+                fresh is not None
+                and (now["status"] != "closed" or pick_hold)
+                and choice_ancestors(now)
+            ):
                 exact_roles[ident] = choices.excluded_member(fresh, now)
+            if pick_hold and not excluded(now):
+                if first:
+                    return [ident]
+                out.append(ident)
             found[ident] = now
             if first and now["status"] != "closed" and not excluded(now):
                 return [ident]
@@ -8826,6 +9969,28 @@ def blockers(
         if owner is None:
             return [stored]
         item = dict(item, run=owner["key"])
+    supports_picks = bool(TRACKER["info"].get("picks"))
+    if not supports_picks and (
+        pending := unsupported_pick_need(parent_issue, checkout=root, closing=True)
+    ):
+        return [pending]
+    if inherited := inherited_pick_hold(root, parent_issue):
+        return [inherited]
+    if supports_picks:
+        pending, picked_owner = issue_pick_scope(parent_issue, owner=owner)
+        if pending:
+            picked = active_pick_read(root, project, parent_issue, owner=picked_owner)
+            if picked is None:
+                return [pending]
+            current = picked.graph.every[key]
+            blocked = closing_choice_blocker(
+                current, picked.graph.every, check_edges=True, picks=picked.graph
+            )
+            if blocked:
+                return [blocked]
+            return open_children(
+                root, project, key, picked.graph.every, (), set(), first, parent_issue
+            )
     scope = str(item.get("run") or key) if choice_run else key
     unavailable: dict[str, dict[str, Any]] = {}
     every = (
@@ -8964,6 +10129,2697 @@ class IssueTarget(NamedTuple):
         return of(self.native_id, *parts)
 
 
+def pick_change_history(issue: Mapping[str, Any], *, own_pick: bool) -> tuple[int, str] | None:
+    """Identify changes even when Jira restored a value and reused its update time."""
+    if "changelog" not in issue and not TRACKER["info"].get("picks"):
+        return None
+    unavailable = JiraError(
+        409, "Could not confirm the pick evidence history on %s." % issue["key"]
+    )
+    history = issue.get("changelog")
+    if not isinstance(history, dict) or history.get("startAt") != 0:
+        raise unavailable
+    total, latest = history.get("total"), history.get("histories")
+    if (
+        type(total) is not int
+        or not isinstance(latest, list)
+        or not 0 <= len(latest) <= total
+        or (total and not latest)
+    ):
+        raise unavailable
+    if not own_pick:
+        return total, ""
+
+    def last_edit(events: Iterable[Any]) -> str | None:
+        for event in events:
+            if not isinstance(event, dict):
+                raise unavailable
+            ident, changes = event.get("id"), event.get("items")
+            if (
+                not isinstance(ident, str)
+                or not ident.isdecimal()
+                or not changes
+                or not isinstance(changes, list)
+            ):
+                raise unavailable
+            fields = [
+                change.get("fieldId") or change.get("field")
+                for change in changes
+                if isinstance(change, dict)
+            ]
+            if len(fields) != len(changes) or not all(isinstance(field, str) for field in fields):
+                raise unavailable
+            names = {str(field).casefold() for field in fields}
+            # Jira may set or clear the resolution as part of a transition.
+            if "status" not in names or not names <= {"status", "resolution"}:
+                return ident
+        return None
+
+    # The embedded page starts with the newest change. A long sequence of
+    # status transitions may require older pages to locate the last field edit.
+    if edit := last_edit(latest):
+        return total, edit
+    end = total - len(latest)
+    while end:
+        start = max(0, end - 100)
+        page = call(
+            "GET", of(issue["id"], "changelog"), query={"startAt": start, "maxResults": end - start}
+        )
+        if not isinstance(page, dict) or page.get("startAt") != start or page.get("total") != total:
+            raise unavailable
+        events = page.get("values")
+        if not isinstance(events, list) or len(events) != end - start:
+            raise unavailable
+        if edit := last_edit(reversed(events)):
+            return total, edit
+        end = start
+    return total, ""
+
+
+def pick_link_revision(issue: Mapping[str, Any]) -> str | None:
+    """Find the newest native link edit, including when the expand window contains no links."""
+    history = issue.get("changelog") or {}
+    events = history.get("histories") or []
+    remaining = (history.get("total") or 0) - len(events)
+    while True:
+        for event in events:
+            if not isinstance(event, dict) or not isinstance(event.get("items"), list):
+                raise IncompleteRun(str(issue["key"]), "its dependency history")
+            if any(
+                isinstance(change, dict) and str(change.get("field")).casefold() == "link"
+                for change in event["items"]
+            ):
+                if not isinstance(event.get("id"), str):
+                    raise IncompleteRun(str(issue["key"]), "its dependency history")
+                return str(event["id"])
+        if remaining <= 0:
+            return None
+        start = max(0, remaining - 100)
+        page = call(
+            "GET",
+            of(str(issue["id"]), "changelog"),
+            query={"startAt": start, "maxResults": remaining - start},
+        )
+        if (
+            not isinstance(page, dict)
+            or page.get("startAt") != start
+            or page.get("total") != history.get("total")
+            or not isinstance(values := page.get("values"), list)
+            or len(values) != remaining - start
+        ):
+            raise IncompleteRun(str(issue["key"]), "its dependency history")
+        remaining, events = start, values[::-1]
+
+
+class PickIssueRevision(NamedTuple):
+    """The Jira issue revision captured when reading a pick's inputs."""
+
+    native_id: str
+    project: str
+    parent_id: int | None
+    updated: datetime.datetime
+    status: str
+    status_category: str
+    summary: str
+    description: str
+    blocking_links: tuple[str, ...]
+    link_revision: str | None
+    revision: str | None
+    claim_writes: tuple[str, ...]
+    pick_properties: Record
+    content_digest: str
+    history: tuple[int, str] | None
+
+    @classmethod
+    def from_issue(cls, issue: Mapping[str, Any]) -> "PickIssueRevision":
+        """Capture an exact issue response that requested properties."""
+        fields = issue.get("fields") or {}
+        project = (fields.get("project") or {}).get("key")
+        updated = moment(fields.get("updated"))
+        props = issue.get("properties", {})
+        status_field = fields.get("status") or {}
+        status = status_field.get("name")
+        category = (status_field.get("statusCategory") or {}).get("key")
+        links = fields.get("issuelinks")
+        if (
+            not project
+            or updated is None
+            or not isinstance(status, str)
+            or not isinstance(category, str)
+            or not isinstance(links, list)
+            or not isinstance(props, dict)
+        ):
+            raise JiraError(
+                409, "Could not confirm the pick evidence revision on %s." % issue["key"]
+            )
+        parent_id = None
+        if (parent := fields.get("parent")) is not None:
+            ident = str(parent.get("id")) if isinstance(parent, dict) else ""
+            if not re.fullmatch(r"[1-9][0-9]{0,15}", ident) or int(ident) >= 2**53:
+                raise JiraError(
+                    409, "Could not confirm the pick evidence parent on %s." % issue["key"]
+                )
+            parent_id = int(ident)
+        blocking_links = []
+        for link in links:
+            if not isinstance(link, dict) or not isinstance(link.get("type"), dict):
+                raise JiraError(409, "Could not confirm a pick evidence link on %s." % issue["key"])
+            if (link.get("type") or {}).get("name") != "Blocks":
+                continue
+            ident = str(link.get("id"))
+            directions = [side for side in ("inward", "outward") if link.get(side + "Issue")]
+            if (
+                not re.fullmatch(r"[1-9][0-9]{0,15}", ident)
+                or int(ident) >= 2**53
+                or len(directions) != 1
+            ):
+                raise JiraError(409, "Could not confirm a pick evidence link on %s." % issue["key"])
+            blocking_links.append(directions[0] + ":" + ident)
+        revision = None
+        if "dotdiw.revision" in props:
+            marker = props["dotdiw.revision"]
+            if not isinstance(marker, dict) or not isinstance(marker.get("value"), str):
+                raise JiraError(409, "Could not confirm the Dotdiw revision on %s." % issue["key"])
+            revision = marker["value"]
+        writes = tuple(sorted(key for key in props if key.startswith(WRITE)))
+        pick_properties: Record = {}
+        for name in (PICK_INVENTORY, PICK_MEMBER):
+            if name in props:
+                if not isinstance(props[name], dict):
+                    raise JiraError(
+                        409, "Could not confirm the pick properties on %s." % issue["key"]
+                    )
+                pick_properties[name] = sorted(props[name].items())
+        # The exact REST check must distinguish changed evidence even when
+        # Jira preserves the timestamp or an existing property key.
+        content = {
+            "summary": fields.get("summary"),
+            "description": plain(fields.get("description")),
+            "metadata": props.get(PROPERTY),
+            "claimWrites": {name: props[name] for name in complete_writes(props)},
+        }
+        if decisions := {
+            name: props[name]
+            for name in props
+            if name.startswith(
+                (CHOICE_WRITE, CHOICE_CONFIRMATION, CHOICE_ADMITTED, CHOICE_CANCELLED)
+            )
+        }:
+            content["choices"] = decisions
+        if children := sorted(name for name in props if name.startswith(PICK_CHILD_OBSERVATION)):
+            content["childObservations"] = children
+        encoded = json.dumps(content, sort_keys=True, separators=(",", ":"))
+        return cls(
+            str(issue["id"]),
+            project,
+            parent_id,
+            updated,
+            status,
+            category,
+            fields.get("summary") or "",
+            plain(fields.get("description")),
+            tuple(sorted(blocking_links)),
+            pick_link_revision(issue),
+            revision,
+            writes,
+            pick_properties,
+            hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+            pick_change_history(
+                issue,
+                own_pick=isinstance(member := props.get(PICK_MEMBER), dict)
+                and "condition" in member,
+            ),
+        )
+
+    def expression_fields(self) -> Record:
+        """Represent the same revision in the queued check and its durable receipt."""
+        ident = property_target(self.native_id)
+        if ident >= 2**53:
+            raise ValueError("A Jira expression cannot address this evidence issue ID exactly")
+        return {
+            "id": ident,
+            "project": self.project,
+            "parentId": self.parent_id,
+            "updated": self.updated.astimezone(datetime.UTC)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z"),
+            "status": self.status,
+            "statusCategory": self.status_category,
+            "summary": self.summary,
+            "description": self.description,
+            "blockingLinks": self.blocking_links,
+            "linkRevision": self.link_revision,
+            "revision": self.revision,
+            "claimWrites": self.claim_writes,
+            "pickProperties": self.pick_properties,
+        }
+
+
+def pick_revision_digest(
+    evidence: Mapping[str, PickIssueRevision], *, closed_pick: str | None = None
+) -> str:
+    """Identify the compared tracker evidence without copying it into a receipt."""
+    rows = []
+    for ident, revision in sorted(evidence.items()):
+        row = dict(revision.expression_fields(), content=revision.content_digest)
+        if revision.history is not None:
+            count, last_edit = revision.history
+            row["history"] = last_edit if ident == closed_pick else count
+        if ident == closed_pick:
+            # A report can be replayed after Jira has closed its task and
+            # lost the reply. Preserve the task's other evidence in that check.
+            for field in ("updated", "status", "statusCategory"):
+                del row[field]
+        rows.append(row)
+    encoded = json.dumps(rows, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def expression_json(encoded: str) -> str:
+    """Pass JSON through Jira's string literal without changing its escapes."""
+    return "JSON.parse('" + encoded.replace("'", r"\u0027") + "')"
+
+
+# The largest job uses four issue constructors and one operation each for
+# native parents, children, link history, revisions and the two owner receipts.
+PICK_EXPRESSION_ISSUES = 5
+PICK_EXPRESSION_LENGTH = 10_000
+
+
+def check_pick_expression(expression: str) -> None:
+    if len(expression.encode("utf-16-le")) // 2 > PICK_EXPRESSION_LENGTH:
+        raise JiraError(409, "Jira's pick evidence exceeds the confirmation expression limit.")
+
+
+def pick_property_clocks(ids: Iterable[str], site: str) -> dict[str, str | None]:
+    """Capture the native property revision for each participant of one property job."""
+    expected = set(ids)
+    reply = call(
+        "POST",
+        "/rest/api/3/expression/evaluate",
+        {
+            "context": {
+                "custom": {
+                    "inputs": [
+                        {"type": "issue", "id": property_target(ident)}
+                        for ident in sorted(expected)
+                    ]
+                }
+            },
+            "expression": "inputs.map(i => [i.id, i.properties.updated()?.toISOString()])",
+        },
+        expected_site=site,
+    )
+    actual: dict[str, str | None] = {}
+    values = reply.get("value") if isinstance(reply, dict) else None
+    if isinstance(values, list):
+        for row in values:
+            if (
+                not isinstance(row, list)
+                or len(row) != 2
+                or type(row[0]) is not int
+                or str(row[0]) not in expected
+                or str(row[0]) in actual
+                or (row[1] is not None and not isinstance(row[1], str))
+            ):
+                raise JiraError(409, "Jira returned unverified pick property revisions.")
+            actual[str(row[0])] = row[1]
+    if actual.keys() != expected:
+        raise JiraError(409, "Jira omitted pick property revisions.")
+    return actual
+
+
+def pick_revision_check(
+    evidence: Sequence[PickIssueRevision],
+    owner: str,
+    children: Mapping[str, list[str]],
+    terminal_property: str | None = None,
+    *,
+    property_clocks: Mapping[str, str | None] | None = None,
+) -> str:
+    """Check the same native inputs inside the property job that publishes the result."""
+    if (
+        not evidence
+        or len(evidence) > PICK_EXPRESSION_ISSUES
+        or len({source.native_id for source in evidence}) != len(evidence)
+        or not children.keys() <= {source.native_id for source in evidence}
+    ):
+        raise JiraError(409, "Jira cannot confirm this many distinct pick evidence issues.")
+    inputs = []
+    for source in evidence:
+        fields = source.expression_fields()
+        if property_clocks is not None:
+            for name in ("blockingLinks", "claimWrites", "pickProperties", "revision"):
+                fields.pop(name)
+            fields["propertiesAt"] = property_clocks[source.native_id]
+        inputs.append(fields)
+    clock = (
+        "s?.properties.updated()?.toISOString()"
+        if property_clocks is not None
+        else "s?.properties['dotdiw.revision']?.value"
+    )
+    compare = "expected.propertiesAt" if property_clocks is not None else "expected.revision"
+    sources = ", ".join(
+        "issue" if source.native_id == owner else f"new Issue({property_target(source.native_id)})"
+        for source in evidence
+    )
+    terminal = (
+        f" && issue.properties[{json.dumps(terminal_property)}] == null"
+        if terminal_property
+        else ""
+    )
+    return (
+        f"let childSets = {expression_json(json.dumps(children))}; "
+        f"let inputs = {expression_json(json.dumps(inputs, separators=(',', ':')))}; "
+        f"let sources = [{sources}]; "
+        "let parents = sources.map(s => s?.parent?.id); "
+        "let links = sources.map(s => s?.getNewestChangelog('Link')?.id); "
+        f"let revisions = sources.map(s => {clock}); "
+        "let currentChildren = sources.filter(s => s != null && childSets['' + s.id] != null)"
+        ".map(s => [s.id, s.childIssues.map(c => '' + c.id).sort()]); "
+        "let childrenAgree = currentChildren.every(pair => JSON.stringify(pair[1]) == "
+        "JSON.stringify(childSets['' + pair[0]])); "
+        "let verify = (source, expected, parent, link, revision) => "
+        "source != null && source.id == expected.id "
+        "&& source.key.slice(0, expected.project.length + 1) == expected.project + '-' "
+        "&& parent == expected.parentId && link == expected.linkRevision "
+        f"&& revision == {compare} && source.updated.toISOString() == expected.updated "
+        "&& source.status.name == expected.status "
+        "&& source.status.category.key == expected.statusCategory "
+        "&& source.summary == expected.summary "
+        "&& (source.description?.plainText ?? '') == expected.description; "
+        f"let positions = {list(range(len(inputs)))}; "
+        "let evidenceMatches = childrenAgree && positions.every(i => "
+        f"verify(sources[i], inputs[i], parents[i], links[i], revisions[i])){terminal}; "
+    )
+
+
+def pick_report_expression(
+    evidence: Sequence[PickIssueRevision],
+    value: Record,
+    *,
+    terminal_property: str | None = None,
+    verify_inventory: bool = False,
+) -> str:
+    """Compare the report owner's native inventory when reserving the result."""
+    encoded = json.dumps(value, separators=(",", ":"))
+    if len(encoded.encode()) > 32_768:
+        raise ValueError("A Jira pick report exceeds the issue property limit")
+    owner = str(value.get("run") or "")
+    checks = pick_revision_check(evidence, owner, {}, terminal_property)
+    inventory = json.dumps(PICK_INVENTORY)
+    if verify_inventory:
+        checks += (
+            f"let actual = issue.properties[{inventory}]; "
+            "let ordered = actual?.entries().sort((a, b) => "
+            "a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0); "
+            "let rolesAgree = JSON.stringify(ordered) == "
+            f"JSON.stringify(inputs[0].pickProperties[{inventory}]); "
+        )
+    permitted = "evidenceMatches && rolesAgree" if verify_inventory else "evidenceMatches"
+    return (
+        "[0].map(ignored => { "
+        f"{checks}if ({permitted}) {{ return {expression_json(encoded)}; }} "
+        "else { throw 'Dotdiw pick evidence changed'; } })[0]"
+    )
+
+
+class PickReportSlot(NamedTuple):
+    """Reserve one result on a verified run, then confirm its full evidence."""
+
+    site: str
+    owner: IssueTarget
+    pick: IssueTarget
+    caller: IssueTarget | None
+    basis: str
+
+    def property_name(self, observation: Mapping[str, str] | None = None) -> str:
+        property_target(self.owner.native_id)
+        property_target(self.pick.native_id)
+        if self.caller is not None:
+            property_target(self.caller.native_id)
+        if not self.basis:
+            raise ValueError("A Jira pick report needs the checked basis")
+        if observation is None:
+            # Opposing terminal answers for the same basis contend for one property.
+            prefix, identity = PICK_TERMINAL_REPORT, self.basis
+        else:
+            # An identical unavailable-evidence report can recover the same property.
+            prefix = PICK_OBSERVATION
+            identity = json.dumps(
+                [self.basis, dict(observation)], sort_keys=True, separators=(",", ":")
+            )
+        digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        return prefix + self.pick.native_id + "." + digest
+
+    def identities(self) -> Record:
+        return {
+            "site": self.site,
+            "project": self.owner.project,
+            "run": self.owner.native_id,
+            "pick": self.pick.native_id,
+            "within": self.caller.native_id if self.caller else None,
+            "basis": self.basis,
+        }
+
+    def verify_targets(self) -> list[dict[str, Any]]:
+        cfg = config()
+        if cfg is None or cfg[0] != self.site:
+            raise JiraError(0, "The pick report is bound to a different Jira site")
+        targets = [self.owner, self.pick]
+        if self.caller is not None:
+            targets.append(self.caller)
+        if any(target.project != self.owner.project for target in targets) or len(
+            {target.native_id for target in targets}
+        ) != len(targets):
+            raise JiraError(409, "Could not confirm the distinct participants of the pick report")
+        confirmed: list[dict[str, Any]] = []
+        for target in targets:
+            try:
+                issue = call(
+                    "GET",
+                    of(target.native_id),
+                    query=full_issue_query(),
+                    no_redirect=True,
+                    expected_site=self.site,
+                )
+            except JiraError as error:
+                if error.status != 404:
+                    raise
+                issue = None
+            if (
+                not isinstance(issue, dict)
+                or issue.get("id") != target.native_id
+                or ((issue.get("fields") or {}).get("project") or {}).get("key") != target.project
+            ):
+                raise JiraError(
+                    404, "%s (Jira ID %s) could not be confirmed." % (target.key, target.native_id)
+                )
+            confirmed.append(normalize_issue_order(issue))
+        owner, pick, *calls = confirmed
+        _, picks = native_pick_inventory(owner)
+        if pick["id"] not in picks:
+            raise IncompleteRun(owner["key"], pick["key"])
+        verify_pick_roles(owner, pick, calls[0] if calls else None, self.site)
+        return confirmed
+
+    def submit(
+        self,
+        result: Literal["pass", "filter-out", "undetermined"],
+        provenance: Mapping[str, str],
+        evidence: Sequence[PickIssueRevision] = (),
+        *,
+        skipped_after: frozenset[str] = frozenset(),
+        checked_children: Mapping[str, list[str]] | None = None,
+    ) -> "PickReportSubmission":
+        """Reserve the result on the run owner without publishing it as a report."""
+        if result not in ("pass", "filter-out", "undetermined"):
+            raise ValueError("Expected pass, filter-out, or undetermined")
+        if not valid_pick_provenance(provenance):
+            raise ValueError(
+                "A pick report needs its evidence reference, version and observation time"
+            )
+        observation = dict(provenance) if result == "undetermined" else None
+        name = self.property_name(observation)
+        participants = self.verify_targets()
+        owner, pick, *_ = participants
+        declared = pick["properties"][PICK_MEMBER]
+        expected = {source.native_id: source for source in evidence}
+        if len(expected) != len(evidence):
+            raise ValueError("A Jira pick report needs one revision per evidence issue")
+        for field in ("after", "gates"):
+            ids = declared.get(field, [])
+            if not isinstance(ids, list) or any(
+                not isinstance(ident, str)
+                or (ident not in expected and (field != "after" or ident not in skipped_after))
+                for ident in ids
+            ):
+                raise IncompleteRun(owner["key"], "the pick's prerequisite revisions")
+        for issue in participants:
+            checked = PickIssueRevision.from_issue(issue)
+            if expected.setdefault(checked.native_id, checked) != checked:
+                raise JiraError(409, "The pick evidence changed on %s." % issue["key"])
+        value = {
+            **self.identities(),
+            "submission": os.urandom(16).hex(),
+            "result": result,
+            "checkedIssues": sorted(expected),
+            "checkedRevision": pick_revision_digest(expected),
+            "completionRevision": pick_revision_digest(expected, closed_pick=self.pick.native_id),
+            **provenance,
+        }
+        if checked_children:
+            if not checked_children.keys() <= expected.keys():
+                raise IncompleteRun(owner["key"], "its native child evidence")
+            value["checkedChildren"] = dict(checked_children)
+        if len(expected) > PICK_EXPRESSION_ISSUES:
+            raise JiraError(409, "Jira cannot confirm this many distinct pick evidence issues.")
+        task = submit_property_comparison(
+            self.owner.native_id,
+            name,
+            None,
+            expression=self.admit(value, expected, observation),
+            expected_site=self.site,
+        )
+        return PickReportSubmission(self, task, value, observation)
+
+    def publication_expression(
+        self,
+        candidate: Record,
+        checked: Mapping[str, PickIssueRevision],
+        clocks: Mapping[str, str | None],
+        observation: Mapping[str, str] | None = None,
+        *,
+        filtered: bool = False,
+    ) -> str:
+        name = self.property_name(observation)
+        checks = pick_revision_check(
+            list(checked.values()),
+            self.owner.native_id,
+            candidate.get("checkedChildren") or {},
+            property_clocks=clocks,
+        )
+        head = f"[0].map(ignored => {{ {checks}"
+        scope = f"if (issue.id == {property_target(self.owner.native_id)} "
+        if filtered:
+            receipt = pick_filter_receipt(name, candidate)
+            expected = json.dumps(receipt["submission"])
+            proof = json.dumps(PICK_EVIDENCE_CONFIRMED + name)
+            expression = (
+                f"{head}let proof = issue.properties[{proof}]; "
+                f"let current = issue.properties[{json.dumps(name)}]; {scope}"
+                "&& proof != null && current != null && current.result == 'filter-out' "
+                f"&& proof.submission == {expected} && current.submission == {expected}"
+            )
+        else:
+            receipt = pick_evidence_receipt(candidate)
+            expression = (
+                f"{head}let pending = issue.properties[{json.dumps(name)}]; {scope}"
+                "&& pending != null "
+                f"&& pending.submission == {json.dumps(receipt['submission'])} "
+                f"&& pending.result == {json.dumps(receipt['result'])} "
+                f"&& pending.checkedRevision == {json.dumps(receipt['checkedRevision'])} "
+                f"&& pending.completionRevision == {json.dumps(receipt['completionRevision'])}"
+            )
+        expression += (
+            " && evidenceMatches) { "
+            f"return {expression_json(json.dumps(receipt))}; "
+            "} else { throw 'Dotdiw pick evidence changed'; } })[0]"
+        )
+        check_pick_expression(expression)
+        return expression
+
+    def admit(
+        self,
+        candidate: Record,
+        checked: Mapping[str, PickIssueRevision],
+        observation: Mapping[str, str] | None,
+    ) -> str:
+        """Encode every required phase before it can reserve an outcome."""
+        expression = pick_report_expression(
+            [checked[self.owner.native_id]],
+            candidate,
+            terminal_property=self.property_name() if observation is not None else None,
+            verify_inventory=True,
+        )
+        check_pick_expression(expression)
+        clocks = dict.fromkeys(checked, "0000-00-00T00:00:00.000Z")
+        self.publication_expression(candidate, checked, clocks, observation)
+        if candidate["result"] == "filter-out":
+            self.publication_expression(candidate, checked, clocks, filtered=True)
+        return expression
+
+    def confirm_evidence(
+        self, observation: Mapping[str, str] | None = None
+    ) -> "PickReportSubmission | None":
+        """Publish a reserved result only after confirming its entire recorded snapshot."""
+        candidate = self.read(observation)
+        if candidate is None:
+            raise JiraError(409, "No stored pick result to confirm.")
+        if candidate.get("evidenceConfirmed") is True:
+            return None
+        name = self.property_name(observation)
+        checked: dict[str, PickIssueRevision] = {}
+        clocks = pick_property_clocks(candidate["checkedIssues"], self.site)
+        self.verify_revision(candidate, self.verify_targets(), revisions=checked)
+        expression = self.publication_expression(candidate, checked, clocks, observation)
+        value = dict(candidate, evidenceConfirmed=True)
+        task = submit_property_comparison(
+            self.owner.native_id,
+            PICK_EVIDENCE_CONFIRMED + name,
+            None,
+            expression=expression,
+            expected_site=self.site,
+        )
+        return PickReportSubmission(self, task, value, observation)
+
+    def read(
+        self, observation: Mapping[str, str] | None = None, *, require_current: bool = False
+    ) -> Record | None:
+        """Recover the exact report, optionally rechecking the evidence before settlement."""
+        name = self.property_name(observation)
+        self.verify_targets()
+        try:
+            found = call(
+                "GET",
+                of(self.owner.native_id, "properties", name),
+                no_redirect=True,
+                expected_site=self.site,
+            )
+        except JiraError as error:
+            if error.status != 404:
+                raise
+            # Jira can use 404 for a hidden issue. Verify the participants
+            # again before returning an absent property.
+            self.verify_targets()
+            return None
+        value = (
+            self.decode(name, found.get("value"))
+            if isinstance(found, dict) and found.get("key") == name
+            else self.decode(name, None)
+        )
+        participants = self.verify_targets()
+        props = participants[0].get("properties") or {}
+        if props.get(name) != value:
+            raise JiraError(409, "The Jira pick reservation changed while it was read.")
+        proof = props.get(PICK_EVIDENCE_CONFIRMED + name)
+        if proof is not None:
+            if proof != pick_evidence_receipt(value):
+                raise JiraError(409, "Jira returned a different pick evidence confirmation.")
+            value = dict(value, evidenceConfirmed=True)
+        if require_current:
+            self.verify_revision(value, participants)
+        return value
+
+    def finish_task(
+        self,
+        checkout: str,
+        result: Literal["pass", "filter-out"],
+        *,
+        authorize: Callable[[], Any] | None = None,
+    ) -> Record:
+        """Resume a confirmed terminal report's exact task close."""
+        accepted = self.read()
+        if (
+            accepted is None
+            or accepted.get("evidenceConfirmed") is not True
+            or accepted["result"] != result
+        ):
+            raise JiraError(409, "The Jira pick has no confirmed matching terminal report.")
+        observations = ObservedParents(checkout)
+
+        def checked_pick() -> dict[str, Any]:
+            participants = self.verify_targets()
+            props = participants[0].get("properties") or {}
+            if result == "filter-out" and PICK_FILTER in props:
+                _, issue, _ = self.checked_filter(checkout, require_closed_pick=False)
+            else:
+                verified = self.verify_revision(accepted, participants, allow_closed_pick=True)
+                issue = verified[1]
+            children = open_children(
+                checkout, self.pick.project, issue["key"], {}, (), set(), True, issue
+            )
+            if children:
+                raise JiraError(409, "%s still requires %s." % (issue["key"], children[0]))
+            current = self.pick.read(observations)
+            if close_inputs_changed(issue, current) or (
+                PickIssueRevision.from_issue(current) != PickIssueRevision.from_issue(issue)
+            ):
+                raise CloseInputsChanged(current)
+            return current
+
+        issue = checked_pick()
+        target = IssueTarget.from_issue(issue, self.pick.project)
+        if record(issue)["status"] != "closed":
+
+            def before_close() -> None:
+                if authorize is not None:
+                    authorize()
+                current = checked_pick()
+                if close_inputs_changed(issue, current):
+                    raise CloseInputsChanged(current)
+
+            if not close_one(
+                target,
+                None,
+                observations,
+                before_transition=before_close,
+                expected_site=self.site,
+            ):
+                raise JiraError(409, "%s could not be confirmed closed." % target.key)
+        item = public_record(checked_pick())
+        if item["status"] != "closed":
+            raise JiraError(409, "%s could not be confirmed closed." % target.key)
+        return item
+
+    def reserve_filter(self, checkout: str) -> PropertyTask | None:
+        """Reserve one containing-run disposition, bound to the confirmed report."""
+        owner, _, _ = self.checked_filter(
+            checkout, require_closed_pick=False, replace_withdrawn=True
+        )
+        props = owner.get("properties") or {}
+        previous = props.get(PICK_FILTER)
+        if previous and previous.get("report") == self.property_name():
+            return None
+        stored = props.get(self.property_name()) or {}
+        checked: dict[str, PickIssueRevision] = {}
+        clocks = pick_property_clocks(stored["checkedIssues"], self.site)
+        self.verify_revision(
+            dict(stored, evidenceConfirmed=True), self.verify_targets(), revisions=checked
+        )
+        if previous and admitted_filter(self.owner.read()):
+            raise JiraError(409, "The previous Jira filter disposition was already admitted.")
+        expression = self.publication_expression(stored, checked, clocks, filtered=True)
+        return submit_property_comparison(
+            self.owner.native_id,
+            PICK_FILTER,
+            previous,
+            expression=expression,
+            expected_site=self.site,
+        )
+
+    def finish_filtered_run(self, checkout: str) -> Record:
+        """Close the containing run after its exact filter disposition is durable."""
+
+        def pending_root() -> dict[str, Any]:
+            owner, _, _ = self.checked_filter(checkout, require_closed_pick=True)
+            if PICK_FILTER not in (owner.get("properties") or {}):
+                raise JiraError(409, "The Jira run's filter disposition has not settled.")
+            return owner
+
+        issue = pending_root()
+        target = IssueTarget.from_issue(issue, self.owner.project)
+        if record(issue)["status"] != "closed":
+
+            def before_close() -> None:
+                current = pending_root()
+                if close_inputs_changed(issue, current):
+                    raise CloseInputsChanged(current)
+
+            if not close_one(
+                target,
+                None,
+                ObservedParents(checkout),
+                before_transition=before_close,
+                after_transition=lambda applied: check_filtered_run_requirements(
+                    checkout, self.owner.project, applied, native_pick_inventory(applied)[0]
+                ),
+                expected_site=self.site,
+            ):
+                raise JiraError(409, "%s could not be confirmed closed." % target.key)
+        item = public_record(pending_root())
+        if item["status"] != "closed":
+            raise JiraError(409, "%s could not be confirmed closed." % target.key)
+        item["filteredBy"] = self.pick.receipt_id()
+        return item
+
+    def checked_filter(
+        self, checkout: str, *, require_closed_pick: bool, replace_withdrawn: bool = False
+    ) -> tuple[dict[str, Any], dict[str, Any], Record]:
+        """Require an activated pour, an accepted filter, and other completion requirements."""
+        accepted = self.read()
+        if (
+            accepted is None
+            or accepted.get("evidenceConfirmed") is not True
+            or accepted["result"] != "filter-out"
+        ):
+            raise JiraError(409, "The Jira pick has no confirmed filter-out report.")
+        participants = self.verify_targets()
+        owner, pick, *_ = participants
+        props = owner.get("properties") or {}
+        reservation = pick_filter_receipt(self.property_name(), accepted)
+        saved = props.get(PICK_FILTER)
+        if PICK_FILTER in props and saved != reservation:
+            current = (
+                pick_run_read(checkout, self.owner.project, self.owner.native_id)
+                if replace_withdrawn and record(owner)["status"] != "closed"
+                else None
+            )
+            raw = current.graph.every.get(owner["key"]) if current is not None else None
+            if not raw or raw.get("filteredBy") or admitted_filter(owner):
+                raise JiraError(409, "%s already has another filter disposition." % owner["key"])
+        if require_closed_pick and record(pick)["status"] != "closed":
+            raise JiraError(409, "%s has an unfinished filter-out task." % pick["key"])
+        if not saved or saved != reservation:
+            owner, pick, *_ = self.verify_revision(accepted, participants, allow_closed_pick=True)
+        # Once recorded, the disposition ends the run. A later unrelated
+        # prerequisite can hold its native close without withdrawing it.
+        root = owner["key"]
+        guard, _ = native_pick_inventory(owner)
+        held = fetch_here(guard, self.owner.project)
+        if not held or not pick_guard_released(owner, held):
+            raise IncompleteRun(root, "its released pick pour guard")
+        check_filtered_run_requirements(checkout, self.owner.project, owner, guard)
+        final = self.verify_targets()
+        if (
+            close_inputs_changed(owner, final[0])
+            or close_inputs_changed(pick, final[1])
+            or PickIssueRevision.from_issue(final[1]) != PickIssueRevision.from_issue(pick)
+        ):
+            raise CloseInputsChanged(final[0])
+        return final[0], final[1], reservation
+
+    def verify_revision(
+        self,
+        report: Record,
+        participants: list[dict[str, Any]],
+        *,
+        allow_closed_pick: bool = False,
+        revisions: dict[str, PickIssueRevision] | None = None,
+    ) -> list[dict[str, Any]]:
+        def read_input(ident: str) -> PickIssueRevision:
+            issue = call(
+                "GET",
+                of(ident),
+                query=full_issue_query(),
+                no_redirect=True,
+                expected_site=self.site,
+            )
+            if not isinstance(issue, dict) or issue.get("id") != ident:
+                raise JiraError(409, "Could not confirm the pick evidence issue %s." % ident)
+            return PickIssueRevision.from_issue(issue)
+
+        checked = {issue["id"]: PickIssueRevision.from_issue(issue) for issue in participants}
+        additional = [ident for ident in report["checkedIssues"] if ident not in checked]
+        checked.update((ident, read_input(ident)) for ident in additional)
+        if (children := report.get("checkedChildren")) and exact_pick_children(
+            children, site=self.site
+        ) != children:
+            raise JiraError(409, "The stored pick report's native children have changed.")
+        closed = allow_closed_pick and checked[self.pick.native_id].status_category == "done"
+        expected = report["completionRevision"] if closed else report["checkedRevision"]
+        if (
+            pick_revision_digest(checked, closed_pick=self.pick.native_id if closed else None)
+            != expected
+        ):
+            raise JiraError(409, "The stored pick report's evidence has changed.")
+
+        # Jira reads the issues separately. Recheck the inputs in reverse
+        # order to detect changes during the first scan.
+        if any(read_input(ident) != checked[ident] for ident in reversed(additional)):
+            raise JiraError(409, "The stored pick report's evidence has changed.")
+        confirmed = self.verify_targets()
+        if any(PickIssueRevision.from_issue(issue) != checked[issue["id"]] for issue in confirmed):
+            raise JiraError(409, "The stored pick report's evidence has changed.")
+        if allow_closed_pick:
+            name = self.property_name()
+            properties = confirmed[0].get("properties") or {}
+            if properties.get(name) != {
+                key: value for key, value in report.items() if key != "evidenceConfirmed"
+            } or properties.get(PICK_EVIDENCE_CONFIRMED + name) != pick_evidence_receipt(report):
+                raise JiraError(409, "The Jira pick confirmation changed before the task closed.")
+        if revisions is not None:
+            revisions.update(checked)
+        return confirmed
+
+    def decode(self, name: str, value: Any) -> Record:
+        """Validate a report taken from an exact property or a verified run snapshot."""
+        identity = self.identities()
+        if (
+            not isinstance(value, dict)
+            or not identity.keys() <= value.keys()
+            or any(value[field] != actual for field, actual in identity.items())
+            or value.get("result") not in ("pass", "filter-out", "undetermined")
+        ):
+            raise JiraError(409, "Could not confirm the identity of the stored pick report")
+        submission = value.get("submission")
+        if not isinstance(submission, str) or not re.fullmatch(r"[0-9a-f]{32}", submission):
+            raise JiraError(409, "Could not confirm the submission of the stored pick report")
+        provenance = {
+            key: v
+            for key, v in value.items()
+            if key
+            not in (
+                *identity,
+                "submission",
+                "result",
+                "checkedIssues",
+                "checkedChildren",
+                "checkedRevision",
+                "completionRevision",
+            )
+        }
+        if not valid_pick_provenance(provenance):
+            raise JiraError(409, "Could not confirm the provenance of the stored pick report")
+        if name != self.property_name(provenance if value["result"] == "undetermined" else None):
+            raise JiraError(409, "Could not confirm the identity of the stored pick report")
+        checked = value.get("checkedIssues")
+        children = value.get("checkedChildren", {})
+        required = {
+            ident for ident in (identity["run"], identity["pick"], identity["within"]) if ident
+        }
+        if (
+            not isinstance(checked, list)
+            or any(
+                not isinstance(ident, str)
+                or not re.fullmatch(r"[1-9][0-9]{0,15}", ident)
+                or int(ident) >= 2**53
+                for ident in checked
+            )
+            or checked != sorted(set(checked))
+            or not required.issubset(checked)
+            or not isinstance(children, dict)
+            or not children.keys() <= set(checked)
+            or any(
+                not isinstance(ids, list)
+                or any(
+                    not isinstance(child, str)
+                    or not child.isdecimal()
+                    or not 0 < int(child) < 2**53
+                    for child in ids
+                )
+                or ids != sorted(set(ids))
+                for ids in children.values()
+            )
+            or any(
+                not isinstance(digest := value.get(field), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                for field in ("checkedRevision", "completionRevision")
+            )
+        ):
+            raise JiraError(409, "Could not confirm the evidence of the stored pick report")
+        return value
+
+
+def pick_evidence_receipt(candidate: Record) -> Record:
+    return {
+        key: candidate[key]
+        for key in (
+            "submission",
+            "result",
+            "checkedRevision",
+            "completionRevision",
+            "checkedChildren",
+        )
+        if key in candidate
+    }
+
+
+def pick_filter_receipt(name: str, report: Record) -> Record:
+    return {
+        "report": name,
+        "pick": report["pick"],
+        "submission": report["submission"],
+        "checkedRevision": report["checkedRevision"],
+    }
+
+
+def admitted_filter(issue: Mapping[str, Any], basis: str | None = None) -> bool:
+    props = issue.get("properties") or {}
+    receipt = props.get(PICK_FILTER)
+    if (
+        not isinstance(receipt, dict)
+        or not isinstance(submission := receipt.get("submission"), str)
+        or not isinstance(report := receipt.get("report"), str)
+    ):
+        return False
+    candidate = props.get(report)
+    if basis is not None and (not isinstance(candidate, dict) or candidate.get("basis") != basis):
+        return False
+    return props.get(PICK_FILTER_ADMITTED + submission) == receipt
+
+
+class PickReportSubmission(NamedTuple):
+    """A native task and the exact report it was asked to publish."""
+
+    slot: PickReportSlot
+    task: PropertyTask
+    value: Record
+    observation: Mapping[str, str] | None
+
+    def confirm(self) -> Record | None:
+        """Confirm this exact report on its owner and reread its evidence."""
+        if self.task.site != self.slot.site:
+            raise JiraError(409, "The pick report task belongs to a different Jira site")
+        native = self.slot.owner.native_id
+        name = self.slot.property_name(self.observation)
+        expected_evidence = self.value.get("evidenceConfirmed") is True
+        if expected_evidence:
+            name = PICK_EVIDENCE_CONFIRMED + name
+        if self.task.native_id != native or self.task.property_name != name:
+            raise JiraError(409, "Jira did not confirm the exact pick report recipient")
+        reply = read_property_task(self.task)
+        if reply["status"] != "COMPLETE":
+            return None
+        if not property_update_count(native, reply.get("result")):
+            return None
+        report = self.slot.read(self.observation, require_current=True)
+        if report is not None and not expected_evidence:
+            report.pop("evidenceConfirmed", None)
+        if report != self.value:
+            raise JiraError(409, "Jira did not return the exact submitted pick report")
+        return report
+
+
+def valid_pick_provenance(provenance: Mapping[str, Any]) -> bool:
+    if not provenance:
+        return True
+    if set(provenance) != {"evidence", "evidenceVersion", "observedAt"} or not all(
+        isinstance(value, str) and value.strip() for value in provenance.values()
+    ):
+        return False
+    try:
+        return datetime.datetime.fromisoformat(provenance["observedAt"]).utcoffset() is not None
+    except ValueError:
+        return False
+
+
+def staged_pick_hold(
+    issue: Mapping[str, Any], owner: Mapping[str, Any] | None = None
+) -> str | None:
+    """A staged inventory cannot authorize work until the adapter can settle picks."""
+    if owner:
+        props = owner.get("properties") or {}
+        if PICK_INVENTORY in props or (props.get(PROPERTY) or {}).get("inlinePicks") is True:
+            return str(owner["key"])
+    props = issue.get("properties") or {}
+    if PICK_INVENTORY in props:
+        return str(issue["key"])
+    own = props.get(PROPERTY) or {}
+    if PICK_MEMBER in props or own.get("inlinePicks") is True:
+        return str(own.get("run") or issue["key"])
+    return None
+
+
+def native_pick_inventory(owner: Mapping[str, Any]) -> tuple[str, list[str]]:
+    inventory = (owner.get("properties") or {}).get(PICK_INVENTORY)
+    if (
+        not isinstance(inventory, dict)
+        or inventory.get("version") != 1
+        or not isinstance(guard := inventory.get("guard"), str)
+        or not guard.isdecimal()
+        or guard == owner["id"]
+        or not isinstance(picks := inventory.get("picks"), list)
+        or not picks
+        or not all(isinstance(ident, str) and ident.isdecimal() for ident in picks)
+        or len(set(picks)) != len(picks)
+        or guard in picks
+        or owner["id"] in picks
+    ):
+        raise IncompleteRun(owner["key"], "its pick inventory")
+    return guard, picks
+
+
+def verify_pick_roles(
+    owner: Mapping[str, Any],
+    pick: Mapping[str, Any],
+    caller: Mapping[str, Any] | None,
+    site: str,
+) -> None:
+    """Confirm the immutable owner and caller independently of current Jira keys."""
+    pick_props = pick.get("properties") or {}
+    declared = pick_props.get(PICK_MEMBER)
+    own = pick_props.get(PROPERTY) or {}
+    origin = reported_holder(own.get("runOrigin"))
+    if (
+        not isinstance(declared, dict)
+        or declared.get("run") != owner["id"]
+        or not isinstance(condition := declared.get("condition"), str)
+        or not condition.strip()
+        or not origin
+        or origin.issue_id != owner["id"]
+        or own.get("run") not in (owner["key"], origin.key)
+        or not own.get("step")
+        or own.get("kind") == "guard"
+        or own.get("calls")
+    ):
+        raise IncompleteRun(owner["key"], pick["key"])
+    if caller is None:
+        if own.get("within") or own.get("callerId"):
+            raise IncompleteRun(owner["key"], pick["key"])
+        return
+    caller_props = caller.get("properties") or {}
+    caller_own = caller_props.get(PROPERTY) or {}
+    caller_member = caller_props.get(PICK_MEMBER)
+    caller_origin = reported_holder(caller_own.get("runOrigin"))
+    if (
+        not own.get("within")
+        or own.get("callerId") != caller["id"]
+        or not caller_own.get("calls")
+        or not caller_origin
+        or caller_origin.issue_id != owner["id"]
+        or caller_own.get("run") not in (owner["key"], caller_origin.key)
+        or not isinstance(caller_member, dict)
+        or caller_member.get("run") != owner["id"]
+        or not blocking_link_ids(caller, None, pick["id"], expected_site=site)
+    ):
+        raise IncompleteRun(owner["key"], pick["key"])
+
+
+def pick_guard_receipt(owner: Mapping[str, Any], guard: Mapping[str, Any]) -> Record | None:
+    when = moment((guard.get("fields") or {}).get("statuscategorychangedate"))
+    if when is None:
+        return None
+    return {"run": owner["id"], "guard": guard["id"], "closedAt": when.isoformat()}
+
+
+def pick_guard_released(
+    owner: Mapping[str, Any], guard: Mapping[str, Any], *, confirm_receipt: bool = True
+) -> bool:
+    """Only a confirmed release of this exact pour can authorize settlement."""
+    ours = poured_root_metadata(owner)
+    props = guard.get("properties") or {}
+    stored = props.get(PROPERTY) or {}
+    origin = reported_holder(stored.get("runOrigin"))
+    status = (guard.get("fields") or {}).get("status") or {}
+    expected = pick_guard_receipt(owner, guard)
+    return bool(
+        ours.get("whole")
+        and origin
+        and origin.issue_id == owner["id"]
+        and stored.get("kind") == "guard"
+        and guard.get("key") == ours.get("guard")
+        and expected is not None
+        and (not confirm_receipt or props.get(PICK_ACTIVATION) == expected)
+        and (status.get("statusCategory") or {}).get("key") == "done"
+    )
+
+
+def check_filtered_run_requirements(
+    checkout: str, project: str, owner: dict[str, Any], guard: str
+) -> None:
+    """Skip only the authored members of this pour. Keep independent prerequisites."""
+    run = owner["key"]
+    members = discovered_members(checkout, project, owner, require_complete=True)
+    props = owner.get("properties") or {}
+    roles: dict[str, str] = {}
+    for key, role in props.items():
+        if key.startswith(MEMBER_ROLE):
+            ident = role.get("memberId") if isinstance(role, dict) else None
+            if not isinstance(ident, str) or not ident.isdecimal():
+                raise IncompleteRun(run, key[len(MEMBER_ROLE) :])
+            roles[key[len(MEMBER_ROLE) :]] = ident
+    original = set(roles.values())
+    declared = poured_root_metadata(owner).get("choiceItems")
+    if (
+        not isinstance(declared, list)
+        or not all(isinstance(key, str) for key in declared)
+        or set(declared) != roles.keys()
+        or not roles
+        or len(declared) != len(roles)
+        or len(original) != len(roles)
+        or not original.issubset({issue["id"] for issue in members.values()})
+    ):
+        raise IncompleteRun(run, "its original pick run members")
+    sources = {run: owner, **members}
+    children = native_completion_children(checkout, {run}, sources, descendants=False)
+    exact = exact_pick_children([owner["id"]])[owner["id"]]
+    for ident in exact:
+        if ident in original or ident == guard:
+            continue
+        child = read_issue(ident)
+        if not child or child["id"] != ident:
+            raise IncompleteRun(run, ident)
+        parent = child["fields"].get("parent") or {}
+        if (parent.get("id") or parent.get("key")) != (owner["id"] if parent.get("id") else run):
+            raise RunChanged(run)
+        if child["key"] in sources and sources[child["key"]]["id"] != ident:
+            raise RunChanged(run)
+        sources[child["key"]] = child
+        children.setdefault(run, []).append(child["key"])
+    required: dict[str, dict[str, Any]] = {}
+    choices = NativeChildChoices(checkout)
+    for key in members.keys() | set(children.get(run, ())):
+        issue = sources.get(key)
+        if issue is None:
+            raise IncompleteRun(run, key)
+        if issue["id"] in original or issue["id"] == guard:
+            continue
+        item = record(issue)
+        if not choice_ancestors(item) or not choices.excluded_member(issue, item):
+            required[issue["id"]] = issue
+    cfg = config()
+    site = cfg[0] if cfg else None
+
+    def collect_needs(waiting: dict[str, Any]) -> None:
+        for link in waiting["fields"].get("issuelinks") or []:
+            if (link.get("type") or {}).get("name") != "Blocks" or not link.get("inwardIssue"):
+                continue
+            needed = native_prerequisite(waiting, link, expected_site=site)
+            evidence = read_issue(needed["id"])
+            if evidence is None or evidence.get("id") != needed["id"]:
+                raise IncompleteRun(run, needed.get("key") or needed["id"])
+            required[evidence["id"]] = evidence
+
+    collect_needs(owner)
+    checked: set[str] = set()
+    while required:
+        ident, issue = required.popitem()
+        if ident in checked:
+            continue
+        checked.add(ident)
+        item = record(issue)
+        key = item["id"]
+        if item["status"] != "closed":
+            raise JiraError(409, "%s still requires %s." % (run, key))
+        if verified_run(issue, owner=owner):
+            waits = open_children(checkout, project, key, {}, (), set(), True, issue, exact=True)
+        else:
+            waits = blockers(checkout, project, key, item, issue, first=True)
+        if waits:
+            raise JiraError(409, "%s still requires %s." % (run, waits[0]))
+        collect_needs(issue)
+        for child_id in exact_pick_children([ident], site=site)[ident]:
+            child = read_issue(child_id)
+            if child is None or child["id"] != child_id:
+                raise IncompleteRun(run, child_id)
+            parent = child["fields"].get("parent") or {}
+            if (parent.get("id") or parent.get("key")) != (ident if parent.get("id") else key):
+                raise RunChanged(run)
+            row = record(child)
+            if not choice_ancestors(row) or not choices.excluded_member(child, row):
+                required[child_id] = child
+
+
+def read_held_pick_inventory(
+    issue: dict[str, Any],
+    sources: Mapping[str, dict[str, Any]],
+    root: Record,
+    items: list[Record],
+    *,
+    confirm_guard_receipt: bool = True,
+) -> None:
+    """Project the pick inventory and confirmed outcomes without authorizing work."""
+    props = issue.get("properties") or {}
+    if PICK_INVENTORY not in props:
+        if (props.get(PROPERTY) or {}).get("inlinePicks") is True:
+            raise IncompleteRun(root["id"], "its pick inventory")
+        return
+    native_guard, picks = native_pick_inventory(issue)
+    pick_ids = set(picks)
+    cfg = config()
+    if cfg is None or not root.get("pickIdentity"):
+        raise IncompleteRun(root["id"], "its pick inventory")
+    project = issue["fields"]["project"]["key"]
+    owner = IssueTarget.from_issue(issue, project)
+    members: dict[str, tuple[IssueTarget, Record]] = {}
+    for item in items:
+        source = sources.get(item["id"])
+        if source is None or (source.get("fields", {}).get("project") or {}).get("key") != project:
+            continue
+        target = IssueTarget.from_issue(source, project)
+        if target.native_id in members or item.get("run") != root["id"]:
+            raise IncompleteRun(root["id"], item["id"])
+        members[target.native_id] = (target, item)
+
+    guard = members.get(native_guard)
+    if (
+        not guard
+        or guard[1]["kind"] != "guard"
+        or guard[1]["id"] != root.get("guard")
+        or (
+            guard[1]["status"] == "closed"
+            and not pick_guard_released(
+                issue, sources[guard[1]["id"]], confirm_receipt=confirm_guard_receipt
+            )
+        )
+    ):
+        raise IncompleteRun(root["id"], str(root.get("guard") or "its pick pour guard"))
+
+    def member(ident: str) -> tuple[IssueTarget, Record]:
+        if ident not in members:
+            raise IncompleteRun(root["id"], ident)
+        return members[ident]
+
+    def dependencies(data: Mapping[str, Any], key: str) -> list[str]:
+        ids = data.get(key, [])
+        if not isinstance(ids, list) or any(not isinstance(ident, str) for ident in ids):
+            raise IncompleteRun(root["id"], key)
+        return [member(ident)[1]["id"] for ident in ids]
+
+    callers: dict[str, IssueTarget | None] = {}
+    for native, (target, item) in members.items():
+        props_of_member = sources[item["id"]].get("properties") or {}
+        if item["kind"] == "guard" and native not in pick_ids:
+            continue
+        data = props_of_member.get(PICK_MEMBER)
+        if not isinstance(data, dict) or data.get("run") != owner.native_id:
+            raise IncompleteRun(root["id"], target.key)
+        if native in pick_ids:
+            condition = data.get("condition")
+            if not isinstance(condition, str) or not condition.strip() or item["kind"] != "task":
+                raise IncompleteRun(root["id"], target.key)
+            item["pick"] = condition
+            item["pickAfter"] = dependencies(data, "after")
+            metadata = props_of_member.get(PROPERTY) or {}
+            caller = None
+            caller_issue = None
+            if item.get("within"):
+                caller, calling_item = member(str(metadata.get("callerId") or ""))
+                caller_issue = sources[calling_item["id"]]
+                item["within"] = caller.key
+            verify_pick_roles(issue, sources[item["id"]], caller_issue, cfg[0])
+            callers[native] = caller
+        elif "condition" in data:
+            raise IncompleteRun(root["id"], target.key)
+        item["pickGates"] = dependencies(data, "gates")
+
+    reports: list[Record] = []
+    observations: list[Record] = []
+    disposition = props.get(PICK_FILTER)
+    filtered = None
+    winning_filter: Record | None = None
+    for name, value in sorted(props.items()):
+        prefix = next(
+            (p for p in (PICK_TERMINAL_REPORT, PICK_OBSERVATION) if name.startswith(p)), None
+        )
+        if prefix is None:
+            continue
+        native, _, _ = name[len(prefix) :].partition(".")
+        target, item = member(native)
+        if (
+            native not in callers
+            or not isinstance(value, dict)
+            or not isinstance(basis := value.get("basis"), str)
+            or not basis
+        ):
+            raise IncompleteRun(root["id"], target.key)
+        receipt = PickReportSlot(cfg[0], owner, target, callers[native], basis).decode(name, value)
+        proof = props.get(PICK_EVIDENCE_CONFIRMED + name)
+        if proof is None:
+            continue
+        if proof != pick_evidence_receipt(receipt):
+            raise IncompleteRun(root["id"], target.key)
+        fields = ("basis", "result", "evidence", "evidenceVersion", "observedAt")
+        entry = {"item": item["id"], **{k: receipt[k] for k in fields if k in receipt}}
+        if receipt["result"] == "filter-out" and disposition == pick_filter_receipt(name, receipt):
+            filtered = item["id"]
+            winning_filter = entry
+        elif receipt["result"] == "undetermined":
+            observations.append(entry)
+        else:
+            reports.append(entry)
+
+    root["pickInventory"] = [member(native)[1]["id"] for native in picks]
+    # Observations describe evidence at its supplied time. Terminal reports
+    # follow them so an observation can never supersede a settled answer.
+    observations.sort(
+        key=lambda obs: (
+            datetime.datetime.fromisoformat(obs["observedAt"])
+            if "observedAt" in obs
+            else datetime.datetime.min.replace(tzinfo=datetime.UTC)
+        )
+    )
+    root["pickReports"] = observations + reports + ([winning_filter] if winning_filter else [])
+    if disposition is not None:
+        if not filtered or not pick_guard_released(issue, sources[guard[1]["id"]]):
+            raise IncompleteRun(root["id"], "the filter-out receipt")
+        root["filteredBy"] = filtered
+    # Managed work stays held until the public admission paths can enforce picks.
+    root["evidencePending"] = True
+
+
+class JiraPickRead(NamedTuple):
+    graph: Any
+    issues: dict[str, dict[str, Any]]
+    unfinishable: frozenset[str] = frozenset()
+
+
+class PickChoiceRecords(dict[str, Record]):
+    """Choice admission records backed by the exact active pick graph."""
+
+    def __init__(self, picks: Any):
+        super().__init__(picks.every)
+        self.picks = picks
+
+
+def pick_run_read(
+    checkout: str | None,
+    project: str,
+    native: str,
+    *,
+    include_peers: bool = True,
+) -> JiraPickRead | None:
+    if not checkout or not TRACKER["info"].get("picks"):
+        return None
+    captured: list[JiraPickRead] = []
+    listed = list_in_project(
+        {"root": checkout, "run": native, "scope": "all"},
+        project,
+        picks=captured,
+        migrate=False,
+        include_pick_peers=include_peers,
+    )
+    return captured[0] if listed["status"] == "completed" and captured else None
+
+
+def pick_source_owner(issue: Mapping[str, Any]) -> str | None:
+    props = issue.get("properties") or {}
+    if PICK_INVENTORY in props:
+        return str(issue["id"])
+    member = props.get(PICK_MEMBER)
+    if isinstance(member, dict):
+        origin = reported_holder((props.get(PROPERTY) or {}).get("runOrigin"))
+        if origin and member.get("run") == origin.issue_id:
+            return origin.issue_id
+    return None
+
+
+def pick_revisions_for(
+    records: Mapping[str, Record], issues: Mapping[str, dict[str, Any]]
+) -> dict[str, str]:
+    revisions = {}
+    for key in records.keys() & issues.keys():
+        issue = issues[key]
+        try:
+            revision = PickIssueRevision.from_issue(issue)
+        except JiraError:
+            continue  # An absent revision withholds a pick that needs it.
+        member = (issue.get("properties") or {}).get(PICK_MEMBER)
+        own_pick = isinstance(member, dict) and "condition" in member
+        revision_digest = pick_revision_digest(
+            {revision.native_id: revision},
+            closed_pick=revision.native_id if own_pick else None,
+        )
+        history = issue.get("pickChildHistory")
+        native_children = issue.get("pickCheckedChildren")
+        if history or native_children is not None:
+            revision_digest = hashlib.sha256(
+                json.dumps([revision_digest, history, native_children]).encode()
+            ).hexdigest()
+        revisions[key] = revision_digest
+    return revisions
+
+
+def pick_child_history(issues: dict[str, dict[str, Any]], inputs: set[str]) -> None:
+    """Read child-side history by native ID, including moves across projects."""
+    parents = {issues[key]["id"]: key for key in inputs}
+    known = {issue["id"] for issue in issues.values()}
+    for key in inputs:
+        source = issues[key]
+        known.update(source.get("pickCheckedChildren") or [])
+        known.update(receipt.native_id for receipt in parent_receipts(source) if receipt.native_id)
+        known.update(
+            name[len(PICK_KNOWN_CHILD) :]
+            for name in (source.get("properties") or {})
+            if name.startswith(PICK_KNOWN_CHILD) and name[len(PICK_KNOWN_CHILD) :].isdecimal()
+        )
+    # Discovery can find moves into or out of another project. Retained
+    # evidence is independently fetched by ID even when discovery omits it.
+    candidates = known | {i["id"] for i in search('created >= "1970-01-01"', fields="id")}
+    histories: dict[str, set[tuple[str, str]]] = {}
+    moves: dict[str, set[str]] = {}
+    dependencies: dict[str, set[str]] = {}
+
+    def collect(child: str, events: list[Any]) -> None:
+        for event in events:
+            if (
+                not isinstance(event, dict)
+                or not isinstance(event_id := event.get("id"), str)
+                or not isinstance(changes := event.get("items"), list)
+            ):
+                raise JiraError(409, "Jira returned an incomplete pick history event.")
+            for change in changes:
+                if not isinstance(change, dict):
+                    raise JiraError(409, "Jira returned an incomplete pick history change.")
+                field = str(change.get("field") or "").casefold()
+                if field in ("link", "issuelinks"):
+                    dependencies.setdefault(child, set()).add(event_id)
+                if field not in ("issueparentassociation", "parent", "epic link"):
+                    continue
+                moves.setdefault(child, set()).add(event_id)
+                for side in ("from", "to"):
+                    parent = parents.get(str(change.get(side)))
+                    if parent is None and not change.get(side):
+                        previous = change.get(side + "String")
+                        if isinstance(previous, str) and previous in inputs:
+                            parent = previous
+                    if parent is not None:
+                        histories.setdefault(parent, set()).add((child, event_id))
+
+    ordered = sorted(candidates)
+    for at in range(0, len(ordered), 1000):
+        ids = ordered[at : at + 1000]
+        body: Record = {"issueIdsOrKeys": ids}
+        tokens: set[str] = set()
+        returned: set[str] = set()
+        while True:
+            page = call("POST", "/rest/api/3/changelog/bulkfetch", body)
+            groups = page.get("issueChangeLogs") if isinstance(page, dict) else None
+            if not isinstance(groups, list):
+                raise JiraError(409, "Could not verify Jira's pick child history.")
+            for group in groups:
+                if (
+                    not isinstance(group, dict)
+                    or (child := str(group.get("issueId"))) not in ids
+                    or not isinstance(events := group.get("changeHistories"), list)
+                ):
+                    raise JiraError(409, "Could not verify the issue in Jira's pick history.")
+                returned.add(child)
+                collect(child, events)
+            token = page.get("nextPageToken")
+            if not token:
+                break
+            if not isinstance(token, str) or token in tokens:
+                raise JiraError(409, "Jira repeated a pick child history page.")
+            tokens.add(token)
+            body["nextPageToken"] = token
+        # A bulk response may omit an issue entirely. Read its own history
+        # before drawing any conclusion about previous attachments.
+        for child in sorted(set(ids) - returned):
+            start = 0
+            while True:
+                try:
+                    page = call(
+                        "GET",
+                        of(child, "changelog"),
+                        query={"startAt": start, "maxResults": 100},
+                    )
+                except JiraError as failure:
+                    if start == 0 and child not in known and failure.status in (403, 404):
+                        break  # Search alone established no relation to this evidence.
+                    raise
+                if (
+                    not isinstance(page, dict)
+                    or page.get("startAt") != start
+                    or not isinstance(total := page.get("total"), int)
+                    or not isinstance(events := page.get("values"), list)
+                ):
+                    raise JiraError(
+                        409, "Could not confirm the pick history of Jira issue %s." % child
+                    )
+                collect(child, events)
+                start += len(events)
+                if page.get("isLast") is True and start == total:
+                    break
+                if not events or start >= total or page.get("isLast") is not False:
+                    raise JiraError(
+                        409, "Jira returned incomplete pick history for issue %s." % child
+                    )
+    site = (config() or ("",))[0]
+    for key in inputs:
+        issue = issues[key]
+        events = histories.get(key, set())
+        issue["pickChildHistory"] = sorted(events)
+        linked = set(issue.get("pickCheckedChildren") or [])
+        linked.update(child for child, _ in events)
+        props = issue.get("properties") or {}
+        for child in sorted(linked):
+            name = PICK_KNOWN_CHILD + child
+            if name in props:
+                continue
+            try:
+                call("PUT", of(issue["id"], "properties", name), True, expected_site=site)
+            except JiraError as failure:
+                if failure.status not in (403, 404):
+                    raise
+            else:
+                issue.setdefault("properties", {})[name] = True
+    for issue in issues.values():
+        for field, events in (
+            ("pickParentRevision", moves.get(issue["id"])),
+            ("pickDependencyRevision", dependencies.get(issue["id"])),
+        ):
+            if events:
+                issue[field] = hashlib.sha256(json.dumps(sorted(events)).encode()).hexdigest()
+
+
+def exact_pick_children(ids: Iterable[str], *, site: str | None = None) -> dict[str, list[str]]:
+    """Read each parent's native child collection directly from Jira."""
+    ordered = sorted(set(ids))
+    children: dict[str, list[str]] = {}
+    for at in range(0, len(ordered), 8):
+        batch = ordered[at : at + 8]
+        reply = call(
+            "POST",
+            "/rest/api/3/expression/evaluate",
+            {
+                "context": {
+                    "custom": {
+                        "parents": [
+                            {"type": "issue", "id": property_target(ident)} for ident in batch
+                        ]
+                    }
+                },
+                "expression": "parents.map(i => [i.id, i.childIssues.map(c => c.id)])",
+            },
+            expected_site=site,
+        )
+        values = reply.get("value") if isinstance(reply, dict) else None
+        if not isinstance(values, list):
+            raise JiraError(409, "Jira could not confirm the pick's native children.")
+        for pair in values:
+            if (
+                not isinstance(pair, list)
+                or len(pair) != 2
+                or type(pair[0]) is not int
+                or (native := str(pair[0])) not in batch
+                or native in children
+                or not isinstance(pair[1], list)
+                or any(type(child) is not int or not 0 < child < 2**53 for child in pair[1])
+                or len(pair[1]) != len(set(pair[1]))
+            ):
+                raise JiraError(409, "Jira returned an incomplete pick child inventory.")
+            children[native] = sorted(map(str, pair[1]))
+        if not set(batch) <= children.keys():
+            raise JiraError(409, "Jira omitted a parent from the pick child inventory.")
+    return children
+
+
+def confirm_pick_children(
+    records: dict[str, Record], issues: dict[str, dict[str, Any]], inputs: set[str]
+) -> None:
+    """Supplement discovery with exact native children of every pick input."""
+    native = {issue["id"]: issue for issue in issues.values()}
+    frontier = set(inputs)
+    checked: dict[str, list[str]] = {}
+    while frontier:
+        parents = {issues[key]["id"]: key for key in frontier}
+        following: set[str] = set()
+        for ident, children in exact_pick_children(parents).items():
+            key = parents[ident]
+            checked[ident] = children
+            issues[key]["pickCheckedChildren"] = children
+            required = set(records[key].get("nativeChildren") or [])
+            for child in children:
+                raw = native.get(child) or read_issue(child)
+                if raw is None or raw["id"] != child:
+                    raise IncompleteRun(key, child)
+                parent = raw["fields"].get("parent") or {}
+                observed, expected = (
+                    (str(parent["id"]), ident) if parent.get("id") else (parent.get("key"), key)
+                )
+                if observed != expected:
+                    raise RunChanged(key)
+                name = raw["key"]
+                own = (raw.get("properties") or {}).get(PROPERTY) or {}
+                origin = reported_holder(own.get("runOrigin"))
+                if (origin and origin.issue_id == ident) or own.get("callerId") == ident:
+                    continue  # Poured membership already supplies these obligations.
+                if name not in records:
+                    records[name] = record(raw)
+                if name in issues and issues[name]["id"] != child:
+                    raise RunChanged(key)
+                issues[name] = native[child] = raw
+                required.add(name)
+                if child not in checked:
+                    following.add(name)
+            if required:
+                records[key]["nativeChildren"] = sorted(required)
+        frontier = {key for key in following if issues[key]["id"] not in checked}
+    if exact_pick_children(checked) != checked:
+        raise RunChanged(next(iter(inputs)))
+
+
+def pick_context(
+    checkout: str | None,
+    records: dict[str, Record],
+    raw: dict[str, dict[str, Any]],
+    candidates: list[str],
+) -> dict[str, Record]:
+    """Verify only the pick runs reached by these items and their required work."""
+    evaluator = globals().get("dotdiw_pick_snapshot")
+    if not checkout or not evaluator or not TRACKER["info"].get("picks"):
+        return records
+    if not any(pick_source_owner(issue) for issue in raw.values()):
+        return records
+    records = dict(records)
+    owners_read = {
+        raw[key]["id"]
+        for key, item in records.items()
+        if item.get("pickInventory") and key in raw and not item.get("evidencePending")
+    }
+    topo = {issue["id"]: issue for issue in raw.values()}
+    todo = list(candidates)
+    checked: set[str] = set()
+    while todo:
+        seed = todo.pop()
+        if seed in checked or seed not in records:
+            continue
+        checked.add(seed)
+        for item in required_evidence_inputs([records[seed]], records):
+            key = item["id"]
+            issue = raw.get(key)
+            if issue is None:
+                continue
+            native = pick_source_owner(issue)
+            if native is None or native in owners_read:
+                continue
+            owners_read.add(native)
+            try:
+                owner = topo.get(native) or read_issue(native)
+                if owner is None or owner["id"] != native:
+                    continue
+                project = owner["fields"]["project"]["key"]
+                read = pick_run_read(checkout, project, native, include_peers=False)
+            except JiraError:
+                continue
+            if read is None:
+                continue
+            projected = {
+                name: row
+                for name, row in read.graph.every.items()
+                if read.graph.owner(row).get("id") == owner["key"]
+                or name == record(owner).get("guard")
+            }
+            # Data from before the peer read cannot authenticate a newer
+            # peer revision under the same key, or another Jira allocation.
+            if any(
+                name not in read.issues
+                or (
+                    name in raw
+                    and (
+                        raw[name]["id"] != read.issues[name]["id"]
+                        or close_inputs_changed(raw[name], read.issues[name])
+                        or (
+                            "changelog" in raw[name]
+                            and raw[name]["changelog"] != read.issues[name].get("changelog")
+                        )
+                        or any(
+                            raw[name]["fields"].get(field) != read.issues[name]["fields"].get(field)
+                            for field in ("updated", "summary", "description")
+                        )
+                    )
+                )
+                for name in projected
+            ):
+                continue
+            for name, row in read.graph.every.items():
+                if name in read.issues and (name in projected or name not in records):
+                    records[name] = row
+                    raw[name] = read.issues[name]
+                    topo[raw[name]["id"]] = raw[name]
+            # Follow the exact dependencies introduced by this peer. Visit
+            # each scope at most once even when several tasks share it.
+            checked.discard(seed)
+            todo.append(seed)
+    snapshot = evaluator(records, pick_revisions_for(records, raw), require_revisions=True)
+    return PickChoiceRecords(snapshot)
+
+
+def issue_pick_scope(
+    issue: Mapping[str, Any],
+    *,
+    owner: dict[str, Any] | None = None,
+    parent_read: Callable[[str], dict[str, Any] | None] = read_issue,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Find a poured pick scope through membership or native attachment."""
+    if pending := staged_pick_hold(issue, owner):
+        return pending, owner
+    supported = bool(TRACKER["info"].get("picks"))
+    at = issue
+    seen = {str(issue["id"])}
+    while relationship := (at.get("fields") or {}).get("parent"):
+        address = relationship.get("id") or relationship.get("key")
+        if not address:
+            break
+        try:
+            parent = parent_read(address)
+        except JiraError as error:
+            if error.status not in (403, 404):
+                raise
+            parent = None
+        if not parent or (relationship.get("id") and parent.get("id") != address):
+            # Poured members carry their pick hold on the issue itself.
+            # An unreadable parent provides no pick scope for unmarked work.
+            return None, None
+        if parent["id"] in seen:
+            return str(parent["key"]), None
+        seen.add(parent["id"])
+        props = parent.get("properties") or {}
+        if PICK_INVENTORY in props:
+            # A native child of the run root can be independent work.
+            break
+        if pending := staged_pick_hold(parent):
+            return pending, verified_run(parent) if supported else None
+        at = parent
+    return None, None
+
+
+def active_pick_read(
+    checkout: str | None,
+    project: str,
+    issue: Mapping[str, Any],
+    *,
+    owner: dict[str, Any] | None = None,
+) -> JiraPickRead | None:
+    """Reload the activated run that owns the exact native issue."""
+    if not checkout or not TRACKER["info"].get("picks"):
+        return None
+    if owner is None:
+        owner = verified_run(issue) if record(dict(issue)).get("run") else dict(issue)
+    if not owner or PICK_INVENTORY not in (owner.get("properties") or {}):
+        return None
+    read = pick_run_read(checkout, project, owner["id"])
+    if read is None:
+        return None
+    current = read.issues.get(issue["key"])
+    if current is None or issue["key"] not in read.graph.every:
+        return None
+    if current["id"] != issue["id"] or close_inputs_changed(issue, current):
+        raise CloseInputsChanged(
+            current if current and current["id"] == issue["id"] else dict(issue)
+        )
+    return read
+
+
+def inherited_pick_hold(
+    checkout: str | None,
+    issue: Mapping[str, Any],
+    *,
+    parent_read: Callable[[str], dict[str, Any] | None] = read_issue,
+    known: JiraPickRead | None = None,
+    owners: dict[str, dict[str, Any] | None] | None = None,
+) -> str | None:
+    """Follow native attachments of the issue and of each verified enclosing run."""
+    seen: set[str] = set()
+    if owners is None:
+        owners = {}
+    todo = [(issue, False)]
+    while todo:
+        at, attached = todo.pop()
+        if at["id"] in seen:
+            continue
+        seen.add(at["id"])
+        props = at.get("properties") or {}
+        if attached and (held := staged_pick_hold(at)):
+            holder = (props.get(PICK_MEMBER) or {}).get("run")
+            key = at["key"]
+            picked: JiraPickRead | None
+            if known and key in known.issues and known.issues[key]["id"] == at["id"]:
+                picked = known
+            elif holder and TRACKER["info"].get("picks"):
+                owner = verified_run(at, owners=owners)
+                if owner is None or owner["id"] != holder:
+                    return held
+                picked = pick_run_read(
+                    checkout, owner["fields"]["project"]["key"], holder, include_peers=False
+                )
+            else:
+                return held
+            if picked is None or key not in picked.graph.every:
+                return held
+            ancestor = picked.graph.every[key]
+            top = picked.graph.owner(ancestor)
+            if not top or top.get("evidencePending") or not picked.graph.verified(top):
+                return held
+            if filtered := top.get("filteredBy"):
+                return str(filtered)
+            if held := choice_blocker(ancestor, picked.graph.every):
+                return held
+            for gate in [*picked.graph.gates(ancestor), *(ancestor.get("needs") or [])]:
+                prerequisite = picked.graph.every.get(gate)
+                if not prerequisite:
+                    return str(gate)
+                if held := closing_choice_blocker(
+                    prerequisite, picked.graph.every, picks=picked.graph
+                ):
+                    return held
+        elif attached:
+            ancestor = record(dict(at))
+            if ancestor.get("needs") or choice_ancestors(ancestor):
+                graph = execution_items(checkout, at["fields"]["project"]["key"], at["key"])
+                if (current := graph.get(at["key"])) is None:
+                    return str(at["key"])
+                if held := choice_blocker(current, graph):
+                    return held
+                for key in current.get("needs") or []:
+                    prerequisite = graph.get(key)
+                    if prerequisite is None:
+                        return str(key)
+                    if held := closing_choice_blocker(prerequisite, graph):
+                        return held
+        stored = (props.get(PROPERTY) or {}).get("run")
+        owner = verified_run(at, owners=owners) if stored else None
+        if stored and not owner:
+            return str(stored)
+        if owner:
+            todo.append((owner, False))
+        if relationship := (at.get("fields") or {}).get("parent"):
+            native = relationship.get("id")
+            address = native or relationship.get("key")
+            if owner and (owner["id"] if native else owner["key"]) == address:
+                continue  # The immutable owner is already queued.
+            if not address:
+                return str(at["key"])
+            try:
+                parent = parent_read(address)
+            except JiraError as error:
+                if error.status not in (403, 404):
+                    raise
+                parent = None
+            if parent is None or (native and parent["id"] != native):
+                return str(relationship.get("key") or address)
+            independent = PICK_INVENTORY in (parent.get("properties") or {})
+            todo.append((parent, not independent))
+    return None
+
+
+def pick_prerequisite_rows(
+    issue: Mapping[str, Any],
+    owner: dict[str, Any] | None,
+    inherited_call: bool,
+    exact: Callable[[str], dict[str, Any] | None],
+) -> Iterator[tuple[str, dict[str, Any] | None]]:
+    """Follow the native prerequisite IDs, excluding a caller's generated child edges."""
+    children = recorded_call_children(issue, owner) if inherited_call and owner else set()
+    for link in issue["fields"].get("issuelinks") or []:
+        inward = link.get("inwardIssue")
+        if (link.get("type") or {}).get("name") != "Blocks" or not inward:
+            continue
+        try:
+            endpoint = native_prerequisite(issue, dict(link))
+            native = str(endpoint["id"])
+            if native in children:
+                continue
+            needed = exact(native)
+        except JiraError as error:
+            if error.status not in (403, 404):
+                raise
+            yield str(inward.get("key") or issue["key"]), None
+            continue
+        if needed is None or str(needed["id"]) != native:
+            yield str(endpoint.get("key") or native), None
+            continue
+        metadata = (needed.get("properties") or {}).get(PROPERTY) or {}
+        if (
+            inherited_call
+            and metadata.get("within")
+            and (
+                metadata.get("callerId") == issue["id"]
+                or (
+                    not metadata.get("callerId")
+                    and metadata["within"] == issue["key"]
+                    and owner
+                    and verified_run(needed, owner=owner)
+                )
+            )
+        ):
+            continue
+        yield str(endpoint.get("key") or needed["key"]), needed
+
+
+def unsupported_pick_need(
+    issue: Mapping[str, Any],
+    *,
+    checkout: str | None = None,
+    lookup: Callable[[str], dict[str, Any] | None] = read_issue,
+    owners: dict[str, dict[str, Any] | None] | None = None,
+    native_children: dict[str, list[dict[str, Any]]] | None = None,
+    native_child: bool = False,
+    choosing: bool = False,
+    closing: bool = False,
+    check_branches: bool = True,
+    choice_scopes: dict[str, tuple[dict[str, Record], dict[str, dict[str, Any]]]] | None = None,
+) -> str | None:
+    """Recognize pick holds in the exact owner, attachment and prerequisite graph."""
+    todo = [(issue, native_child, False, choosing)]
+    fetched: dict[str, dict[str, Any] | None] = {str(issue["id"]): dict(issue)}
+    seen: set[tuple[str, bool, bool, bool]] = set()
+    if choice_scopes is None:
+        choice_scopes = {}
+    if owners is None:
+        owners = {}
+    if native_children is None:
+        native_children = {}
+    pending_parents: dict[str, Mapping[str, Any]] = {}
+    branch_hold: str | None = None
+
+    def exact(address: str) -> dict[str, Any] | None:
+        if address not in fetched:
+            try:
+                fetched[address] = lookup(address)
+            except JiraError as error:
+                if error.status not in (403, 404):
+                    raise
+                fetched[address] = None
+        return fetched[address]
+
+    def confirmed_choice(
+        current: Mapping[str, Any], scope: Mapping[str, Any]
+    ) -> tuple[RunChoice | None, dict[str, Record], dict[str, dict[str, Any]]]:
+        if scope["id"] not in choice_scopes:
+            raw: dict[str, dict[str, Any]] = {}
+            graph = choice_items(
+                checkout,
+                scope["fields"]["project"]["key"],
+                scope["key"],
+                owner_id=scope["id"],
+                evidence=raw,
+                migrate=False,
+                observe=False,
+                confirm=True,
+            )
+            choice_scopes[scope["id"]] = (graph, raw)
+        graph, raw = choice_scopes[scope["id"]]
+        key = current["key"]
+        verified = raw.get(key)
+        original = raw.get(issue["key"])
+        if (
+            not verified
+            or verified["id"] != current["id"]
+            or key not in graph
+            or close_inputs_changed(current, verified)
+            or (
+                original
+                and (original["id"] != issue["id"] or close_inputs_changed(issue, original))
+            )
+        ):
+            raise RunChanged(key)
+        for issue_row in raw.values():
+            fetched[str(issue_row["id"])] = issue_row
+            fetched[issue_row["key"]] = issue_row
+        return choice_in_records(graph[key], graph), graph, raw
+
+    while todo or pending_parents:
+        if not todo:
+            checked = required_native_children(checkout, pending_parents)
+            pending_parents.clear()
+            native_children.update(checked)
+            todo.extend(
+                (child, False, True, False) for children in checked.values() for child in children
+            )
+            continue
+        current, attached, required, deciding = todo.pop()
+        visit = (current["id"], attached, required, deciding)
+        if visit in seen:
+            continue
+        seen.add(visit)
+        props = current.get("properties") or {}
+        own = props.get(PROPERTY) or {}
+        # An independently attached child skips only this root's own picks.
+        if not (attached and PICK_INVENTORY in props):
+            if pending := staged_pick_hold(current):
+                return pending
+        owner = None
+        if stored := own.get("run"):
+            try:
+                owner = verified_run(current, owners=owners)
+            except JiraError as error:
+                if error.status not in (403, 404):
+                    raise
+                owner = None
+            if owner is None:
+                return str(stored)
+            todo.append((owner, False, False, False))
+        caller = None
+        if within := own.get("within"):
+            caller_id = stored_caller_id(current, owner)
+            caller = exact(str(caller_id or within))
+            if (
+                not caller
+                or (caller_id and caller["id"] != caller_id)
+                or not owner
+                or not verified_run(caller, owner=owner)
+                or not ((caller.get("properties") or {}).get(PROPERTY) or {}).get("calls")
+                or (not caller_id and not blocking_link_ids(caller, None, current["id"]))
+            ):
+                return str(within)
+            todo.append((caller, False, False, False))
+        if own.get("whenChoice") is not None:
+            authorizer = caller or owner
+            if authorizer is None:
+                return str(current["key"])
+            if check_branches:
+                view, _, _ = confirmed_choice(authorizer, owner or authorizer)
+                if (
+                    not view
+                    or view["status"] != "filled"
+                    or view.get("outcome") != own["whenChoice"]
+                ):
+                    # Continue through the choice's inputs to find the upstream hold.
+                    branch_hold = str(authorizer["key"])
+            todo.append((authorizer, False, False, True))
+        if (deciding or required or (closing and current["id"] == issue["id"])) and own.get(
+            "choice"
+        ):
+            decision = record(dict(current))
+            if decision["choice"]["needs"] or extra_choice_sources(decision):
+                key = current["key"]
+                view, graph, raw = confirmed_choice(current, owner or current)
+                if view is None:
+                    return str(key)
+                todo.extend(
+                    (raw[name], False, True, False) for name in choice_inputs(key, view, graph)
+                )
+        if parent := current["fields"].get("parent"):
+            native = parent.get("id")
+            address = str(native or parent.get("key") or "")
+            if owner is None or address != str(owner["id"] if native else owner["key"]):
+                above = exact(address) if address else None
+                if above is None or (native and str(above["id"]) != address):
+                    return str(parent.get("key") or address or current["key"])
+                todo.append((above, True, False, False))
+        if required:
+            needed = record(dict(current))
+        else:
+            needed = None
+        if needed and any(obligation_scopes(needed)):
+            # Use the completion graph's verified members and branch exclusions.
+            # A Done aggregate can still depend on a member whose evidence is held.
+            sources: dict[str, dict[str, Any]] = {}
+            key = current["key"]
+            graph = choice_items(
+                checkout,
+                current["fields"]["project"]["key"],
+                key,
+                owner_id=current["id"],
+                migrate=False,
+                observe=False,
+                evidence=sources,
+                confirm=True,
+            )
+            if key not in graph or close_inputs_changed(current, sources[key]):
+                raise RunChanged(key)
+            for member in required_evidence_inputs([graph[key]], graph):
+                if member.get("unverifiedMembership"):
+                    return str(member["id"])
+                if member["id"] != key:
+                    todo.append((sources[member["id"]], False, False, False))
+        elif needed:
+            native = str(current["id"])
+            if native not in native_children:
+                pending_parents[native] = current
+            else:
+                todo.extend((child, False, True, False) for child in native_children[native])
+        inherited_call = own.get("calls") and (
+            required or current["id"] != issue["id"] or native_child or deciding
+        )
+        for label, needed in pick_prerequisite_rows(current, owner, bool(inherited_call), exact):
+            if needed is None:
+                return label
+            todo.append((needed, False, True, False))
+    return branch_hold
+
+
+def pick_work_blocker(
+    checkout: str | None,
+    project: str,
+    issue: dict[str, Any],
+    *,
+    closing: bool = False,
+    check_branches: bool = True,
+) -> str | None:
+    """Require the same pick evidence at a managed write as at Ready."""
+    if not TRACKER["info"].get("picks"):
+        return unsupported_pick_need(
+            issue, checkout=checkout, closing=closing, check_branches=check_branches
+        ) or inherited_pick_hold(checkout, issue)
+    if inherited := inherited_pick_hold(checkout, issue):
+        return inherited
+    item = record(issue)
+    owner = verified_run(issue) if item.get("run") else None
+    pending, owner = issue_pick_scope(issue, owner=owner)
+    if not pending:
+        if item["needs"]:
+            raw: dict[str, dict[str, Any]] = {}
+            every = execution_items(checkout, project, issue["key"], evidence=raw)
+            if isinstance(every, PickChoiceRecords):
+                current = raw.get(issue["key"])
+                if (
+                    not current
+                    or current["id"] != issue["id"]
+                    or close_inputs_changed(issue, current)
+                ):
+                    raise RunChanged(issue["key"])
+                return closing_choice_blocker(
+                    every[issue["key"]],
+                    every,
+                    check_edges=True,
+                    ready=not closing,
+                )
+        return None
+    read = active_pick_read(checkout, project, issue, owner=owner)
+    if read is None:
+        return pending
+    current = read.graph.every[issue["key"]]
+    return closing_choice_blocker(
+        current,
+        read.graph.every,
+        picks=read.graph,
+        check_edges=True,
+        ready=not closing,
+        working=not closing,
+    )
+
+
+def settle_pick_job(task: PropertyTask) -> bool:
+    """Wait briefly for one submitted job. A later invocation can recover its receipt."""
+    until = time.monotonic() + 6
+    while True:
+        result = read_property_task(task)
+        if result["status"] == "COMPLETE":
+            return bool(property_update_count(task.native_id or "", result.get("result")))
+        if result["status"] in ("CANCELLED", "DEAD", "FAILED"):
+            return False
+        if time.monotonic() >= until:
+            raise JiraError(409, "Jira is still settling the pick report. Retry the same report.")
+        time.sleep(0.15)
+
+
+def pick_authority_sources(
+    snapshot: Any, pick: Record, view: Record, issues: Mapping[str, dict[str, Any]]
+) -> set[str]:
+    owner = snapshot.owner(pick)
+    sources = {pick["id"], owner["id"], *(view.get("context") or [])}
+    if caller := pick.get("within"):
+        sources.add(caller)
+    for key in sorted(sources):
+        record = snapshot.every.get(key)
+        if record:
+            sources.update(
+                row["id"]
+                for row in snapshot.native_ancestors(record, include_independent_roots=True)
+            )
+    if not sources <= issues.keys():
+        raise IncompleteRun(owner["id"], "its pick evidence")
+    return sources
+
+
+def reviewable_pick(
+    snapshot: Any, pick: Record, issues: Mapping[str, dict[str, Any]], owner: dict[str, Any]
+) -> bool:
+    """Only offer a report whose submission and publication fit Jira's limits."""
+    view = snapshot.view(pick)
+    if not view["reportable"]:
+        return True  # Preserve settled and already held observations.
+    try:
+        sources = pick_authority_sources(snapshot, pick, view, issues)
+        if len(sources) > PICK_EXPRESSION_ISSUES:
+            return False
+        evidence = {
+            issues[key]["id"]: PickIssueRevision.from_issue(issues[key]) for key in sorted(sources)
+        }
+        cfg = config()
+        if cfg is None:
+            return False
+        target = IssueTarget.from_issue(owner, owner["fields"]["project"]["key"])
+        caller = issues.get(pick.get("within") or "")
+        slot = PickReportSlot(
+            cfg[0],
+            target,
+            IssueTarget.from_issue(issues[pick["id"]], target.project),
+            IssueTarget.from_issue(caller, target.project) if caller else None,
+            view["basis"],
+        )
+        children = {
+            issue["id"]: issue["pickCheckedChildren"]
+            for issue in issues.values()
+            if issue["id"] in evidence and "pickCheckedChildren" in issue
+        }
+        for result in ("filter-out", "undetermined"):
+            # Fixed-length stand-ins cover every field in the queued proof.
+            receipt = {
+                **slot.identities(),
+                "submission": "0" * 32,
+                "result": result,
+                "checkedIssues": sorted(evidence),
+                "checkedChildren": children,
+                "checkedRevision": "0" * 64,
+                "completionRevision": "0" * 64,
+            }
+            observation: dict[str, str] | None = {} if result == "undetermined" else None
+            slot.admit(receipt, evidence, observation)
+        return True
+    except (JiraError, ValueError):
+        return False
+
+
+@journey("journey.answer-through-the-tracker")
+def jira_record_pick(request: Request) -> Response:
+    cfg = config()
+    if cfg is None:
+        return dict(NOT_CONFIGURED)
+    checkout = request.get("root")
+    project, refused = opened(checkout)
+    if refused or not checkout or not project:
+        return refused or dict(NO_WORKSPACE)
+    action_for = globals().get("dotdiw_pick_report_action")
+    if action_for is None or not TRACKER["info"].get("picks"):
+        return pick_refusal("unsupported", "This Jira adapter cannot settle inline picks.")
+    ident, basis, result = request["id"], request["basis"], request["result"]
+    provenance = {
+        key: request[key]
+        for key in ("evidence", "evidenceVersion", "observedAt")
+        if request.get(key) is not None
+    }
+    if result not in ("pass", "filter-out", "undetermined") or not valid_pick_provenance(
+        provenance
+    ):
+        return pick_refusal("bad-pick", "Give a valid pick result, basis and evidence.")
+    current_pick: Callable[[], tuple[JiraPickRead, Record, Record, str]] | None = None
+    try:
+        issue = fetch_here(ident, project)
+        if issue is None:
+            return pick_refusal("item-not-found", "%s names no issue here." % ident)
+        if inherited := inherited_pick_hold(checkout, issue):
+            return pick_refusal("pick-waiting", "%s awaits %s." % (ident, inherited))
+        declared = (issue.get("properties") or {}).get(PICK_MEMBER)
+        if not isinstance(declared, dict) or "condition" not in declared:
+            return pick_refusal("no-pick", "%s names no pick here." % ident)
+        owner = verified_run(issue)
+        if owner is None or owner["fields"]["project"]["key"] != project:
+            return pick_refusal("pick-waiting", "The Jira pick's run could not be verified.")
+        native = issue["id"]
+
+        def reread() -> tuple[JiraPickRead, Record, Record, str]:
+            held: list[JiraPickRead] = []
+            listed = list_in_project(
+                {"root": checkout, "run": owner["id"], "scope": "all"}, project, picks=held
+            )
+            if listed["status"] != "completed" or not held:
+                raise JiraError(
+                    409, listed["summary"] if not held else "The pick inventory changed."
+                )
+            read = held[0]
+            current = next((key for key, raw in read.issues.items() if raw["id"] == native), None)
+            item = read.graph.every.get(current or "") or {}
+            if current in read.unfinishable:
+                raise JiraError(409, "Jira's pick evidence exceeds the confirmation limits.")
+            if not item.get("pick"):
+                raise IncompleteRun(owner["key"], native)
+            view = read.graph.view(item)
+            report = {"item": item["id"], "basis": basis, "result": result, **provenance}
+            return read, item, view, action_for(view, report)
+
+        current_pick = reread
+        initial, pick, view, action = reread()
+        if action not in ("record", "resume", "unchanged"):
+            return pick_refusal(
+                action, "The pick's current evidence does not authorize that report."
+            )
+        if action == "unchanged":
+            return {
+                "status": "completed",
+                "item": pick,
+                "exitCode": 0,
+                "summary": "Read the recorded %s of %s." % (result, pick["id"]),
+            }
+        site = cfg[0]
+        target = IssueTarget.from_issue(initial.issues[pick["id"]], project)
+        scoped_owner = initial.issues[initial.graph.owner(pick)["id"]]
+        caller = initial.issues.get(pick.get("within") or "")
+        slot = PickReportSlot(
+            site,
+            IssueTarget.from_issue(scoped_owner, project),
+            target,
+            IssueTarget.from_issue(caller, project) if caller else None,
+            basis,
+        )
+        observation = provenance if result == "undetermined" else None
+
+        def authorize() -> None:
+            latest, current, current_view, still = reread()
+            current_owner = latest.issues[scoped_owner["key"]]
+            if still not in ("record", "resume", "unchanged") or (
+                current_view["state"] != "filtered"
+                and not (result == "filter-out" and admitted_filter(current_owner, basis))
+                and latest.graph.evidence_bases[current["id"]] != basis
+            ):
+                raise RunChanged(scoped_owner["key"])
+
+        accepted = slot.read(observation)
+        if accepted is None:
+            sources = pick_authority_sources(initial.graph, pick, view, initial.issues)
+            reservation = slot.submit(
+                result,
+                provenance,
+                [PickIssueRevision.from_issue(initial.issues[key]) for key in sorted(sources)],
+                checked_children={
+                    initial.issues[key]["id"]: initial.issues[key]["pickCheckedChildren"]
+                    for key in sorted(sources)
+                    if "pickCheckedChildren" in initial.issues[key]
+                },
+                skipped_after=frozenset(
+                    initial.issues[key]["id"]
+                    for key in pick.get("pickAfter") or []
+                    if key in initial.issues
+                    and choice_inactive(initial.graph.every[key], initial.graph.every)
+                ),
+            )
+            if settle_pick_job(reservation.task):
+                reservation.confirm()
+            accepted = slot.read(observation)
+        if accepted is None:
+            raise JiraError(409, "Jira could not confirm the pick reservation.")
+        if accepted["result"] != result:
+            return pick_refusal("pick-filled", "That basis already has a terminal report.")
+        if accepted.get("evidenceConfirmed") is not True:
+            authorize()
+            if proof := slot.confirm_evidence(observation):
+                if settle_pick_job(proof.task):
+                    proof.confirm()
+            accepted = slot.read(observation)
+            if accepted is None or accepted.get("evidenceConfirmed") is not True:
+                raise JiraError(409, "Jira could not confirm the pick's evidence receipt.")
+        if result == "undetermined":
+            authorize()
+            current = target.read()
+            if record(current)["status"] == "closed":
+                transition = way_to(target.native_id, "new")
+                authorize()
+                if not transition or close_inputs_changed(current, target.read()):
+                    raise JiraError(409, "Could not confirm reopening %s." % current["key"])
+                call(
+                    "POST",
+                    of(target.native_id, "transitions"),
+                    {"transition": {"id": transition}},
+                    expected_site=site,
+                )
+            _, final, final_view, _ = reread()
+            if final_view["basis"] != basis or final_view["state"] != "undetermined":
+                raise RunChanged(scoped_owner["key"])
+        else:
+            if result == "filter-out":
+                authorize()
+                if job := slot.reserve_filter(checkout):
+                    settle_pick_job(job)
+                authorize()
+                current = slot.owner.read()
+                disposition = (current.get("properties") or {}).get(PICK_FILTER)
+                if disposition != pick_filter_receipt(slot.property_name(), accepted):
+                    raise JiraError(409, "The Jira run's filter disposition has not settled.")
+                if not admitted_filter(current, basis):
+                    call(
+                        "PUT",
+                        of(
+                            slot.owner.native_id,
+                            "properties",
+                            PICK_FILTER_ADMITTED + disposition["submission"],
+                        ),
+                        disposition,
+                        expected_site=site,
+                    )
+                    if not admitted_filter(slot.owner.read(), basis):
+                        raise RunChanged(scoped_owner["key"])
+            slot.finish_task(checkout, result, authorize=authorize)
+            if result == "filter-out":
+                slot.finish_filtered_run(checkout)
+            else:
+                in_the_wake(checkout, project, target.read(), set())
+            _, final, final_view, _ = reread()
+            if final_view["basis"] != basis or final_view["state"] != (
+                "filtered" if result == "filter-out" else "passed"
+            ):
+                raise RunChanged(scoped_owner["key"])
+        return {
+            "status": "completed",
+            "item": final,
+            "exitCode": 0,
+            "summary": "Recorded %s on %s." % (result, final["id"]),
+        }
+    except RunChanged as error:
+        if current_pick is not None:
+            with contextlib.suppress(JiraError):
+                _, item, _, action = current_pick()
+                if action == "unchanged":
+                    return {
+                        "status": "completed",
+                        "item": item,
+                        "exitCode": 0,
+                        "summary": "Read the recorded %s of %s." % (result, item["id"]),
+                    }
+        return pick_refusal("changed-since-read", error.text)
+    except JiraError as error:
+        return failed(error)
+
+
+def pick_refusal(reason: str, summary: str) -> Response:
+    return {
+        "status": "blocked" if reason == "pick-waiting" else "failed",
+        "reason": reason,
+        "summary": summary,
+        "exitCode": 1,
+    }
+
+
+def evaluate_pick_inventory(
+    owner: dict[str, Any],
+    sources: Mapping[str, dict[str, Any]],
+    context: dict[str, Any],
+    members: list[Record],
+    *,
+    checkout: str | None = None,
+    include_peers: bool = True,
+) -> JiraPickRead | None:
+    """Evaluate one activated inventory with the shared pick rules and exact native evidence."""
+    evaluator = globals().get("dotdiw_pick_snapshot")
+    root = context["runRoot"]
+    guard = sources.get(root.get("guard") or "")
+    if (
+        not evaluator
+        or not root.get("pickInventory")
+        or not guard
+        or not pick_guard_released(owner, guard)
+    ):
+        return None
+    issues = {**sources, root["id"]: owner}
+    records = {item["id"]: item for item in [root, *members, *context.get("choiceContext", [])]}
+    if not TRACKER["info"].get("picks"):
+        # Preserve receipts as history without certifying a current disposition.
+        return None
+    for item in [root, *members]:
+        raw = issues.get(item["id"])
+        if raw is None or raw.get("key") != item["id"]:
+            raise IncompleteRun(root["id"], item["id"])
+        if not item.get("unverifiedMembership") and not record(raw, hold_picks=False).get(
+            "evidencePending"
+        ):
+            item.pop("evidencePending", None)
+    native = {issue["id"]: issue for issue in issues.values()}
+    ancestry = list(issues.values())
+    checked: set[str] = set()
+    attached: set[str] = set()
+    while ancestry:
+        current = ancestry.pop()
+        if current["id"] in checked:
+            continue
+        checked.add(current["id"])
+        relationship = current["fields"].get("parent") or {}
+        address = relationship.get("id") or relationship.get("key")
+        if not address:
+            continue
+        if existing := native.get(address) or issues.get(address):
+            row = records[current["key"]]
+            if existing["key"] not in (row.get("run"), row.get("within")):
+                attached.add(existing["key"])
+            continue
+        parent = read_issue(address)
+        row = records[current["key"]]
+        if (
+            not parent
+            or (relationship.get("id") and parent["id"] != address)
+            or (parent["key"] in issues and issues[parent["key"]]["id"] != parent["id"])
+        ):
+            row["evidencePending"] = True
+            continue
+        row["parent"] = parent["key"]
+        attached.add(parent["key"])
+        pending = [parent]
+        while pending:
+            prerequisite = pending.pop()
+            key, ident = prerequisite["key"], prerequisite["id"]
+            if ident in native:
+                continue
+            if key in issues and issues[key]["id"] != ident:
+                raise RunChanged(key)
+            records[key] = record(prerequisite)
+            issues[key] = native[ident] = prerequisite
+            ancestry.append(prerequisite)
+            for link in prerequisite["fields"].get("issuelinks") or []:
+                if (link.get("type") or {}).get("name") != "Blocks" or not link.get("inwardIssue"):
+                    continue
+                endpoint = native_prerequisite(prerequisite, link)
+                if endpoint["id"] in native:
+                    continue
+                needed = read_issue(endpoint["id"])
+                if not needed or needed["id"] != endpoint["id"]:
+                    records[key]["evidencePending"] = True
+                else:
+                    pending.append(needed)
+    if include_peers:
+        records = pick_context(
+            checkout, records, issues, [root["id"], *(i["id"] for i in members), *sorted(attached)]
+        )
+    snapshot = (
+        records.picks
+        if isinstance(records, PickChoiceRecords)
+        else evaluator(records, pick_revisions_for(records, issues), require_revisions=True)
+    )
+    if not snapshot.verified(root):
+        raise IncompleteRun(root["id"], "its pick evidence")
+    # An audited parent can return to its old child set without any change
+    # to the parent's Jira fields. Keep a durable history of the verified
+    # sets used by these picks, including observations before the first vote.
+    inputs = set(root["pickInventory"]) | {
+        key
+        for item in root["pickInventory"]
+        for key in snapshot.view(records[item]).get("context") or []
+    }
+    inputs &= records.keys() & issues.keys()
+    confirm_pick_children(records, issues, inputs)
+    owner["pickCheckedChildren"] = exact_pick_children([owner["id"]])[owner["id"]]
+    pick_child_history(issues, inputs)
+    for key in records.keys() & issues.keys():
+        for source, target in (
+            ("pickParentRevision", "parentRevision"),
+            ("pickDependencyRevision", "dependencyRevision"),
+        ):
+            if revision := issues[key].get(source):
+                records[key][target] = revision
+    for key in sorted(inputs):
+        evidence = records[key]
+        if evidence.get("unverifiedMembership") or evidence.get("evidencePending"):
+            continue
+        children = evidence.get("nativeChildren") or []
+        if any(child not in issues for child in children):
+            continue
+        identities = sorted(issues[child]["id"] for child in children)
+        stamp = hashlib.sha256(json.dumps(identities).encode()).hexdigest()
+        remember_observation(issues[key], stamp, pick_children=True)
+    snapshot = evaluator(records, pick_revisions_for(records, issues), require_revisions=True)
+    if include_peers:
+        native = {issue["id"]: issue for issue in issues.values()}
+        native.update(issues)
+        known = JiraPickRead(snapshot, issues)
+        owners: dict[str, dict[str, Any] | None] = {owner["id"]: owner}
+        scoped = ({member["id"] for member in members} | inputs) - {root["id"]}
+        for key in sorted(scoped):
+            if inherited_pick_hold(
+                checkout,
+                issues[key],
+                parent_read=lambda address: native.get(address) or read_issue(address),
+                known=known,
+                owners=owners,
+            ):
+                records[key]["evidencePending"] = True
+        snapshot = evaluator(records, snapshot.revisions, require_revisions=True)
+    if (
+        (filtered := root.get("filteredBy"))
+        and root["status"] != "closed"
+        and not admitted_filter(owner)
+    ):
+        reserved = snapshot.view(records[filtered])
+        if snapshot.evidence_bases[filtered] != reserved["basis"]:
+            # A pending disposition cannot hide evidence changed while Jira
+            # was executing its job. A new authorized report may replace it.
+            root.pop("filteredBy", None)
+            snapshot = evaluator(records, snapshot.revisions, require_revisions=True)
+    too_large = [
+        key
+        for key in root["pickInventory"]
+        if not reviewable_pick(snapshot, records[key], issues, owner)
+    ]
+    if too_large:
+        for key in too_large:
+            records[key]["evidencePending"] = True
+        snapshot = evaluator(records, snapshot.revisions, require_revisions=True)
+    context["pickEvidenceRevisions"] = snapshot.revisions
+    local = {root["id"], *(i["id"] for i in members)}
+    context["choiceContext"] = [item for key, item in records.items() if key not in local]
+    context["eligibleIds"] = [
+        item["id"]
+        for item in records.values()
+        if item["status"] == "open"
+        and item["kind"] != "guard"
+        and item["id"] != root["id"]
+        and snapshot.owner(item).get("id") == root["id"]
+        and closing_choice_blocker(item, records, check_edges=True, ready=True, picks=snapshot)
+        is None
+    ]
+    return JiraPickRead(snapshot, issues, frozenset(too_large))
+
+
 class CloseInputsChanged(RunChanged):
     def __init__(self, issue: dict[str, Any]) -> None:
         super().__init__(issue["key"])
@@ -8972,8 +12828,22 @@ class CloseInputsChanged(RunChanged):
 
 def close_properties(issue: Mapping[str, Any]) -> dict[str, Any]:
     """Properties consumed by the run, choice, dependency and sign-off checks."""
-    exact = (PROPERTY, FLAT_STEP_COUNT, LINK_HISTORY, PARENT_CURRENT, "dotdiw.revision")
+    exact = (
+        PROPERTY,
+        FLAT_STEP_COUNT,
+        LINK_HISTORY,
+        PARENT_CURRENT,
+        "dotdiw.revision",
+        PICK_INVENTORY,
+        PICK_MEMBER,
+        PICK_ACTIVATION,
+        PICK_FILTER,
+    )
     families = (
+        PICK_FILTER_ADMITTED,
+        PICK_TERMINAL_REPORT,
+        PICK_OBSERVATION,
+        PICK_EVIDENCE_CONFIRMED,
         MEMBER_ROLE,
         ADDED_ROLE,
         REPLACED_MEMBER,
@@ -9023,12 +12893,66 @@ def close_inputs_changed(checked: Mapping[str, Any], current: Mapping[str, Any])
     )
 
 
+class PickTransitionRestored(JiraError):
+    """A raced transition was reversed and confirmed in Jira."""
+
+
+def restore_pick_transition(
+    target: IssueTarget,
+    previous: Mapping[str, Any],
+    applied: dict[str, Any],
+    marker: Record,
+    failure: JiraError,
+    *,
+    site: str | None = None,
+) -> None:
+    """Restore a refused transition only while its own receipt is still current."""
+    name, value = marker["key"], marker["value"]
+    old_status = previous["fields"]["status"]
+    original = old_status.get("id")
+    current_status = applied["fields"]["status"]
+    choice = (applied.get("properties") or {}).get(name)
+    if not original or choice != value:
+        raise JiraError(409, failure.text + " Jira did not confirm ownership of the transition.")
+    reply = call("GET", of(target.native_id, "transitions"), expected_site=site)
+    undo = next(
+        (
+            step["id"]
+            for step in reply.get("transitions") or []
+            if (step.get("to") or {}).get("id") == original
+        ),
+        None,
+    )
+    fresh = target.read()
+    if (
+        undo is None
+        or fresh["fields"]["status"] != current_status
+        or fresh.get("changelog") != applied.get("changelog")
+        or (fresh.get("properties") or {}).get(name) != value
+    ):
+        raise JiraError(409, failure.text + " Jira could not safely restore the previous status.")
+    call(
+        "POST",
+        of(target.native_id, "transitions"),
+        {"transition": {"id": undo}},
+        expected_site=site,
+    )
+    if target.read()["fields"]["status"].get("id") != original:
+        raise JiraError(
+            409, failure.text + " Jira did not confirm the previous status was restored."
+        )
+    raise PickTransitionRestored(409, failure.text + " Restored the previous Jira status.")
+
+
 def close_one(
     target: IssueTarget,
     reason: str | None,
     observations: ObservedParents,
     checked: dict[str, Any] | None = None,
     before_transition: Callable[[], None] | None = None,
+    *,
+    expected_site: str | None = None,
+    after_transition: Callable[[dict[str, Any]], None] | None = None,
 ) -> bool:
     """Move to Done, confirm it, then record the reason.
 
@@ -9059,14 +12983,52 @@ def close_one(
         raise CloseInputsChanged(current)
     if before_transition is not None:
         before_transition()
-    call("POST", of(target.native_id, "transitions"), {"transition": {"id": transition}})
+    if not TRACKER["info"].get("picks"):
+        if waiting := unsupported_pick_need(current, checkout=observations.checkout, closing=True):
+            raise UnverifiedPickWork(current, waiting)
+    managed = (
+        TRACKER["info"].get("picks")
+        and checked is not None
+        and bool(
+            staged_pick_hold(checked) or issue_pick_scope(checked)[0] or record(checked)["needs"]
+        )
+    )
+    if managed and after_transition is None:
+
+        def recheck(applied: dict[str, Any]) -> None:
+            item = record(applied)
+            if waiting := blockers(
+                observations.checkout, target.project, item["id"], item, applied, first=True
+            ):
+                raise JiraError(409, "%s still requires %s." % (item["id"], waiting[0]))
+
+        after_transition = recheck
+    body: Record = {"transition": {"id": transition}}
+    marker = {"key": "dotdiw.pick-transition", "value": os.urandom(16).hex()}
+    if after_transition:
+        body["properties"] = [marker]
+    call("POST", of(target.native_id, "transitions"), body, expected_site=expected_site)
     try:
-        if record(target.read(observations))["status"] != "closed":
+        applied = target.read(observations)
+        if record(applied)["status"] != "closed":
             return False
+        if not TRACKER["info"].get("picks"):
+            if waiting := unsupported_pick_need(
+                applied, checkout=observations.checkout, closing=True
+            ):
+                raise UnverifiedPickWork(applied, waiting, saved=True)
+        if after_transition:
+            try:
+                after_transition(applied)
+            except JiraError as conflict:
+                restore_pick_transition(
+                    target, current, applied, marker, conflict, site=expected_site
+                )
         if reason:
             call("POST", of(target.native_id, "comment"), {"body": adf("closed: %s" % reason)})
     except JiraError as e:
-        e.closed = target.key
+        if not isinstance(e, PickTransitionRestored):
+            e.closed = target.key
         raise
     return True
 
@@ -9228,20 +13190,24 @@ def above_in_the_wake(
                 and stood_open_since(root["id"], since) is not True
             ):
                 break  # done when the issue was, or since, and opened again: as it stands
-            if root["status"] == "closed" or blockers(
-                checkout,
-                project,
-                root["id"],
-                root,
-                issue,
-                True,
-                choice_run=bool(
-                    ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")
-                ),
-            ):
-                break
-            wrote(checkout, root["id"], root.get("parent"), root.get("run"), root.get("within"))
             target = IssueTarget.from_issue(issue, project)
+            try:
+                if root["status"] == "closed" or blockers(
+                    checkout,
+                    project,
+                    root["id"],
+                    root,
+                    issue,
+                    True,
+                    choice_run=bool(
+                        ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")
+                    ),
+                ):
+                    break
+            except RunChanged:
+                issue = target.read()
+                continue
+            wrote(checkout, root["id"], root.get("parent"), root.get("run"), root.get("within"))
             try:
                 if close_one(target, "every step closed", ObservedParents(checkout), issue):
                     shut.append(target.read())
@@ -9259,6 +13225,8 @@ def close_awaiting_evidence(
     issue: dict[str, Any],
     observations: ObservedParents,
     aggregates: Mapping[str, IssueTarget] | None = None,
+    *,
+    closed_now: bool = False,
 ) -> Response | None:
     """Confirm every closure witness against the graph after the last native transition."""
     key = issue["key"]
@@ -9274,7 +13242,22 @@ def close_awaiting_evidence(
         owner = None
         records: dict[str, Record] = {}
         unavailable: dict[str, dict[str, Any]] = {}
-        if current["status"] == "closed" and (
+        pick_scope = None
+        if TRACKER["info"].get("picks"):
+            pick_scope, _ = issue_pick_scope(observed)
+        elif pending := unsupported_pick_need(observed, checkout=checkout, closing=True):
+            answer = UnverifiedPickWork(
+                observed, pending, saved=closed_now or ident in (aggregates or {})
+            ).response(closing=True)
+            if ident != key:
+                answer["item"] = requested
+            return answer
+        if current["status"] == "closed" and pick_scope:
+            owner = next(
+                iter(blockers(checkout, project, ident, current, observed, first=True)),
+                None,
+            )
+        elif current["status"] == "closed" and (
             current["needs"]
             or current.get("ownsRun")
             or current.get("run")
@@ -9317,7 +13300,7 @@ def close_awaiting_evidence(
             else:
                 current = records[ident]
                 owner = closing_choice_blocker(current, records, check_edges=True)
-        if not owner and current["status"] == "closed":
+        if not owner and current["status"] == "closed" and not pick_scope:
             inactive = {k for k, role in unavailable.items() if choice_inactive(role, records)}
             children = open_children(
                 checkout, project, ident, records, (), inactive, True, observed
@@ -9398,6 +13381,9 @@ def close_checked_issue(
         key = issue["key"]  # as Jira gives it, which reads a key in any case
         target = IssueTarget.from_issue(issue, project)
         item = record(issue)
+        if not TRACKER["info"].get("picks"):
+            if pending := unsupported_pick_need(issue, checkout=checkout, closing=True):
+                return UnverifiedPickWork(issue, pending).response(closing=True)
         if item["kind"] == "guard" and item["status"] == "closed":
             return {
                 "status": "blocked",
@@ -9431,7 +13417,9 @@ def close_checked_issue(
                 and request.get("closeReason")
                 and not item.get("reason")
             )
-            if waiting and not restore_reason:
+            if waiting and (
+                not restore_reason or (waiting.get("item") or {}).get("evidencePending")
+            ):
                 return waiting
             if request.get("closeReason") and not item.get("reason"):
                 checked = issue
@@ -9496,7 +13484,13 @@ def close_checked_issue(
             }
         discovery = choice_discovery(project, issue, checkout)
         wrote(checkout, key, item.get("parent"), item.get("run"), item.get("within"))
-        if not close_one(target, request.get("closeReason"), observations, issue):
+
+        if not close_one(
+            target,
+            request.get("closeReason"),
+            observations,
+            issue,
+        ):
             return {
                 "status": "failed",
                 "exitCode": 1,
@@ -9528,10 +13522,28 @@ def close_checked_issue(
             }
         after = in_the_wake(checkout, project, issue, keep)
         observed = target.read(observations)
-        if waiting := close_awaiting_evidence(checkout, project, observed, observations, after):
+        if waiting := close_awaiting_evidence(
+            checkout, project, observed, observations, after, closed_now=True
+        ):
             return waiting
         item = public_record(observed)
         closed = [item["id"], *after]
+    except UnverifiedPickWork as e:
+        answer = e.response(closing=True)
+        if e.issue["id"] != target.native_id:
+            try:
+                answer["item"] = public_record(target.read(observations))
+                answer["summary"] += " Jira also reports %s as %s." % (
+                    answer["item"]["id"],
+                    answer["item"]["status"],
+                )
+            except JiraError:
+                answer.pop("item")
+                answer["summary"] += " Jira confirmed %s as %s before the aggregate transition." % (
+                    item["id"],
+                    item["status"],
+                )
+        return answer
     except JiraError as e:
         if isinstance(e, CloseInputsChanged) and already_closed:
             raise
@@ -9566,6 +13578,33 @@ def close_checked_issue(
     }
 
 
+def recorded_call_children(issue: Mapping[str, Any], owner: Mapping[str, Any]) -> set[str]:
+    """Recognize synthetic links by native membership even when their issue is hidden."""
+    roles = {
+        name.removeprefix(MEMBER_ROLE).removeprefix(ADDED_ROLE): role
+        for name, role in (owner.get("properties") or {}).items()
+        if name.startswith((MEMBER_ROLE, ADDED_ROLE))
+        and isinstance(role, dict)
+        and isinstance(role.get("memberId"), str)
+    }
+    aliases = {
+        issue["key"],
+        *(key for key, role in roles.items() if role["memberId"] == issue["id"]),
+    }
+    return {role["memberId"] for role in roles.values() if role.get("within") in aliases}
+
+
+def stored_caller_id(issue: Mapping[str, Any], owner: Mapping[str, Any] | None) -> str | None:
+    props = issue.get("properties") or {}
+    own = props.get(PROPERTY) or {}
+    native = own.get("callerId") or (props.get(ALLOCATION) or {}).get("caller")
+    if not native and owner and (within := own.get("within")):
+        role = (owner.get("properties") or {}).get(ADDED_ROLE + within)
+        if isinstance(role, dict):
+            native = role.get("memberId")
+    return native if isinstance(native, str) else None
+
+
 def public_record(
     issue: dict[str, Any], *, owners: dict[str, dict[str, Any] | None] | None = None
 ) -> Record:
@@ -9574,7 +13613,6 @@ def public_record(
         remember_observation(issue)
         remember_retired_votes(issue)
     item = record(issue)
-    own = (issue.get("properties") or {}).get(PROPERTY) or {}
     owner = None
     if item.get("run"):
         # An item's own fields remain readable when its owner is hidden.
@@ -9582,16 +13620,8 @@ def public_record(
         with contextlib.suppress(JiraError):
             if owner := verified_run(issue, owners=owners):
                 item["run"] = owner["key"]
-    within = item.get("within")
-    if within:
-        caller_id = own.get("callerId") or (
-            (issue.get("properties") or {}).get(ALLOCATION) or {}
-        ).get("caller")
-        if not caller_id and owner:
-            # Earlier creates kept the caller's allocation in its role on the run.
-            role = (owner.get("properties") or {}).get(ADDED_ROLE + within)
-            if isinstance(role, dict):
-                caller_id = role.get("memberId")
+    if item.get("within"):
+        caller_id = stored_caller_id(issue, owner)
         if caller_id:
             item["within"] = caller_id
             # The member still identifies its caller when the caller or link is hidden.
@@ -9602,12 +13632,87 @@ def public_record(
     return item
 
 
+def mark_pick_hold(
+    item: Record,
+    issue: dict[str, Any],
+    checkout: str | None,
+    *,
+    strict: bool,
+    owners: dict[str, dict[str, Any] | None] | None = None,
+    lookup: Callable[[str], dict[str, Any] | None] = read_issue,
+    native_children: dict[str, list[dict[str, Any]]] | None = None,
+    choice_scopes: dict[str, tuple[dict[str, Record], dict[str, dict[str, Any]]]] | None = None,
+) -> None:
+    if TRACKER["info"].get("picks") or item.get("evidencePending"):
+        return
+    try:
+        if not unsupported_pick_need(
+            issue,
+            checkout=checkout,
+            owners=owners,
+            lookup=lookup,
+            native_children=native_children,
+            choosing=bool(item.get("choice")),
+            choice_scopes=choice_scopes,
+        ):
+            return
+    except JiraError:
+        if strict:
+            raise
+    item["evidencePending"] = True
+
+
+def mark_listed_pick_holds(
+    items: Iterable[Record],
+    sources: Mapping[str, dict[str, Any]],
+    checkout: str | None,
+    *,
+    strict: bool,
+    owner: dict[str, Any] | None = None,
+    confirmed: dict[str, Record] | None = None,
+) -> None:
+    owners: dict[str, dict[str, Any] | None] = {owner["id"]: owner} if owner else {}
+    native_children: dict[str, list[dict[str, Any]]] = {}
+    known: dict[str, dict[str, Any] | None] = {}
+    scopes = verified_choice_scopes(confirmed, dict(sources)) if confirmed is not None else {}
+    if confirmed is not None:
+        known.update(sources)
+        known.update((issue["id"], issue) for issue in sources.values())
+
+    def lookup(address: str) -> dict[str, Any] | None:
+        if address not in known:
+            known[address] = read_issue(address)
+        return known[address]
+
+    for item in items:
+        mark_pick_hold(
+            item,
+            sources[item["id"]],
+            checkout,
+            strict=strict,
+            owners=owners,
+            lookup=lookup,
+            native_children=native_children,
+            choice_scopes=scopes,
+        )
+
+
+def select_listed_rows(items: Iterable[Record], request: Request) -> list[Record]:
+    ordered = sorted(
+        (i for i in items if request.get("scope") == "all" or i["status"] != "closed"),
+        key=lambda i: (i["status"] == "closed", i["createdAt"] or "", i["id"]),
+    )
+    return ordered[: int(limit)] if (limit := request.get("limit")) else ordered
+
+
 def visible_children(
     checkout: str | None,
     project: str,
     parent: str,
     parent_issue: dict[str, Any] | None,
     run_issue: dict[str, Any] | None = None,
+    *,
+    listing: Request | None = None,
 ) -> list[Record]:
     """Read the parent's visible children and apply an optional immutable run filter."""
     run = run_issue["key"] if run_issue else None
@@ -9678,6 +13783,7 @@ def visible_children(
             key for _, key, above in current_parents(candidates, observations) if above == parent
         }
         children: dict[str, Record] = {}
+        sources: dict[str, dict[str, Any]] = {}
         untyped = {observations.current_key(k) for k, owner in child_runs.items() if owner != run}
         for key in sorted({observations.current_key(k) for k in keys}):
             issue_id = observations.issue_ids.get(key)
@@ -9711,9 +13817,16 @@ def visible_children(
                 continue
             if run is None or verified_run(issue, run, None, run_issue):
                 children[current] = public_record(issue)
+                sources[current] = issue
                 if run:
                     children[current]["run"] = run
-        return list(children.values())
+    rows = (
+        list(children.values())
+        if listing is None
+        else select_listed_rows(children.values(), listing)
+    )
+    mark_listed_pick_holds(rows, sources, checkout, strict=False, owner=run_issue)
+    return rows
 
 
 @journey("journey.answer-through-the-tracker")
@@ -9782,6 +13895,7 @@ def jira_show(request: Request) -> Response:
                     raise
                 # The native item was read. A hidden proof cannot authorize its choice.
                 item["evidencePending"] = True
+        mark_pick_hold(item, issue, request.get("root"), strict=True)
         if request.get("readRelationshipIds") and (
             item.get("needs") != [display for display, _ in edges]
             or item.get("parent") != parent.get("key")
@@ -9813,8 +13927,19 @@ def jira_list(request: Request) -> Response:
     return list_in_project(request, project)
 
 
-def list_in_project(request: Request, project: str, *, retry: bool = True) -> Response:
+def list_in_project(
+    request: Request,
+    project: str,
+    *,
+    retry: bool = True,
+    picks: list[JiraPickRead] | None = None,
+    migrate: bool = True,
+    include_pick_peers: bool = True,
+) -> Response:
     context: dict[str, Any] = {}
+    pick_sources: dict[str, dict[str, Any]] = {}
+    final: dict[str, Any] | None = None
+    verified_choices: dict[str, Record] | None = None
     run = request.get("run")
     under = request.get("parent")
     whole_run = bool(
@@ -9835,17 +13960,27 @@ def list_in_project(request: Request, project: str, *, retry: bool = True) -> Re
         if run == "":
             items = []
         elif under:
-            items = visible_children(request.get("root"), project, under, None, root_issue)
-        elif root_issue is not None and poured_root_metadata(root_issue).get("choicesInRun"):
+            items = visible_children(
+                request.get("root"), project, under, None, root_issue, listing=request
+            )
+        elif root_issue is not None and (
+            poured_root_metadata(root_issue).get("choicesInRun")
+            or (
+                whole_run
+                and poured_root_metadata(root_issue).get("whole")
+                and PICK_INVENTORY in (root_issue.get("properties") or {})
+            )
+        ):
             evidence: dict[str, dict[str, Any]] = {}
             records = choice_items(
                 request.get("root"),
                 project,
                 run,
                 owner_id=root_issue["id"] if request.get("run") == root_issue["id"] else None,
-                evidence=evidence if whole_run else None,
+                evidence=evidence,
                 confirm=whole_run,
                 require_members=True,
+                migrate=migrate,
             )
             listed_root = records.get(root_issue["key"])
             if listed_root is None:
@@ -9854,19 +13989,24 @@ def list_in_project(request: Request, project: str, *, retry: bool = True) -> Re
                 # This is the root used for these members, including evidence
                 # that the lookup itself recorded or migrated.
                 observed_root = evidence[root_issue["key"]]
+                verified_choices = records
             # An explicit run listing promises every recorded member, including
             # archived alternatives. Execution only requires the selected work.
+            available = {issue["id"] for issue in evidence.values()}
+            properties = (observed_root or root_issue).get("properties") or {}
             unread = next(
                 (
                     key
                     for key in sorted(poured_members(observed_root or root_issue))
                     if key not in records
+                    and (properties.get(MEMBER_ROLE + key) or {}).get("memberId") not in available
                 ),
                 None,
             )
             if unread:
                 raise IncompleteRun(root_issue["key"], unread)
             items = [i for i in records.values() if i.get("run") == run]
+            pick_sources = evidence
             if whole_run:
                 context["runRoot"] = listed_root
                 context["choiceContext"] = [
@@ -9889,6 +14029,7 @@ def list_in_project(request: Request, project: str, *, retry: bool = True) -> Re
                 migration=migration,
                 require_complete=whole_run,
             )
+            pick_sources = members
             native: dict[str, list[str]] = {}
             if whole_run:
                 parents = {run, *members}
@@ -9940,6 +14081,7 @@ def list_in_project(request: Request, project: str, *, retry: bool = True) -> Re
             ):
                 raw: dict[str, dict[str, Any]] = {}
                 all_records = choice_items(request.get("root"), project, evidence=raw)
+                pick_sources = raw
                 items = [
                     i
                     for key, i in all_records.items()
@@ -9947,10 +14089,8 @@ def list_in_project(request: Request, project: str, *, retry: bool = True) -> Re
                 ]
             else:
                 owners: dict[str, dict[str, Any] | None] = {}
-                items = [
-                    public_record(whole, owners=owners)
-                    for whole in full_project_rows(request.get("root"), project, sources).values()
-                ]
+                pick_sources = full_project_rows(request.get("root"), project, sources)
+                items = [public_record(whole, owners=owners) for whole in pick_sources.values()]
         if whole_run and root_issue is not None:
             # Jira reads issues separately. Bracket the member reads with exact
             # root reads so a deleted or edited root cannot authorize this result.
@@ -9973,17 +14113,93 @@ def list_in_project(request: Request, project: str, *, retry: bool = True) -> Re
                 raise RunChanged(str(run))
             if "runRoot" not in context:
                 context["runRoot"] = record(final)
+            read_held_pick_inventory(final, pick_sources, context["runRoot"], items)
+        if not under:
+            items = select_listed_rows(items, request)
+        if pick_sources:
+            evidence_sources = (
+                pick_sources if final is None else {**pick_sources, final["key"]: final}
+            )
+            rows = items if final is None else [context["runRoot"], *items]
+            mark_listed_pick_holds(
+                rows,
+                evidence_sources,
+                request.get("root"),
+                strict=whole_run,
+                owner=final or root_issue,
+                confirmed=verified_choices,
+            )
+        elif final is not None:
+            mark_pick_hold(context["runRoot"], final, request.get("root"), strict=True)
+        if final is not None:
+            inherited_holds = set()
+            if (
+                include_pick_peers
+                and "choiceContext" in context
+                and PICK_INVENTORY not in (final.get("properties") or {})
+            ):
+                known_parents = {issue["id"]: issue for issue in pick_sources.values()}
+                known_parents.update(pick_sources)
+
+                def known_parent(address: str) -> dict[str, Any] | None:
+                    return known_parents.get(address) or read_issue(address)
+
+                for item in items:
+                    native_item = pick_sources[item["id"]]
+                    if (
+                        not TRACKER["info"].get("picks") and item.get("evidencePending")
+                    ) or inherited_pick_hold(
+                        request.get("root"), native_item, parent_read=known_parent
+                    ):
+                        inherited_holds.add(item["id"])
+            evaluated = evaluate_pick_inventory(
+                final,
+                pick_sources,
+                context,
+                items,
+                checkout=request.get("root"),
+                include_peers=include_pick_peers,
+            )
+            if evaluated is not None:
+                if picks is not None:
+                    picks.append(evaluated)
+            elif include_pick_peers and pick_sources and context.get("choiceContext"):
+                top = context["runRoot"]
+                local = {top["id"], *(i["id"] for i in items)}
+                source = [top, *items, *context["choiceContext"]]
+                records = pick_context(
+                    request.get("root"), {i["id"]: i for i in source}, pick_sources, list(local)
+                )
+                if isinstance(records, PickChoiceRecords):
+                    context["choiceContext"] = [i for key, i in records.items() if key not in local]
+                    context["pickEvidenceRevisions"] = records.picks.revisions
+            if inherited_holds:
+                graph = {
+                    i["id"]: i for i in [context["runRoot"], *items, *context["choiceContext"]]
+                }
+                calls = members_by_owner(graph)
+                context["eligibleIds"] = [
+                    i["id"]
+                    for i in items
+                    if i["id"] not in inherited_holds
+                    and i["status"] == "open"
+                    and i["kind"] != "guard"
+                    and closing_choice_blocker(i, graph, calls=calls, check_edges=True, ready=True)
+                    is None
+                ]
     except RunChanged as e:
         if retry:
-            return list_in_project(request, project, retry=False)
+            return list_in_project(
+                request,
+                project,
+                retry=False,
+                picks=picks,
+                migrate=migrate,
+                include_pick_peers=include_pick_peers,
+            )
         return failed(e)
     except JiraError as e:
         return failed(e)
-    if request.get("scope") != "all":
-        items = [i for i in items if i["status"] != "closed"]
-    items.sort(key=lambda i: (i["status"] == "closed", i["createdAt"] or "", i["id"]))
-    if request.get("limit"):
-        items = items[: int(request["limit"])]
     return {
         "status": "completed",
         "summary": "%d items." % len(items),
@@ -10254,6 +14470,31 @@ def jira_update(request: Request) -> Response:
             }
         target = IssueTarget.from_issue(issue, project)
         key = target.key
+        checkout = request.get("root")
+        removing_needs = bool(request.get("dropNeeds")) and not any(
+            request.get(field) is not None
+            for field in ("title", "status", "assignee", "priority", "parent", "dropParent")
+        )
+        starting = bool(request.get("status") == "in_progress" or request.get("assignee"))
+        finishing = request.get("status") == "closed"
+        if not removing_needs and (
+            pending := pick_work_blocker(
+                checkout, project, issue, closing=finishing, check_branches=starting or finishing
+            )
+        ):
+            if not TRACKER["info"].get("picks"):
+                return UnverifiedPickWork(issue, pending).response(closing=False)
+            return {
+                "status": "failed",
+                "reason": "unsupported",
+                "exitCode": 1,
+                "summary": "%s awaits pick settlement in %s." % (key, pending),
+            }
+        pick_scoped = issue_pick_scope(issue)[0] is not None
+        if pick_scoped and any(
+            request.get(field) for field in ("parent", "dropParent", "reconfirmDeletedIds")
+        ):
+            raise JiraError(409, "%s's pick run needs its current authored relationships." % key)
         if request.get("reconfirmDeletedIds"):
             if any(
                 request.get(k) is not None
@@ -10277,6 +14518,7 @@ def jira_update(request: Request) -> Response:
                 "exitCode": 0,
             }
         drop = {str(n).upper() for n in request.get("dropNeeds") or []}
+        pick_gates = ((issue.get("properties") or {}).get(PICK_MEMBER) or {}).get("gates") or []
         if record(issue)["kind"] == "guard":
             return {"status": "failed", "exitCode": 1, "summary": GUARD_HELD % key}
         if request.get("parent") or request.get("dropParent"):
@@ -10284,6 +14526,8 @@ def jira_update(request: Request) -> Response:
         native_drops = {}
         for need in sorted(drop):
             held_need = fetch(need)
+            if held_need is not None and held_need["id"] in pick_gates:
+                raise JiraError(409, "A pick gate cannot be removed.")
             if held_need is not None and held_need["id"] == need:
                 drop.discard(need)
                 need = held_need["key"]
@@ -10305,8 +14549,13 @@ def jira_update(request: Request) -> Response:
             request = dict(request, parent=parent_target.key)
             # A parent that waits on the issue to close, as add-need refuses
             # such a need -- the needs given to take off left out of it.
-            if above["key"] == key or reaches(
-                request.get("root"), project, key, above["key"], drop
+            if (
+                above["key"] == key
+                or reaches(request.get("root"), project, key, above["key"], drop)
+                or any(
+                    reaches(checkout, project, gate, target.native_id)
+                    for gate in pick_structural_needs(above, include_stage=False)
+                )
             ):
                 return {
                     "status": "failed",
@@ -10318,6 +14567,34 @@ def jira_update(request: Request) -> Response:
                     else "%s cannot stand under %s: an issue cannot wait on itself."
                     % (key, above["key"]),
                 }
+
+        def confirm_pick_work() -> None:
+            if (pick_scoped or starting or finishing) and not removing_needs:
+                current = target.read()
+                if holding := pick_work_blocker(
+                    checkout,
+                    project,
+                    current,
+                    closing=finishing,
+                    check_branches=starting or finishing,
+                ):
+                    if not TRACKER["info"].get("picks"):
+                        raise UnverifiedPickWork(current, holding)
+                    raise JiraError(409, "%s awaits pick settlement in %s." % (key, holding))
+            if starting and parent_target:
+                destination = parent_target.read()
+                if not TRACKER["info"].get("picks"):
+                    if holding := unsupported_pick_need(
+                        destination, checkout=checkout, native_child=True
+                    ):
+                        raise UnverifiedPickWork(target.read(), holding)
+                elif (
+                    PICK_INVENTORY not in (destination.get("properties") or {})
+                    and issue_pick_scope(destination)[0]
+                ):
+                    raise JiraError(409, "Move the issue into its pick scope before starting work.")
+
+        confirm_pick_work()
         was = record(issue)
         # What Jira can be asked before anything is written, asked first: the
         # way to the status, so that a workflow with no way there leaves it
@@ -10525,6 +14802,7 @@ def jira_update(request: Request) -> Response:
                     ),
                     parent_receipt,
                 )
+                call("PUT", of(parent_id, "properties", PICK_KNOWN_CHILD + target.native_id), True)
                 parent_phase("acknowledged")
 
             if moving and move_blocked(drop):
@@ -10606,7 +14884,9 @@ def jira_update(request: Request) -> Response:
                     transition["properties"] = edit_property
                     parent_uncertain = True
                     parent_phase("submitted")
+                prior_start = target.read() if starting and TRACKER["info"].get("picks") else None
                 try:
+                    confirm_pick_work()
                     call(
                         "POST",
                         of(target.native_id, "transitions"),
@@ -10630,6 +14910,21 @@ def jira_update(request: Request) -> Response:
                 parent_uncertain = False
                 if "parent" in on_screen and moving:
                     acknowledge_parent()
+                if starting and not TRACKER["info"].get("picks"):
+                    started_issue = target.read()
+                    if holding := unsupported_pick_need(started_issue, checkout=checkout):
+                        raise UnverifiedPickWork(started_issue, holding, saved=True)
+                elif prior_start is not None:
+                    started_issue = target.read()
+                    try:
+                        if holding := pick_work_blocker(checkout, project, started_issue):
+                            raise JiraError(
+                                409, "%s awaits pick settlement in %s." % (key, holding)
+                            )
+                    except JiraError as conflict:
+                        restore_pick_transition(
+                            target, prior_start, started_issue, edit_property[0], conflict
+                        )
                 fields = {k: v for k, v in fields.items() if k not in on_screen}
             if moving and drop:
                 remove_requested_needs()
@@ -10651,6 +14946,7 @@ def jira_update(request: Request) -> Response:
                 if parent_uncertain:
                     parent_phase("submitted")
                 try:
+                    confirm_pick_work()
                     call(
                         "PUT",
                         of(target.native_id),
@@ -10695,6 +14991,9 @@ def jira_update(request: Request) -> Response:
         if parent_edit:
             written_lately(request.get("root"), observations=parents)
         changed_issue = target.read()
+        if starting and not TRACKER["info"].get("picks"):
+            if holding := unsupported_pick_need(changed_issue, checkout=checkout):
+                raise UnverifiedPickWork(changed_issue, holding, saved=way is not None)
         if (
             parent_target is not None
             and (
@@ -10724,6 +15023,12 @@ def jira_update(request: Request) -> Response:
                 "exitCode": 1,
                 "summary": "%s stayed %s, not %s." % (key, item["status"], wanted),
             }
+    except UnverifiedPickWork as error:
+        answer = error.response(closing=False)
+        if confirmed and not error.saved:
+            answer["summary"] = "Jira saved the preceding edits. " + answer["summary"]
+            answer["reason"] = "adapter-failed"
+        return answer
     except (JiraError, OSError, ValueError) as error:
         failure = (
             error
@@ -10791,33 +15096,117 @@ def jira_record_values(request: Request) -> Response:
                 "summary": "%s names no issue here." % key,
             }
         target = IssueTarget.from_issue(issue, project)
-        properties = dict(issue.get("properties") or {})
-        own = properties.get(PROPERTY) or {}
-        values = list(request["values"])
-        previous = {v["label"]: v["text"] for v in written(properties)}
-        updated = dict(previous)
-        for value in values:
-            if value["text"]:
-                updated[value["label"]] = value["text"]
-            else:
-                updated.pop(value["label"], None)
-        changed = list(updated.items()) != list(previous.items())
+    except JiraError as e:
+        return failed(e, [("item-not-found", 404)])
+    checkout = request.get("root")
+
+    def authorize(current: dict[str, Any] | None = None) -> None:
+        observed = target.read() if current is None else current
+        if request.get("requireOpen") and record(observed)["status"] == "closed":
+            raise ClaimStepClosed(observed)
+        if blocking := pick_work_blocker(checkout, project, observed):
+            raise UnverifiedPickWork(observed, blocking)
+
+    properties = dict(issue.get("properties") or {})
+    prior_writes = set(properties)
+    own = properties.get(PROPERTY) or {}
+    values = list(request["values"])
+    previous = {v["label"]: v["text"] for v in written(properties)}
+    updated = dict(previous)
+    for value in values:
+        if value["text"]:
+            updated[value["label"]] = value["text"]
+        else:
+            updated.pop(value["label"], None)
+    changed = list(updated.items()) != list(previous.items())
+    acknowledged = False
+    reconciled = False
+
+    def saved(observed: Mapping[str, Any]) -> bool:
+        attempted = properties.keys() - prior_writes
+        current = observed.get("properties") or {}
+        return (
+            bool(attempted)
+            and attempted.issubset(complete_writes(current))
+            and all(current[name] == properties[name] for name in attempted)
+        )
+
+    try:
+        authorize(issue)
         if changed and not (own.get("step") or own.get("values")):
             # Its own property says it holds values, so that a search's
             # issue is read again whole (full), and its values come with it.
+            authorize()
             call("PUT", target.path("properties", PROPERTY), dict(own, values=True))
         if changed:
-            keep_values(target, values, properties)
-    except JiraError as e:
-        return failed(e, [("item-not-found", 404)])
-    try:
+            try:
+                keep_values(target, values, properties, authorize=authorize)
+            except (ClaimStepClosed, UnverifiedPickWork):
+                raise
+            except JiraError as error:
+                if 0 < error.status < 500 or properties.keys() == prior_writes:
+                    raise
+                try:
+                    issue = target.read()
+                except JiraError as read_error:
+                    return failed(
+                        JiraError(
+                            read_error.status,
+                            f"Could not confirm the claim on {target.key} after the write failed. "
+                            f"{read_error.text}",
+                        )
+                    )
+                if not saved(issue):
+                    return {
+                        "status": "failed",
+                        "reason": "adapter-failed",
+                        "summary": (
+                            f"Jira showed no published claim from this write on {issue['key']} "
+                            "after the failed reply."
+                        ),
+                        "item": public_record(issue),
+                        "exitCode": 1,
+                    }
+                reconciled = True
+        acknowledged = True
         issue = target.read()
-        repaired = reopen_choice_roots(request.get("root"), project, issue, repair_only=not changed)
+        if changed and not saved(issue):
+            return {
+                "status": "failed",
+                "reason": "adapter-failed",
+                "summary": f"Jira could not confirm the published claim on {issue['key']}.",
+                "item": public_record(issue),
+                "exitCode": 1,
+            }
+        authorize(issue)
+        repaired = reopen_choice_roots(checkout, project, issue, repair_only=not changed)
         if not repaired:
             raise JiraError(409, "The claim still awaits repair of its choice work.")
-        if own.get("choicesInRun"):
-            issue = target.read()
+        issue = target.read()
+        authorize(issue)
+    except UnverifiedPickWork as e:
+        answer = e.response(closing=False)
+        if saved(e.issue):
+            answer["reason"] = "adapter-failed"
+            answer["summary"] = f"Jira saved the claim on {e.issue['key']}. {e.text}"
+        return answer
+    except ClaimStepClosed as e:
+        summary = f"{e.text} The claim was not published."
+        if saved(e.issue):
+            summary = (
+                f"Jira saved the claim on {e.issue['key']}. "
+                f"Open-step admission could not be confirmed. {e.text}"
+            )
+        return {
+            "status": "failed",
+            "reason": "step-closed",
+            "summary": summary,
+            "item": public_record(e.issue),
+            "exitCode": 1,
+        }
     except JiraError as e:
+        if not acknowledged:
+            return failed(e, [("item-not-found", 404)])
         answer = failed_write(e, issue["key"], project, target=target)
         answer["summary"] = "Recorded values on %s, but could not finish verifying the run: %s" % (
             issue["key"],
@@ -10827,7 +15216,9 @@ def jira_record_values(request: Request) -> Response:
     count = len(request["values"])
     return {
         "status": "completed",
-        "summary": "Recorded %d value%s on %s." % (count, "" if count == 1 else "s", issue["key"]),
+        "summary": f"Jira confirmed the saved claim on {issue['key']} after the failed reply."
+        if reconciled
+        else "Recorded %d value%s on %s." % (count, "" if count == 1 else "s", issue["key"]),
         "item": public_record(issue),
         "exitCode": 0,
     }
@@ -10844,6 +15235,7 @@ def jira_record_choice(request: Request) -> Response:
         return refused or dict(NO_WORKSPACE)
     key = request["id"]
     started: str | None = None
+    confirming: set[str] = set()
 
     def refuse(reason: str, summary: str) -> Response:
         return {"status": "failed", "reason": reason, "summary": summary, "exitCode": 1}
@@ -10864,6 +15256,12 @@ def jira_record_choice(request: Request) -> Response:
                 return refuse("choice-waiting", "Could not verify the run of %s." % key)
             scope = owner["key"]
             scope_owner = owner
+        if (pending := staged_pick_hold(issue, scope_owner)) and active_pick_read(
+            checkout, project, issue, owner=scope_owner
+        ) is None:
+            return refuse("choice-waiting", "%s awaits pick settlement in %s." % (key, pending))
+        if not request.get("reopen") and (held := refuse_held_pick_choice(checkout, issue)):
+            return refuse("choice-waiting", held)
 
         def checked_records(*, migrate: bool = True) -> dict[str, Record]:
             evidence.clear()
@@ -11046,6 +15444,8 @@ def jira_record_choice(request: Request) -> Response:
                     "choice-waiting", "Reopen %s awaits repair of its dependent work." % started
                 )
             current_records = checked_records()
+            if not reopening and (held := refuse_held_pick_choice(checkout, evidence[key])):
+                return refuse("choice-waiting", held)
             now = current_records.get(key)
             without = (
                 choice_in_records(
@@ -11089,6 +15489,8 @@ def jira_record_choice(request: Request) -> Response:
                     % (entry["key"], key),
                 )
             item = confirmed
+            if not reopening and (held := refuse_held_pick_choice(checkout, evidence[key])):
+                return refuse("choice-waiting", held)
             settled = choice_in_records(item, current_records)
             if settled and choice_write_waits(
                 key, settled, current_records, evidence, checkout, reopening
@@ -11128,6 +15530,7 @@ def jira_record_choice(request: Request) -> Response:
                     and r.get("pending") is False
                     and r.get("basis") == basis
                     and r.get("outcome") in settled["options"]
+                    and props.get(RETIRED_VOTE + r["key"]) != {"basis": basis}
                 ]
                 accepted = admitted_writes(props)
                 for vote in stages:
@@ -11150,6 +15553,7 @@ def jira_record_choice(request: Request) -> Response:
                             "choice-waiting",
                             "Choice write %s awaits confirmation of its current inputs." % write,
                         )
+                    confirming.add(write)
                 current_records = checked_records()
                 if key not in current_records:
                     return refuse(
@@ -11158,6 +15562,16 @@ def jira_record_choice(request: Request) -> Response:
                         % (started, key),
                     )
                 item = current_records[key]
+                if held := refuse_held_pick_choice(checkout, evidence[key], confirming):
+                    return dict(
+                        refuse(
+                            "choice-waiting",
+                            f"Jira saved the staged choice on {key}. {held} Read a fresh basis."
+                            if confirming
+                            else held,
+                        ),
+                        item=record(evidence[key]),
+                    )
                 settled = choice_in_records(item, current_records)
                 if settled and settled.get("evidencePending") and settled["basis"] == basis:
                     # A proposal can be submitted *after* durable admission. Its evidence
@@ -11226,6 +15640,13 @@ def jira_record_choice(request: Request) -> Response:
         # A stable decision may already authenticate this exact write. If the
         # basis still matches but publication is unfinished, it remains pending.
         if not request.get("reopen"):
+            try:
+                if held := refuse_held_pick_choice(checkout, target.read(), confirming):
+                    return refuse("choice-waiting", held)
+            except UnconfirmedVoteRetirement as retirement:
+                return retirement.response()
+            except (JiraError, OSError):
+                pass
             with contextlib.suppress(JiraError, OSError):
                 latest = checked_records(migrate=False)
                 current_item = latest.get(key)
@@ -11257,6 +15678,8 @@ def jira_record_choice(request: Request) -> Response:
             "changed-since-read",
             "Choice write %s on %s could not be confirmed. %s" % (started, key, error.text),
         )
+    except UnconfirmedVoteRetirement as retirement:
+        return retirement.response()
     except (JiraError, OSError) as error:
         e = error if isinstance(error, JiraError) else JiraError(0, str(error))
         answer = failed(e, [("item-not-found", 404)])
@@ -11266,6 +15689,17 @@ def jira_record_choice(request: Request) -> Response:
                 % (started, key, answer["summary"])
             )
         return answer
+
+
+def verified_choice_scopes(
+    records: dict[str, Record], raw: dict[str, dict[str, Any]]
+) -> dict[str, tuple[dict[str, Record], dict[str, dict[str, Any]]]]:
+    """Reuse the evidence of choices already confirmed in this snapshot."""
+    return {
+        scope["id"]: (records, raw)
+        for key, item in records.items()
+        if item.get("choice") and (scope := raw.get(item.get("run") or key))
+    }
 
 
 @journey("journey.answer-through-the-tracker")
@@ -11291,6 +15725,49 @@ def jira_ready(request: Request) -> Response:
     pours = pours_held(every)
     held = {k for p in pours.values() for k in p["holds"]}
     calls = members_by_owner(every)
+    parents: dict[str, dict[str, Any] | None] = {str(issue["id"]): issue for issue in raw.values()}
+    parents.update(raw)
+    owners: dict[str, dict[str, Any] | None] = {}
+    native_children: dict[str, list[dict[str, Any]]] = {}
+    # The queue snapshot has already confirmed these choice owners and their
+    # inputs together. An external scope absent from it is loaded at most once.
+    choice_scopes = verified_choice_scopes(every, raw)
+
+    def known_parent(address: str) -> dict[str, Any] | None:
+        if address not in parents:
+            parents[address] = read_issue(address)
+        return parents.get(address)
+
+    def verified_pick_scope(item: Record) -> bool:
+        try:
+            source = raw[item["id"]]
+            if not TRACKER["info"].get("picks"):
+                return not (
+                    unsupported_pick_need(
+                        source,
+                        checkout=request.get("root"),
+                        lookup=known_parent,
+                        owners=owners,
+                        native_children=native_children,
+                        choice_scopes=choice_scopes,
+                    )
+                    or inherited_pick_hold(
+                        request.get("root"), source, parent_read=known_parent, owners=owners
+                    )
+                )
+            known = JiraPickRead(every.picks, raw) if isinstance(every, PickChoiceRecords) else None
+            if inherited_pick_hold(
+                request.get("root"), source, parent_read=known_parent, known=known, owners=owners
+            ):
+                return False
+            if known and (owner := known.graph.owner(item)):
+                return item["id"] != owner["id"] and bool(known.graph.verified(owner))
+            if issue_pick_scope(source, parent_read=known_parent)[0]:
+                return False
+            return True
+        except JiraError:
+            return False
+
     ready = [
         i
         for i in items
@@ -11299,8 +15776,10 @@ def jira_ready(request: Request) -> Response:
         and i["id"] not in held
         and (i.get("run") or i["id"]) not in incomplete
         and (not i.get("run") or i["run"] in every)
+        and verified_pick_scope(i)
         and closing_choice_blocker(i, every, calls=calls, check_edges=True, ready=True) is None
     ]
+    native_ids = {i["id"]: raw[i["id"]]["id"] for i in ready}
     unread = sorted(g for g, p in pours.items() if p["unread"])
     return {
         "status": "completed",
@@ -11312,12 +15791,12 @@ def jira_ready(request: Request) -> Response:
             else ""
         ),
         "items": ready,
-        "nativeIds": [raw[i["id"]]["id"] for i in ready],
+        "nativeIds": [native_ids[i["id"]] for i in ready],
         "exitCode": 0,
     }
 
 
-TRACKER = {
+TRACKER: dict[str, Any] = {
     "info": {
         "name": "jira",
         "version": VERSION,
@@ -11326,6 +15805,7 @@ TRACKER = {
         "nativeNeeds": True,
         "nests": True,
         "choices": True,
+        "picks": False,
         "replacesDeletedMembers": True,
         "recoverableAllocations": True,
         "checkTarget": os.environ.get("JIRA_CHECK_PROJECT"),
@@ -11344,6 +15824,7 @@ TRACKER = {
         "operation.ready-items": jira_ready,
         "operation.record-values": jira_record_values,
         "operation.record-choice": jira_record_choice,
+        "operation.record-pick": jira_record_pick,
     },
     "extras": {},
     "marksAllocationDispatch": True,

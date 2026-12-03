@@ -59,7 +59,7 @@ The table does not say which of the three an adapter is.
 
 **1. Start from the file dotdiw writes.** `dotdiw tracker new <name>` writes
 `<name>.py` in the current directory, or in the one given with `--at`. It holds
-the eleven required operations and an optional `record_choice` stub, each
+the eleven required operations and optional `record_choice` and `record_pick` stubs, each
 raising until you fill it, each docstring saying what
 it takes and answers, and the table at the end. Keep that shape: one function
 per operation, the table at the end, nothing printed anywhere. `jira.py` is a
@@ -107,8 +107,8 @@ refuses to run. `extras` names what the adapter offers beyond the interface;
 a simple adapter offers nothing.
 
 `operations` holds the eleven required operations by their ids, and may also
-hold `operation.record-choice`, each a callable of exactly one parameter named
-`request`.
+hold `operation.record-choice` and `operation.record-pick`. Each operation is
+a callable of exactly one parameter named `request`.
 `extras` holds callables of one `request` by name for what the interface does
 not cover. dotdiw calls these by name: `forward`, with every command it does
 not own and does not refuse, and, for a close, a `mark` and the ids it is
@@ -532,7 +532,7 @@ and print nothing. `jira.py` reads `JIRA_SITE`, `JIRA_EMAIL` and
 the file where it sits, one result per operation, without installing it and with
 nothing written beside it. The scenario fills the check target: under `scratch`,
 a workspace made for the run and removed afterwards, never live work. Fix each
-failing operation until twelve of twelve pass. Once the file is installed,
+failing operation until thirteen of thirteen pass. Once the file is installed,
 `dotdiw tracker list` shows its path and `dotdiw tracker check <name>` runs the
 same scenario. A tracker over a network is checked against a stub of its API, as
 `../test_jira.py` does for Jira, or against the one project or board it declares
@@ -552,11 +552,14 @@ formulas remain compatible. The starter leaves the capability off. Its optional
 stub can remain unimplemented until enabled. Add it with
 `operations["operation.record-choice"] = record_choice`.
 
-The shipped Beads adapter declares `choices=false`. Neither a top-level
-choice nor one inside a called formula can create items on Beads. Existing
+The shipped Beads adapter declares `choices=false` for formulas without picks.
+This applies to choices in the root and in called formulas. Its `picks`
+capability covers formulas that combine picks and choices. Existing
 choice owners continue to expose their records and accept checked decisions
 and explicit reopens. A missing owner or an ordinary issue cannot acquire
 a choice through this recovery path.
+Third-party adapters need both `picks=true` and `choices=true` to pour a
+combined formula. The choice write requires the same choice capability.
 
 A choice pour keeps the root's `choice` and each calling step's own choice;
 each `whenChoice` stays on its actual step. Bind `choiceNeeds` to the exact
@@ -946,8 +949,61 @@ choice runs. An ordinary edit does not fetch an unreadable ordinary dependent
 just to find out whether it has a choice. If a confirmed edit is followed by a
 failure invalidating required choice work, the failure names the saved issue
 and includes its confirmed record.
-The shared conformance scenario now has twelve checks: the twelfth exercises
-choices, or verifies that an adapter without the capability refuses the operation.
+The shared conformance scenario checks choices and picks separately. Each
+check verifies that an adapter without the capability refuses the operation.
+
+### Optional picks (interface 4)
+
+Advertise `picks=true` only when the adapter implements
+`operation.record-pick` and every managed work operation enforces the
+current accepted report and the exact pick task's completion. Persist the
+report on the run root before closing the pick task, or commit both in one
+write. An accepted report with an open pick task still holds later work.
+Retry the same terminal result against the same basis without replacing the
+original evidence reference or adding a second report.
+Keep a filter report pending until the exact pick task and the containing
+root are confirmed closed. Leave skipped work open and retain native
+blockers on required work during settlement.
+The `picks` capability includes formulas that combine picks and a choice.
+The `choices` capability governs formulas with choices alone.
+
+Beads verifies the pinned 1.4.0-rc.4 CLI, embedded store and matching companion
+before advertising picks or starting a public pour. Build the companion with
+`trackers/beads-picks/build.sh` against the clean Beads source for that version.
+Put the executable on `PATH` as `dotdiw-beads-picks` or set
+`DOTDIW_BEADS_PICK_BRIDGE` to its absolute path. Activation checks the complete
+inventory and releases the pour guard in one native transaction. Embedded
+storage records revisions for each issue's parent and dependency changes,
+including writes from a native process with event journaling disabled.
+Activated workspaces keep structured terminal routing even if the companion
+is removed.
+The shipped Jira adapter reports `picks=false` in v5. Jira's REST transitions
+cannot enforce Dotdiw's pick evidence at the write, and an empty Jira search
+cannot prove the history of a native child relationship. The adapter refuses
+new pick pours, pick reports and transitions gated by unverified pick evidence.
+It preserves existing reports as history and withholds eligibility for the
+work they govern. Ordinary Jira formulas and choices without picks remain
+available. When an acknowledged transition is found to be held, Dotdiw reports
+the actual Jira status and the blocker. For recovery and release exceptions,
+use your team's existing process. Dotdiw continues to show unverified evidence.
+
+Before pouring an inline pick run, Beads enables its embedded store's native
+event journal and disables automatic pruning. The companion versions each
+issue's own parent and child relationships from that history. A close uses the
+native coordination fence while leaving the accepted evidence revision intact.
+
+Work inherits holds through both its native parent and the root of its own
+run, including cancelled branches and explicit pick requirements. Reports
+retain attachment revisions even if a run returns to its previous parent.
+A Jira child with an unreadable declared parent stays held until the parent
+can be verified.
+
+The comparison must cover the revisions of the evidence used to authorize
+the decision. A conditional write confined to the root can arbitrate
+competing reports while still accepting one against a changed prerequisite.
+Adapters with picks use structured tracker operations for managed commands,
+including ready and close. Native execution options such as `--claim-next`
+are refused on that path.
 
 ## Shipping it
 
@@ -962,7 +1018,7 @@ A tracker ships as a package.
 - **The place.** A package installs the file under `share/dotdiw/trackers/`.
   A copy in your home directory overrides it while you try a change, and
   copying the file to `~/.dotdiw/trackers/` works with no package at all.
-- **The proof.** Compatible means `dotdiw tracker check` passes twelve of twelve.
+- **The proof.** Compatible means `dotdiw tracker check` passes thirteen of thirteen.
   There is no central list of trackers to join. Run the check by path in your
   CI.
 - **The interface.** `info.interface` in the table holds the number of the
