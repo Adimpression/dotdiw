@@ -2422,8 +2422,9 @@ tracker's own name.
    workspace running them needs pick-aware workers and an adapter that supports
    picks. Local and embedded Beads 1.4.0-rc.4 with its matching Dotdiw companion
    support picks, including formulas that use picks and choices together. Jira
-   refuses pick pours and reports in v5. Its existing pick reports remain
-   readable as unverified history. Unsupported workspaces refuse before writes.
+   supports picks in projects with Epic and Task issue types. A Jira filter-out
+   waits if a required sign-off or its relationship history cannot be verified.
+   Unsupported workspaces refuse before writes.
    Read %(p)s pick <task> --json, then report pass, filter-out or undetermined
    with --basis. The caller evaluates the condition. For external evidence, give
    --evidence, --evidence-version and --observed-at together. Use the recorded
@@ -25053,10 +25054,16 @@ def show_forward(request: Request, response: Response) -> None:
         if answer["status"] != "completed":
             # Blocked by items, in bd's words; by what no item is, as said.
             if answer.get("reason") == "blocked" and answer.get("blockedBy"):
+                item = answer.get("item") or {}
                 sys.stderr.write(
                     "cannot close blocked issue: %s is blocked by [%s]\n"
-                    % (answer["summary"].split(" ", 1)[0], ", ".join(answer.get("blockedBy") or []))
+                    % (
+                        item.get("id") or answer["summary"].split(" ", 1)[0],
+                        ", ".join(answer.get("blockedBy") or []),
+                    )
                 )
+                if item.get("evidencePending"):
+                    sys.stderr.write("%s: %s\n" % (PROG, answer["summary"]))
             else:
                 sys.stderr.write("%s: %s\n" % (PROG, answer["summary"]))
             continue

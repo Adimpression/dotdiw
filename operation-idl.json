@@ -4245,7 +4245,7 @@
       "postconditions": [
         "The order is enforced by the edges, not hoped for.",
         "For formulas without picks, Beads refuses a new choice in the root or any called formula with choice-unsupported before creating any native item. Formulas that combine picks and choices need the picks capability. Ordinary pours remain available.",
-        "Before allocating a pick pour, enforce the tracker title limits on its guard, root and every step. The pinned Beads adapter supports at most 500 UTF-8 bytes. The shipped Jira v5 adapter refuses pick pours before allocation. Ordinary Jira pours remain available.",
+        "Before allocating a pick pour, enforce the tracker title limits on its guard, root and every step. The pinned Beads adapter supports at most 500 UTF-8 bytes. Jira verifies that the project supports Epic and Task issue types before allocating.",
         "The step ids come back in the formula's order.",
         "The root's description and verify-using come back from show exactly as given, however the adapter stores them, a description that reads like the means included.",
         "A pour that made a root and could not keep the means on it fails, naming the root in its answer and in the line said.",
@@ -6617,7 +6617,7 @@
         "Replaying an identical earlier undetermined observation preserves later observations and their order.",
         "The Local adapter accepts and settles a report in one SQLite transaction. Unsupported adapters refuse before allocation.",
         "An adapter without pick support can expose the recorded history of an existing run. It withholds reporting and work held by those picks, including work reached through native parentage or prerequisites.",
-        "Jira v5 refuses before reserving or publishing a report. An empty search cannot verify relationship history for filter-out. A previously stored report remains visible as unverified history. Teams use their existing release exception process."
+        "Jira checks required sign-offs and their descendants by native ID before reserving a filter-out. An empty search cannot verify relationship history. When relevant evidence is unavailable, hold the affected report and explain how to resolve it. If Jira saved a partial result, return the confirmed report and native status with the known blocker and recovery action."
       ],
       "calls": [],
       "derivedFrom": [

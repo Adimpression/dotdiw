@@ -7959,9 +7959,43 @@ def refuse_held_pick_choice(
     checkout: str | None, issue: dict[str, Any], confirming: set[str] | None = None
 ) -> str | None:
     """Retire stages not yet confirmed to their caller when a pick holds selection."""
-    if TRACKER["info"].get("picks"):
-        return None
-    blocker = unsupported_pick_need(issue, checkout=checkout, choosing=True)
+    enabled = bool(TRACKER["info"].get("picks"))
+    blocker = None
+    if enabled:
+        item = record(issue)
+        if not (
+            staged_pick_hold(issue)
+            or item["needs"]
+            or item.get("choiceNeeds")
+            or item.get("parent") not in (None, item.get("run"), item.get("within"))
+            or extra_choice_sources(item)
+        ):
+            return None
+        if pick_source_owner(issue):
+            read = active_pick_read(checkout, issue["fields"]["project"]["key"], issue)
+            if read is None:
+                blocker = staged_pick_hold(issue)
+            else:
+                waiting, _, used = read.graph.choice_evidence(read.graph.every[issue["key"]])
+                if waiting:
+                    blocker = next(
+                        (
+                            key
+                            for key in sorted(used)
+                            if (source := read.graph.every.get(key))
+                            and source.get("pick")
+                            and read.graph.view(source)["state"] != "passed"
+                        ),
+                        issue["key"],
+                    )
+    if not enabled or not pick_source_owner(issue):
+        blocker = unsupported_pick_need(
+            issue,
+            checkout=checkout,
+            choosing=True,
+            check_branches=not enabled,
+            verify_picks=enabled,
+        )
     if blocker is None:
         return None
     props = issue.get("properties") or {}
@@ -9991,6 +10025,17 @@ def blockers(
             return open_children(
                 root, project, key, picked.graph.every, (), set(), first, parent_issue
             )
+        if (item.get("whenChoice") or item.get("choice")) and (
+            pending := unsupported_pick_need(
+                parent_issue,
+                checkout=root,
+                closing=True,
+                choosing=bool(item.get("choice")),
+                check_branches=False,
+                verify_picks=True,
+            )
+        ):
+            return [pending]
     scope = str(item.get("run") or key) if choice_run else key
     unavailable: dict[str, dict[str, Any]] = {}
     every = (
@@ -10400,10 +10445,12 @@ def expression_json(encoded: str) -> str:
     return "JSON.parse('" + encoded.replace("'", r"\u0027") + "')"
 
 
-# The largest job uses four issue constructors and one operation each for
-# native parents, children, link history, revisions and the two owner receipts.
+# A property job compares the write receipt and as many child collections as
+# Jira allows. Exact reads on both sides include every recorded collection.
 PICK_EXPRESSION_ISSUES = 5
 PICK_EXPRESSION_LENGTH = 10_000
+# Leave one operation for executing the queued receipt.
+PICK_EXPRESSION_OPERATIONS = 9
 
 
 def check_pick_expression(expression: str) -> None:
@@ -10456,6 +10503,8 @@ def pick_revision_check(
     terminal_property: str | None = None,
     *,
     property_clocks: Mapping[str, str | None] | None = None,
+    property_reads: int = 1,
+    pick: str | None = None,
 ) -> str:
     """Check the same native inputs inside the property job that publishes the result."""
     if (
@@ -10465,9 +10514,29 @@ def pick_revision_check(
         or not children.keys() <= {source.native_id for source in evidence}
     ):
         raise JiraError(409, "Jira cannot confirm this many distinct pick evidence issues.")
+    capacity = (
+        PICK_EXPRESSION_OPERATIONS
+        - sum(source.native_id != owner for source in evidence)
+        - property_reads
+    )
+    # Preserve both settlement targets in the queued comparison. Additional
+    # collections always remain bound to the receipt's exact evidence reads.
+    primary = [native for native in (owner, pick) if native is not None and native in children]
+    if len(primary) > capacity:
+        raise JiraError(409, "Jira cannot verify the run and pick children in this report.")
+    secondary = sorted(children.keys() - set(primary))
+    job_children = {native: children[native] for native in (primary + secondary)[:capacity]}
+    remaining = capacity - len(job_children)
+    # REST supplies link history on both sides of the write. Jira expressions
+    # can omit the same issue's native link events.
+    guarded = [
+        (index, field) for field in ("parent", "revision") for index in range(len(evidence))
+    ][:remaining]
     inputs = []
-    for source in evidence:
+    for index, source in enumerate(evidence):
         fields = source.expression_fields()
+        for field in ("parent", "revision"):
+            fields[field + "Checked"] = (index, field) in guarded
         if property_clocks is not None:
             for name in ("blockingLinks", "claimWrites", "pickProperties", "revision"):
                 fields.pop(name)
@@ -10479,38 +10548,48 @@ def pick_revision_check(
         else "s?.properties['dotdiw.revision']?.value"
     )
     compare = "expected.propertiesAt" if property_clocks is not None else "expected.revision"
-    sources = ", ".join(
+    sources = [
         "issue" if source.native_id == owner else f"new Issue({property_target(source.native_id)})"
         for source in evidence
-    )
+    ]
+    reads = "".join(f"let s{i} = {expression}; " for i, expression in enumerate(sources))
+    comparisons = []
+    for i in range(len(sources)):
+        parent = f"s{i}?.parent?.id" if (i, "parent") in guarded else "null"
+        revision = clock.replace("s?", f"s{i}?") if (i, "revision") in guarded else "null"
+        comparisons.append(f"verify(s{i}, inputs[{i}], {parent}, {revision})")
+    checks = " && ".join(comparisons)
     terminal = (
         f" && issue.properties[{json.dumps(terminal_property)}] == null"
         if terminal_property
         else ""
     )
+    # The property endpoint requires constant complexity even when the filter
+    # names a single issue. Check only the known child collections, without
+    # threading Jira issue reads through a dynamically filtered array.
+    checked_children = [
+        f"JSON.stringify(s{index}.childIssues.map(c => '' + c.id).sort()) "
+        f"== JSON.stringify(childSets[{json.dumps(source.native_id)}])"
+        for index, source in enumerate(evidence)
+        if source.native_id in job_children
+    ]
+    children_agree = " && ".join(checked_children) or "true"
     return (
-        f"let childSets = {expression_json(json.dumps(children))}; "
+        f"let childSets = {expression_json(json.dumps(job_children))}; "
         f"let inputs = {expression_json(json.dumps(inputs, separators=(',', ':')))}; "
-        f"let sources = [{sources}]; "
-        "let parents = sources.map(s => s?.parent?.id); "
-        "let links = sources.map(s => s?.getNewestChangelog('Link')?.id); "
-        f"let revisions = sources.map(s => {clock}); "
-        "let currentChildren = sources.filter(s => s != null && childSets['' + s.id] != null)"
-        ".map(s => [s.id, s.childIssues.map(c => '' + c.id).sort()]); "
-        "let childrenAgree = currentChildren.every(pair => JSON.stringify(pair[1]) == "
-        "JSON.stringify(childSets['' + pair[0]])); "
-        "let verify = (source, expected, parent, link, revision) => "
+        f"{reads}"
+        f"let childrenAgree = {children_agree}; "
+        "let verify = (source, expected, parent, revision) => "
         "source != null && source.id == expected.id "
         "&& source.key.slice(0, expected.project.length + 1) == expected.project + '-' "
-        "&& parent == expected.parentId && link == expected.linkRevision "
-        f"&& revision == {compare} && source.updated.toISOString() == expected.updated "
+        "&& (!expected.parentChecked || parent == expected.parentId) "
+        f"&& (!expected.revisionChecked || revision == {compare}) "
+        "&& source.updated.toISOString() == expected.updated "
         "&& source.status.name == expected.status "
         "&& source.status.category.key == expected.statusCategory "
         "&& source.summary == expected.summary "
         "&& (source.description?.plainText ?? '') == expected.description; "
-        f"let positions = {list(range(len(inputs)))}; "
-        "let evidenceMatches = childrenAgree && positions.every(i => "
-        f"verify(sources[i], inputs[i], parents[i], links[i], revisions[i])){terminal}; "
+        f"let evidenceMatches = childrenAgree && {checks}{terminal}; "
     )
 
 
@@ -10526,13 +10605,19 @@ def pick_report_expression(
     if len(encoded.encode()) > 32_768:
         raise ValueError("A Jira pick report exceeds the issue property limit")
     owner = str(value.get("run") or "")
-    checks = pick_revision_check(evidence, owner, {}, terminal_property)
+    checks = pick_revision_check(
+        evidence,
+        owner,
+        {},
+        terminal_property,
+        property_reads=int(verify_inventory) + int(terminal_property is not None),
+    )
     inventory = json.dumps(PICK_INVENTORY)
     if verify_inventory:
         checks += (
             f"let actual = issue.properties[{inventory}]; "
-            "let ordered = actual?.entries().sort((a, b) => "
-            "a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0); "
+            "let ordered = [['guard', actual?.guard], ['picks', actual?.picks], "
+            "['version', actual?.version]]; "
             "let rolesAgree = JSON.stringify(ordered) == "
             f"JSON.stringify(inputs[0].pickProperties[{inventory}]); "
         )
@@ -10698,6 +10783,7 @@ class PickReportSlot(NamedTuple):
             self.owner.native_id,
             candidate.get("checkedChildren") or {},
             property_clocks=clocks,
+            pick=self.pick.native_id,
         )
         head = f"[0].map(ignored => {{ {checks}"
         scope = f"if (issue.id == {property_target(self.owner.native_id)} "
@@ -10706,10 +10792,9 @@ class PickReportSlot(NamedTuple):
             expected = json.dumps(receipt["submission"])
             proof = json.dumps(PICK_EVIDENCE_CONFIRMED + name)
             expression = (
-                f"{head}let proof = issue.properties[{proof}]; "
-                f"let current = issue.properties[{json.dumps(name)}]; {scope}"
-                "&& proof != null && current != null && current.result == 'filter-out' "
-                f"&& proof.submission == {expected} && current.submission == {expected}"
+                f"{head}let proof = issue.properties[{proof}]; {scope}"
+                "&& proof != null && proof.result == 'filter-out' "
+                f"&& proof.submission == {expected}"
             )
         else:
             receipt = pick_evidence_receipt(candidate)
@@ -10859,11 +10944,15 @@ class PickReportSlot(NamedTuple):
                 if close_inputs_changed(issue, current):
                     raise CloseInputsChanged(current)
 
+            def after_close(_: dict[str, Any]) -> None:
+                checked_pick()
+
             if not close_one(
                 target,
                 None,
                 observations,
                 before_transition=before_close,
+                after_transition=after_close,
                 expected_site=self.site,
             ):
                 raise JiraError(409, "%s could not be confirmed closed." % target.key)
@@ -11616,7 +11705,15 @@ def pick_child_history(issues: dict[str, dict[str, Any]], inputs: set[str]) -> N
         )
     # Discovery can find moves into or out of another project. Retained
     # evidence is independently fetched by ID even when discovery omits it.
-    candidates = known | {i["id"] for i in search('created >= "1970-01-01"', fields="id")}
+    created = [moment(issues[key]["fields"].get("created")) for key in inputs]
+    dates = [date for date in created if date is not None]
+    discovery = 'created >= "1970-01-01"'
+    if dates and len(dates) == len(created):
+        # A relationship with these parents cannot predate their creation.
+        # Allow a two-day margin for Jira's JQL date and account time zone.
+        since = (min(dates) - datetime.timedelta(days=2)).date().isoformat()
+        discovery = f'updated >= "{since}"'
+    candidates = known | {i["id"] for i in search(discovery, fields="id")}
     histories: dict[str, set[tuple[str, str]]] = {}
     moves: dict[str, set[str]] = {}
     dependencies: dict[str, set[str]] = {}
@@ -11688,7 +11785,10 @@ def pick_child_history(issues: dict[str, dict[str, Any]], inputs: set[str]) -> N
                 except JiraError as failure:
                     if start == 0 and child not in known and failure.status in (403, 404):
                         break  # Search alone established no relation to this evidence.
-                    raise
+                    raise JiraError(
+                        failure.status,
+                        f"Could not verify the Jira changelog of {child}: {failure.text}",
+                    ) from failure
                 if (
                     not isinstance(page, dict)
                     or page.get("startAt") != start
@@ -11831,7 +11931,7 @@ def pick_context(
     evaluator = globals().get("dotdiw_pick_snapshot")
     if not checkout or not evaluator or not TRACKER["info"].get("picks"):
         return records
-    if not any(pick_source_owner(issue) for issue in raw.values()):
+    if not any(staged_pick_hold(issue) for issue in raw.values()):
         return records
     records = dict(records)
     owners_read = {
@@ -12120,6 +12220,7 @@ def unsupported_pick_need(
     choosing: bool = False,
     closing: bool = False,
     check_branches: bool = True,
+    verify_picks: bool = False,
     choice_scopes: dict[str, tuple[dict[str, Record], dict[str, dict[str, Any]]]] | None = None,
 ) -> str | None:
     """Recognize pick holds in the exact owner, attachment and prerequisite graph."""
@@ -12133,6 +12234,7 @@ def unsupported_pick_need(
     if native_children is None:
         native_children = {}
     pending_parents: dict[str, Mapping[str, Any]] = {}
+    picks: dict[str, JiraPickRead | None] = {}
     branch_hold: str | None = None
 
     def exact(address: str) -> dict[str, Any] | None:
@@ -12200,7 +12302,28 @@ def unsupported_pick_need(
         # An independently attached child skips only this root's own picks.
         if not (attached and PICK_INVENTORY in props):
             if pending := staged_pick_hold(current):
-                return pending
+                native = pick_source_owner(current) if verify_picks else None
+                if native is None:
+                    return pending
+                if native not in picks:
+                    root = exact(native)
+                    picks[native] = (
+                        pick_run_read(
+                            checkout, root["fields"]["project"]["key"], native, include_peers=False
+                        )
+                        if root and root["id"] == native
+                        else None
+                    )
+                read = picks[native]
+                key = current["key"]
+                if not read or read.issues.get(key, {}).get("id") != current["id"]:
+                    return pending
+                item = read.graph.every[key]
+                blocker = read.graph.blocker(
+                    item, closing=required or closing, verification_owner=key if deciding else None
+                )
+                if blocker:
+                    return pending if item.get("pick") else str(blocker)
         owner = None
         if stored := own.get("run"):
             try:
@@ -12249,9 +12372,13 @@ def unsupported_pick_need(
                 view, graph, raw = confirmed_choice(current, owner or current)
                 if view is None:
                     return str(key)
-                todo.extend(
-                    (raw[name], False, True, False) for name in choice_inputs(key, view, graph)
+                inputs = (
+                    set(graph[key].get("choiceNeeds") or [])
+                    | set(choice_sources(graph).get(key, ()))
+                    if verify_picks
+                    else choice_inputs(key, view, graph)
                 )
+                todo.extend((raw[name], False, True, False) for name in inputs if name in raw)
         if parent := current["fields"].get("parent"):
             native = parent.get("id")
             address = str(native or parent.get("key") or "")
@@ -12293,7 +12420,7 @@ def unsupported_pick_need(
             else:
                 todo.extend((child, False, True, False) for child in native_children[native])
         inherited_call = own.get("calls") and (
-            required or current["id"] != issue["id"] or native_child or deciding
+            verify_picks or required or current["id"] != issue["id"] or native_child or deciding
         )
         for label, needed in pick_prerequisite_rows(current, owner, bool(inherited_call), exact):
             if needed is None:
@@ -12321,9 +12448,15 @@ def pick_work_blocker(
     owner = verified_run(issue) if item.get("run") else None
     pending, owner = issue_pick_scope(issue, owner=owner)
     if not pending:
-        if item["needs"]:
+        if item["needs"] or (owner and check_branches):
             raw: dict[str, dict[str, Any]] = {}
-            every = execution_items(checkout, project, issue["key"], evidence=raw)
+            every = execution_items(
+                checkout,
+                project,
+                owner["key"] if owner else issue["key"],
+                owner=owner,
+                evidence=raw,
+            )
             if isinstance(every, PickChoiceRecords):
                 current = raw.get(issue["key"])
                 if (
@@ -12332,12 +12465,17 @@ def pick_work_blocker(
                     or close_inputs_changed(issue, current)
                 ):
                     raise RunChanged(issue["key"])
-                return closing_choice_blocker(
+                if blocker := closing_choice_blocker(
                     every[issue["key"]],
                     every,
                     check_edges=True,
                     ready=not closing,
-                )
+                ):
+                    return blocker
+        if check_branches and item.get("whenChoice"):
+            return unsupported_pick_need(
+                issue, checkout=checkout, closing=closing, check_branches=False, verify_picks=True
+            )
         return None
     read = active_pick_read(checkout, project, issue, owner=owner)
     if read is None:
@@ -12458,6 +12596,8 @@ def jira_record_pick(request: Request) -> Response:
     ):
         return pick_refusal("bad-pick", "Give a valid pick result, basis and evidence.")
     current_pick: Callable[[], tuple[JiraPickRead, Record, Record, str]] | None = None
+    slot: PickReportSlot | None = None
+    observation = provenance if result == "undetermined" else None
     try:
         issue = fetch_here(ident, project)
         if issue is None:
@@ -12478,9 +12618,13 @@ def jira_record_pick(request: Request) -> Response:
                 {"root": checkout, "run": owner["id"], "scope": "all"}, project, picks=held
             )
             if listed["status"] != "completed" or not held:
-                raise JiraError(
-                    409, listed["summary"] if not held else "The pick inventory changed."
-                )
+                detail = listed["summary"] if not held else "The pick inventory changed."
+                if result == "filter-out":
+                    detail += (
+                        " Restore access to the required sign-off and its Jira changelog, "
+                        "then read a fresh basis and retry."
+                    )
+                raise JiraError(409, detail)
             read = held[0]
             current = next((key for key, raw in read.issues.items() if raw["id"] == native), None)
             item = read.graph.every.get(current or "") or {}
@@ -12516,7 +12660,9 @@ def jira_record_pick(request: Request) -> Response:
             IssueTarget.from_issue(caller, project) if caller else None,
             basis,
         )
-        observation = provenance if result == "undetermined" else None
+        if result == "filter-out":
+            guard, _ = native_pick_inventory(scoped_owner)
+            check_filtered_run_requirements(checkout, project, scoped_owner, guard)
 
         def authorize() -> None:
             latest, current, current_view, still = reread()
@@ -12562,6 +12708,10 @@ def jira_record_pick(request: Request) -> Response:
             accepted = slot.read(observation)
             if accepted is None or accepted.get("evidenceConfirmed") is not True:
                 raise JiraError(409, "Jira could not confirm the pick's evidence receipt.")
+        if result != "filter-out" or not admitted_filter(scoped_owner, basis):
+            slot.verify_revision(
+                accepted, slot.verify_targets(), allow_closed_pick=result != "undetermined"
+            )
         if result == "undetermined":
             authorize()
             current = target.read()
@@ -12590,6 +12740,7 @@ def jira_record_pick(request: Request) -> Response:
                 if disposition != pick_filter_receipt(slot.property_name(), accepted):
                     raise JiraError(409, "The Jira run's filter disposition has not settled.")
                 if not admitted_filter(current, basis):
+                    slot.verify_revision(accepted, slot.verify_targets(), allow_closed_pick=True)
                     call(
                         "PUT",
                         of(
@@ -12629,9 +12780,39 @@ def jira_record_pick(request: Request) -> Response:
                         "exitCode": 0,
                         "summary": "Read the recorded %s of %s." % (result, item["id"]),
                     }
-        return pick_refusal("changed-since-read", error.text)
+        return pick_write_failure(slot, observation, error, "changed-since-read")
     except JiraError as error:
-        return failed(error)
+        return pick_write_failure(slot, observation, error)
+
+
+def pick_write_failure(
+    slot: PickReportSlot | None,
+    observation: Mapping[str, str] | None,
+    error: JiraError,
+    reason: str | None = None,
+) -> Response:
+    """Report the durable write and the actual status after a partial settlement."""
+    answer = pick_refusal(reason, error.text) if reason else failed(error)
+    if slot is None:
+        return answer
+    try:
+        receipt = slot.read(observation)
+        if receipt is None:
+            return answer
+        pick, root = slot.pick.read(), slot.owner.read()
+    except JiraError:
+        return answer
+    state = "confirmed" if receipt.get("evidenceConfirmed") else "reserved"
+    pick_status = pick["fields"]["status"]["name"]
+    run_status = root["fields"]["status"]["name"]
+    answer["item"] = dict(public_record(pick), evidencePending=True)
+    answer["summary"] = (
+        f"Jira {state} {receipt['result']} for {pick['key']}. "
+        f"The pick is {pick_status} and run {root['key']} is {run_status}. "
+        f"{answer['summary']} Resolve the blocker, then read a fresh basis and retry. "
+        "If Jira applied an unintended transition, restore the prior status in Jira first."
+    )
+    return answer
 
 
 def pick_refusal(reason: str, summary: str) -> Response:
@@ -12893,55 +13074,13 @@ def close_inputs_changed(checked: Mapping[str, Any], current: Mapping[str, Any])
     )
 
 
-class PickTransitionRestored(JiraError):
-    """A raced transition was reversed and confirmed in Jira."""
-
-
-def restore_pick_transition(
-    target: IssueTarget,
-    previous: Mapping[str, Any],
-    applied: dict[str, Any],
-    marker: Record,
-    failure: JiraError,
-    *,
-    site: str | None = None,
-) -> None:
-    """Restore a refused transition only while its own receipt is still current."""
-    name, value = marker["key"], marker["value"]
-    old_status = previous["fields"]["status"]
-    original = old_status.get("id")
-    current_status = applied["fields"]["status"]
-    choice = (applied.get("properties") or {}).get(name)
-    if not original or choice != value:
-        raise JiraError(409, failure.text + " Jira did not confirm ownership of the transition.")
-    reply = call("GET", of(target.native_id, "transitions"), expected_site=site)
-    undo = next(
-        (
-            step["id"]
-            for step in reply.get("transitions") or []
-            if (step.get("to") or {}).get("id") == original
-        ),
-        None,
+def saved_pick_transition(issue: Mapping[str, Any], failure: JiraError) -> JiraError:
+    """Report the acknowledged transition without making a second unguarded write."""
+    return JiraError(
+        409,
+        f"Jira saved the transition. {issue['key']} is {issue['fields']['status']['name']}. "
+        f"{failure.text} Restore the prior status in Jira, resolve the blocker, and retry.",
     )
-    fresh = target.read()
-    if (
-        undo is None
-        or fresh["fields"]["status"] != current_status
-        or fresh.get("changelog") != applied.get("changelog")
-        or (fresh.get("properties") or {}).get(name) != value
-    ):
-        raise JiraError(409, failure.text + " Jira could not safely restore the previous status.")
-    call(
-        "POST",
-        of(target.native_id, "transitions"),
-        {"transition": {"id": undo}},
-        expected_site=site,
-    )
-    if target.read()["fields"]["status"].get("id") != original:
-        raise JiraError(
-            409, failure.text + " Jira did not confirm the previous status was restored."
-        )
-    raise PickTransitionRestored(409, failure.text + " Restored the previous Jira status.")
 
 
 def close_one(
@@ -12986,27 +13125,19 @@ def close_one(
     if not TRACKER["info"].get("picks"):
         if waiting := unsupported_pick_need(current, checkout=observations.checkout, closing=True):
             raise UnverifiedPickWork(current, waiting)
-    managed = (
-        TRACKER["info"].get("picks")
-        and checked is not None
-        and bool(
-            staged_pick_hold(checked) or issue_pick_scope(checked)[0] or record(checked)["needs"]
-        )
-    )
-    if managed and after_transition is None:
+    if TRACKER["info"].get("picks") and checked is not None and after_transition is None:
 
         def recheck(applied: dict[str, Any]) -> None:
             item = record(applied)
+            if not (item["needs"] or staged_pick_hold(applied) or issue_pick_scope(applied)[0]):
+                return
             if waiting := blockers(
                 observations.checkout, target.project, item["id"], item, applied, first=True
             ):
-                raise JiraError(409, "%s still requires %s." % (item["id"], waiting[0]))
+                raise UnverifiedPickWork(applied, waiting[0], saved=True)
 
         after_transition = recheck
     body: Record = {"transition": {"id": transition}}
-    marker = {"key": "dotdiw.pick-transition", "value": os.urandom(16).hex()}
-    if after_transition:
-        body["properties"] = [marker]
     call("POST", of(target.native_id, "transitions"), body, expected_site=expected_site)
     try:
         applied = target.read(observations)
@@ -13020,15 +13151,14 @@ def close_one(
         if after_transition:
             try:
                 after_transition(applied)
+            except UnverifiedPickWork:
+                raise
             except JiraError as conflict:
-                restore_pick_transition(
-                    target, current, applied, marker, conflict, site=expected_site
-                )
+                raise saved_pick_transition(applied, conflict) from conflict
         if reason:
             call("POST", of(target.native_id, "comment"), {"body": adf("closed: %s" % reason)})
     except JiraError as e:
-        if not isinstance(e, PickTransitionRestored):
-            e.closed = target.key
+        e.closed = target.key
         raise
     return True
 
@@ -13643,18 +13773,27 @@ def mark_pick_hold(
     native_children: dict[str, list[dict[str, Any]]] | None = None,
     choice_scopes: dict[str, tuple[dict[str, Record], dict[str, dict[str, Any]]]] | None = None,
 ) -> None:
-    if TRACKER["info"].get("picks") or item.get("evidencePending"):
+    if item.get("evidencePending"):
         return
     try:
-        if not unsupported_pick_need(
-            issue,
-            checkout=checkout,
-            owners=owners,
-            lookup=lookup,
-            native_children=native_children,
-            choosing=bool(item.get("choice")),
-            choice_scopes=choice_scopes,
-        ):
+        if TRACKER["info"].get("picks"):
+            if not (
+                item.get("needs")
+                or item.get("parent") not in (None, item.get("run"), item.get("within"))
+            ):
+                return
+            blocker = pick_work_blocker(checkout, issue["fields"]["project"]["key"], issue)
+        else:
+            blocker = unsupported_pick_need(
+                issue,
+                checkout=checkout,
+                owners=owners,
+                lookup=lookup,
+                native_children=native_children,
+                choosing=bool(item.get("choice")),
+                choice_scopes=choice_scopes,
+            )
+        if not blocker:
             return
     except JiraError:
         if strict:
@@ -14884,7 +15023,6 @@ def jira_update(request: Request) -> Response:
                     transition["properties"] = edit_property
                     parent_uncertain = True
                     parent_phase("submitted")
-                prior_start = target.read() if starting and TRACKER["info"].get("picks") else None
                 try:
                     confirm_pick_work()
                     call(
@@ -14914,17 +15052,14 @@ def jira_update(request: Request) -> Response:
                     started_issue = target.read()
                     if holding := unsupported_pick_need(started_issue, checkout=checkout):
                         raise UnverifiedPickWork(started_issue, holding, saved=True)
-                elif prior_start is not None:
+                elif starting:
                     started_issue = target.read()
                     try:
-                        if holding := pick_work_blocker(checkout, project, started_issue):
-                            raise JiraError(
-                                409, "%s awaits pick settlement in %s." % (key, holding)
-                            )
+                        holding = pick_work_blocker(checkout, project, started_issue)
                     except JiraError as conflict:
-                        restore_pick_transition(
-                            target, prior_start, started_issue, edit_property[0], conflict
-                        )
+                        raise saved_pick_transition(started_issue, conflict) from conflict
+                    if holding:
+                        raise UnverifiedPickWork(started_issue, holding, saved=True)
                 fields = {k: v for k, v in fields.items() if k not in on_screen}
             if moving and drop:
                 remove_requested_needs()
@@ -15805,7 +15940,7 @@ TRACKER: dict[str, Any] = {
         "nativeNeeds": True,
         "nests": True,
         "choices": True,
-        "picks": False,
+        "picks": True,
         "replacesDeletedMembers": True,
         "recoverableAllocations": True,
         "checkTarget": os.environ.get("JIRA_CHECK_PROJECT"),
