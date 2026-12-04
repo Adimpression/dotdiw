@@ -977,14 +977,16 @@ storage records revisions for each issue's parent and dependency changes,
 including writes from a native process with event journaling disabled.
 Activated workspaces keep structured terminal routing even if the companion
 is removed.
-The Jira adapter supports picks in projects with Epic and Task issue types.
-It verifies the relevant prerequisites before reporting or transitioning and
-checks what Jira saved afterward. An empty search cannot certify child
-relationships. Filter-out checks retained sign-offs and their descendants by
-native ID, and holds the disposition when required evidence is unavailable.
-When a race leaves a partial result, Dotdiw reports the confirmed receipt,
-native status, blocker, and recovery action. Teams use their existing release
-exception process when Jira cannot verify the evidence.
+The Jira adapter can pour and read picks and record undetermined observations
+in projects with Epic and Task issue types. The Jira REST API supplies current
+children and changelogs for known issue IDs. Search can omit a detached sign-off
+before it has been discovered. The shipped adapter holds pass and filter-out
+before any write because it cannot attest to that history. Prior terminal
+receipts remain visible as unverified history and cannot authorize work.
+Teams use their existing release exception process for fresh manual approval.
+When Jira applies a transition and its reply is lost, an exact read can confirm
+the native status and identify a known blocker. The response withholds a
+closure witness until evidence has been verified.
 
 Before pouring an inline pick run, Beads enables its embedded store's native
 event journal and disables automatic pruning. The companion versions each

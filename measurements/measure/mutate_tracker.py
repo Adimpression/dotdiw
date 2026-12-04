@@ -33,6 +33,65 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 # (name, file, the text as it stands, the text that breaks the rule, the test that must fail)
 MUTATIONS = [
     (
+        "jira returns the aggregate in place of the requested step after a lost reply",
+        "trackers/jira.py",
+        "    except (UnconfirmedTransition, UnverifiedPickWork) as e:\n",
+        "    except UnconfirmedTransition as e:\n"
+        "        return e.response(closing=True)\n"
+        "    except UnverifiedPickWork as e:\n",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_lost_aggregate_transition_reply_keeps_the_requested_step",
+        ),
+    ),
+    (
+        "jira drops an observed status that differs from the requested close",
+        "trackers/jira.py",
+        "    blocker = None\n"
+        "    try:\n"
+        "        blocker = pick_work_blocker(observations.checkout, target.project, current, closing=closing)\n",
+        '    if closing and record(current)["status"] != "closed":\n'
+        "        return None\n"
+        "    blocker = None\n"
+        "    try:\n"
+        "        blocker = pick_work_blocker(observations.checkout, target.project, current, closing=closing)\n",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_lost_transition_reply_reports_an_observed_different_status",
+        ),
+    ),
+    (
+        "jira accepts a terminal pick from history without verified coverage",
+        "trackers/jira.py",
+        'if result != "undetermined" and not PICK_COMPLETE_RELATIONSHIP_HISTORY:',
+        "if False:",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_unindexed_relationship_history_holds_both_terminal_reports",
+        ),
+    ),
+    (
+        "jira omits the unverified history marker from old terminal receipts",
+        "trackers/jira.py",
+        "    if not PICK_COMPLETE_RELATIONSHIP_HISTORY and (reports or winning_filter):\n"
+        '        root["pickHistoryUnverified"] = True\n',
+        "",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_old_terminal_receipts_stay_unverified_after_restart",
+        ),
+    ),
+    (
+        "jira reports a transition error without reading the saved status",
+        "trackers/jira.py",
+        "if failure.status not in (0, 408) and failure.status < 500:",
+        "if True:",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_transition_reply_loss_reports_the_native_status",
+        ),
+    ),
+    (
         "jira approval omits the decision that excluded required native work",
         "trackers/jira.py",
         "        exclusions=bases,\n",

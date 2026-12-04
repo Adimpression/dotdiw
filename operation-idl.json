@@ -6617,7 +6617,8 @@
         "Replaying an identical earlier undetermined observation preserves later observations and their order.",
         "The Local adapter accepts and settles a report in one SQLite transaction. Unsupported adapters refuse before allocation.",
         "An adapter without pick support can expose the recorded history of an existing run. It withholds reporting and work held by those picks, including work reached through native parentage or prerequisites.",
-        "Jira checks required sign-offs and their descendants by native ID before reserving a filter-out. An empty search cannot verify relationship history. When relevant evidence is unavailable, hold the affected report and explain how to resolve it. If Jira saved a partial result, return the confirmed report and native status with the known blocker and recovery action."
+        "Jira can pour and read picks and record undetermined observations. Jira search can omit an undiscovered sign-off that has already detached. The shipped adapter holds pass and filter-out before reservation when it cannot verify complete relationship history. It directs the operator to obtain fresh manual approval through the team's existing process. Prior terminal receipts remain visible as unverified history and hold dependent work.",
+        "If Jira loses the reply to a transition, read the exact native issue. Report any confirmed native status and known blocker with recovery guidance. Withhold a closure witness whenever completion cannot be certified."
       ],
       "calls": [],
       "derivedFrom": [
@@ -19605,6 +19606,15 @@
           },
           "required": false,
           "summary": "The scoped revision of the native child collection, including additions and removals that restored the original membership."
+        },
+        {
+          "name": "pickHistoryUnverified",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "The tracker retains terminal pick receipts as history pending verification. They cannot authorize work or certify a disposition."
         }
       ]
     },

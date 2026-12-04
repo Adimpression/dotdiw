@@ -722,11 +722,13 @@ Publish formulas with picks as `*.formula-picks.toml` or
 `*.formula-picks.json`. Older runners skip these files. Use a workspace
 whose runners and managed workers support picks. Local supports pick pours.
 Beads requires an embedded 1.4.0-rc.4 workspace and the matching
-`dotdiw-beads-picks` companion. Jira supports picks in projects with Epic and
-Task issue types. An unverified prerequisite holds the affected report or
-transition. If Jira already saved part of an operation, Dotdiw reports the
-saved result and native status. A filter-out waits when required sign-offs
-or their relationship evidence cannot be verified.
+`dotdiw-beads-picks` companion. In Jira projects with Epic and Task issue
+types, workers can pour picks, read their evidence, and record undetermined
+observations. Jira search can omit the history of a sign-off that has already
+detached. Dotdiw holds pass and filter-out for fresh manual approval through
+the team's existing process. It preserves prior reports as unverified history
+and withholds dependent work. If Jira applies a transition and loses its
+reply, Dotdiw reports the native status it can verify.
 Keep older clients and native dispatchers that rely on task
 status outside the live pick workspace. Upgrade those workers before giving them
 access to execute pick runs.

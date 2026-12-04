@@ -686,9 +686,10 @@ promiseChanges:
       and closed pick task. A settled filter-out ends the run as not applicable
       and preserves unperformed work. Undetermined keeps later work held.
       The picks capability includes formulas combining picks and choices.
-      Jira supports picks where Epic and Task issues can be poured. It holds
-      individual operations with unverified evidence and reports partial writes
-      with their native state and recovery action.
+      Jira supports pick pours, reads and undetermined observations in projects
+      with Epic and Task types. Pass and filter-out require verified relationship
+      history. When Jira cannot establish that history, Dotdiw holds the report
+      for fresh manual approval. Partial writes report the verified native state.
     compatibility: additive
     rationale: >
       A procedure can establish whether it applies as evidence becomes available,

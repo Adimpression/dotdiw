@@ -12343,13 +12343,8 @@ title = "Prepare the reply"
         )
 
 
-class InlinePickReview(_TestBase):
+class InlinePickWorkspace(_TestBase):
     workspace: "Repo | Home"
-
-    if TYPE_CHECKING:
-
-        def native_parent(self, child: str, parent: str | None) -> None: ...
-        def native_need(self, waiter: str, needed: str) -> None: ...
 
     def formula(self, name, body):
         with open(
@@ -12367,6 +12362,13 @@ class InlinePickReview(_TestBase):
         self.assertNotEqual(code, 0, reply)
         self.assertNotIn("Traceback", reply)
         return reply
+
+
+class InlinePickReview(InlinePickWorkspace):
+    if TYPE_CHECKING:
+
+        def native_parent(self, child: str, parent: str | None) -> None: ...
+        def native_need(self, waiter: str, needed: str) -> None: ...
 
     def test_foreign_member_inherits_its_native_parents_filter(self):
         self.formula("order", '[[steps]]\npick = "Accepted order"\n[[steps]]\nid = "dispatch"\n')
@@ -13835,7 +13837,7 @@ pick = "Confirm receipt"
                 if managed:
                     self.ask("formula", "pour", "activate")
                 (step,) = self.ask("formula", "pour", "review", "--json")["stepIds"]
-                done = []
+                done: list[str] = []
 
                 def close_before_publish(step=step, done=done):
                     code, out = self.workspace.bd("close", step)

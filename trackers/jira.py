@@ -92,6 +92,9 @@ PICK_EVIDENCE_CONFIRMED = "dotdiw.pick-confirmed."
 PICK_ACTIVATION = "dotdiw.pick-activation"
 PICK_FILTER = "dotdiw.pick-filter"
 PICK_FILTER_ADMITTED = "dotdiw.pick-filter-admitted."
+# Jira exposes current children and history for known issue IDs. Its search
+# index cannot attest that this set includes every formerly attached issue.
+PICK_COMPLETE_RELATIONSHIP_HISTORY = False
 
 JourneyFunction = TypeVar("JourneyFunction", bound=Callable[..., Any])
 
@@ -11610,10 +11613,13 @@ def read_held_pick_inventory(
         )
     )
     root["pickReports"] = observations + reports + ([winning_filter] if winning_filter else [])
+    if not PICK_COMPLETE_RELATIONSHIP_HISTORY and (reports or winning_filter):
+        root["pickHistoryUnverified"] = True
     if disposition is not None:
         if not filtered or not pick_guard_released(issue, sources[guard[1]["id"]]):
             raise IncompleteRun(root["id"], "the filter-out receipt")
-        root["filteredBy"] = filtered
+        if PICK_COMPLETE_RELATIONSHIP_HISTORY:
+            root["filteredBy"] = filtered
     # Managed work stays held until the public admission paths can enforce picks.
     root["evidencePending"] = True
 
@@ -12610,6 +12616,17 @@ def jira_record_pick(request: Request) -> Response:
         owner = verified_run(issue)
         if owner is None or owner["fields"]["project"]["key"] != project:
             return pick_refusal("pick-waiting", "The Jira pick's run could not be verified.")
+        if result != "undetermined" and not PICK_COMPLETE_RELATIONSHIP_HISTORY:
+            answer = pick_refusal(
+                "pick-waiting",
+                "Jira cannot verify the complete relationship history needed for "
+                f"{result} on {issue['key']}. Jira reports the pick as "
+                f"{issue['fields']['status']['name']} and run {owner['key']} as "
+                f"{owner['fields']['status']['name']}. Obtain fresh manual approval "
+                "through your team's existing process.",
+            )
+            answer["item"] = dict(public_record(issue), evidencePending=True)
+            return answer
         native = issue["id"]
 
         def reread() -> tuple[JiraPickRead, Record, Record, str]:
@@ -12853,8 +12870,10 @@ def evaluate_pick_inventory(
         raw = issues.get(item["id"])
         if raw is None or raw.get("key") != item["id"]:
             raise IncompleteRun(root["id"], item["id"])
-        if not item.get("unverifiedMembership") and not record(raw, hold_picks=False).get(
-            "evidencePending"
+        if (
+            not (item is root and root.get("pickHistoryUnverified"))
+            and not item.get("unverifiedMembership")
+            and not record(raw, hold_picks=False).get("evidencePending")
         ):
             item.pop("evidencePending", None)
     native = {issue["id"]: issue for issue in issues.values()}
@@ -13083,6 +13102,59 @@ def saved_pick_transition(issue: Mapping[str, Any], failure: JiraError) -> JiraE
     )
 
 
+class UnconfirmedTransition(JiraError):
+    """Jira returned an error and an exact read found the affected issue."""
+
+    def __init__(
+        self, issue: dict[str, Any], failure: JiraError, blocker: str | None = None
+    ) -> None:
+        self.issue = issue
+        self.blocker = blocker
+        status = issue["fields"]["status"]["name"]
+        detail = (
+            f" Resolve the hold on {blocker} through your team's existing process."
+            if blocker
+            else ""
+        )
+        super().__init__(
+            failure.status,
+            f"Jira reports {issue['key']} as {status} after the transition reply failed. "
+            f"Verify the saved status in Jira before retrying.{detail} "
+            f"{failed(failure)['summary']}",
+        )
+
+    def response(self, *, closing: bool = False) -> Response:
+        answer = failed(self)
+        answer["summary"] = self.text
+        answer["item"] = dict(record(self.issue), evidencePending=True)
+        if closing:
+            answer["closedIds"] = []
+            if self.blocker:
+                answer["blockedBy"] = [self.blocker]
+        return answer
+
+
+def reconcile_transition_failure(
+    target: IssueTarget,
+    failure: JiraError,
+    observations: ObservedParents,
+    *,
+    closing: bool = False,
+) -> UnconfirmedTransition | None:
+    if failure.status not in (0, 408) and failure.status < 500:
+        return None
+    try:
+        current = target.read(observations)
+    except JiraError:
+        return None
+    blocker = None
+    try:
+        blocker = pick_work_blocker(observations.checkout, target.project, current, closing=closing)
+    except JiraError:
+        pass  # The failure still needs to preserve the verified native status.
+    return UnconfirmedTransition(current, failure, blocker)
+
+
 def close_one(
     target: IssueTarget,
     reason: str | None,
@@ -13138,7 +13210,13 @@ def close_one(
 
         after_transition = recheck
     body: Record = {"transition": {"id": transition}}
-    call("POST", of(target.native_id, "transitions"), body, expected_site=expected_site)
+    try:
+        call("POST", of(target.native_id, "transitions"), body, expected_site=expected_site)
+    except JiraError as failure:
+        observed = reconcile_transition_failure(target, failure, observations, closing=True)
+        if observed is not None:
+            raise observed from failure
+        raise
     try:
         applied = target.read(observations)
         if record(applied)["status"] != "closed":
@@ -13658,17 +13736,18 @@ def close_checked_issue(
             return waiting
         item = public_record(observed)
         closed = [item["id"], *after]
-    except UnverifiedPickWork as e:
+    except (UnconfirmedTransition, UnverifiedPickWork) as e:
         answer = e.response(closing=True)
         if e.issue["id"] != target.native_id:
             try:
-                answer["item"] = public_record(target.read(observations))
+                requested = target.read(observations)
+                answer["item"] = public_record(requested)
                 answer["summary"] += " Jira also reports %s as %s." % (
-                    answer["item"]["id"],
-                    answer["item"]["status"],
+                    requested["key"],
+                    requested["fields"]["status"]["name"],
                 )
             except JiraError:
-                answer.pop("item")
+                answer["item"] = dict(item, evidencePending=True)
                 answer["summary"] += " Jira confirmed %s as %s before the aggregate transition." % (
                     item["id"],
                     item["status"],
@@ -15019,18 +15098,24 @@ def jira_update(request: Request) -> Response:
                     on_screen.pop("parent", None)
                 if on_screen:
                     transition["fields"] = on_screen
+                confirm_pick_work()
                 if "parent" in on_screen:
                     transition["properties"] = edit_property
                     parent_uncertain = True
                     parent_phase("submitted")
                 try:
-                    confirm_pick_work()
                     call(
                         "POST",
                         of(target.native_id, "transitions"),
                         transition,
                     )
                 except JiraError as e:
+                    if wanted and (
+                        observed := reconcile_transition_failure(
+                            target, e, ObservedParents(checkout), closing=finishing
+                        )
+                    ):
+                        raise observed from e
                     if "parent" in on_screen and 400 <= e.status < 500:
                         parent_uncertain = False
                         parent_phase("prepared")
@@ -15158,6 +15243,8 @@ def jira_update(request: Request) -> Response:
                 "exitCode": 1,
                 "summary": "%s stayed %s, not %s." % (key, item["status"], wanted),
             }
+    except UnconfirmedTransition as error:
+        return error.response()
     except UnverifiedPickWork as error:
         answer = error.response(closing=False)
         if confirmed and not error.saved:

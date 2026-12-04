@@ -309,6 +309,7 @@ class TrackerItem(TypedDict, total=False):
     parentRevision: str | None
     dependencyRevision: str | None
     childRevision: str | None
+    pickHistoryUnverified: bool | None
 
 
 class RunStep(TypedDict, total=False):
@@ -2422,8 +2423,9 @@ tracker's own name.
    workspace running them needs pick-aware workers and an adapter that supports
    picks. Local and embedded Beads 1.4.0-rc.4 with its matching Dotdiw companion
    support picks, including formulas that use picks and choices together. Jira
-   supports picks in projects with Epic and Task issue types. A Jira filter-out
-   waits if a required sign-off or its relationship history cannot be verified.
+   can pour and read picks and record undetermined observations in projects
+   with Epic and Task issue types. Pass and filter-out wait for fresh manual
+   approval when Jira cannot establish complete sign-off history.
    Unsupported workspaces refuse before writes.
    Read %(p)s pick <task> --json, then report pass, filter-out or undetermined
    with --basis. The caller evaluates the condition. For external evidence, give
@@ -4700,6 +4702,7 @@ class PickSnapshot:
         if not (
             self.revisions
             and root.get("evidencePending")
+            and not root.get("pickHistoryUnverified")
             and root.get("whole")
             and guard
             and guard.get("kind") == "guard"
@@ -4915,7 +4918,7 @@ class PickSnapshot:
             and not self.ancestor_hold(item, reporting_run=root.get("id"), bases=authorizations)
             and choice_blocker(item, self.every, bases=authorizations) is None
         )
-        uncertain = ("evidencePending", "unverifiedMembership")
+        uncertain = ("evidencePending", "unverifiedMembership", "pickHistoryUnverified")
         unconfirmed = any(root.get(flag) or item.get(flag) for flag in uncertain)
         unavailable = unconfirmed or (self.require_revisions and ident not in self.revisions)
         context: dict[str, Any] = {}

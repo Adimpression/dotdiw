@@ -744,9 +744,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 class Site:
     """The stub served on a loopback port, for one test."""
 
-    def __init__(self, stub: StubJira | None = None, *, experimental_picks=None):
+    def __init__(
+        self, stub: StubJira | None = None, *, experimental_picks=None, verified_pick_history=False
+    ):
         self.stub = stub if stub is not None else StubJira()
         self.experimental_picks = experimental_picks
+        self.verified_pick_history = verified_pick_history
         handler = type("StubHandler", (Handler,), {"stub": self.stub})
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -761,7 +764,7 @@ class Site:
 class Home:
     """A temporary home with the adapter installed by name, and a repository."""
 
-    def __init__(self, site, project="CHK", *, experimental_picks=None):
+    def __init__(self, site, project="CHK", *, experimental_picks=None, verified_pick_history=None):
         self.home = tempfile.mkdtemp(prefix="dotdiw-jira-home-")
         self.path = tempfile.mkdtemp(prefix="dotdiw-jira-repo-")
         os.makedirs(os.path.join(self.home, ".dotdiw", "trackers"))
@@ -772,6 +775,11 @@ class Home:
         if experimental_picks is not None:
             with open(installed, "a", encoding="utf-8") as adapter:
                 adapter.write(f'\nTRACKER["info"]["picks"] = {experimental_picks!r}\n')
+        if verified_pick_history is None:
+            verified_pick_history = getattr(site, "verified_pick_history", False)
+        if verified_pick_history:
+            with open(installed, "a", encoding="utf-8") as adapter:
+                adapter.write("\nPICK_COMPLETE_RELATIONSHIP_HISTORY = True\n")
         self.env = dict(
             os.environ,
             HOME=self.home,
@@ -805,7 +813,7 @@ class Home:
         return p.returncode, p.stdout + p.stderr
 
 
-def load_adapter(*, experimental_picks=None):
+def load_adapter(*, experimental_picks=None, verified_pick_history=False):
     """The adapter as a module of this process, for what a test must interfere with."""
     loader = importlib.machinery.SourceFileLoader("jira_under_test", ADAPTER)
     spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -815,6 +823,8 @@ def load_adapter(*, experimental_picks=None):
     loader.exec_module(module)
     if experimental_picks is not None:
         module.TRACKER["info"]["picks"] = experimental_picks
+    if verified_pick_history:
+        vars(module)["PICK_COMPLETE_RELATIONSHIP_HISTORY"] = True
     return module
 
 
@@ -1013,10 +1023,10 @@ def arbitrate_property_tasks(jira, native_id, observed, proposals, actual):
 class JiraPickPropertyArbitration(unittest.TestCase):
     def setUp(self):
         self.stub = StubPropertyTasks()
-        self.site = Site(self.stub, experimental_picks=True)
+        self.site = Site(self.stub, experimental_picks=True, verified_pick_history=True)
         self.addCleanup(self.site.close)
         self.stub.projects["CHK"] = 1
-        self.jira = load_adapter(experimental_picks=True)
+        self.jira = load_adapter(experimental_picks=True, verified_pick_history=True)
         self.env = {
             "JIRA_SITE": self.site.url,
             "JIRA_EMAIL": "tester@example.invalid",
@@ -1204,7 +1214,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
             queued.value["checkedIssues"], sorted([self.owner["id"], pick["id"], source["id"]])
         )
 
-        later = load_adapter(experimental_picks=True)
+        later = load_adapter(experimental_picks=True, verified_pick_history=True)
         recovered = later.PickReportSlot(slot.site, slot.owner, slot.pick, slot.caller, slot.basis)
         self.assertEqual(recovered.read(require_current=True), queued.value)
         self.stub.properties.setdefault(source["key"], {})["dotdiw.revision"] = {"value": "r2"}
@@ -1444,7 +1454,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
             self.assertEqual(stopped.exception.status, 503, str(stopped.exception))
             self.assertEqual(self.stub.issues[pick["key"]]["_status"], "Done")
             self.assertEqual(self.stub.issues[successor["key"]]["_status"], "To Do")
-            fresh = load_adapter(experimental_picks=True)
+            fresh = load_adapter(experimental_picks=True, verified_pick_history=True)
             self.enterContext(mock.patch.object(fresh, "workspace", return_value=store))
             recovered = fresh.PickReportSlot(*slot)
             answer = recovered.finish_task(checkout, result)
@@ -1728,7 +1738,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
         self.stub.links[self.stub.links.index(old_edge)] = new_edge
         self.stub.link_ids[new_edge] = self.stub.link_ids.pop(old_edge)
         self.stub.settle("1")
-        fresh = load_adapter(experimental_picks=True)
+        fresh = load_adapter(experimental_picks=True, verified_pick_history=True)
         recovered = fresh.PickReportSlot(
             self.site.url,
             fresh.IssueTarget(owner["key"], owner["id"], "CHK"),
@@ -2101,7 +2111,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
             self.assertEqual(self.stub.issues[topic]["_status"], "To Do")
             self.assertNotIn(draft, [row["id"] for row in run("ready", "--json")])
 
-            fresh = load_adapter(experimental_picks=True)
+            fresh = load_adapter(experimental_picks=True, verified_pick_history=True)
             recovery = fresh.PickReportSlot(*slot)
             with self.assertRaisesRegex(fresh.JiraError, "unfinished filter-out task"):
                 recovery.finish_filtered_run(home.path)
@@ -2153,7 +2163,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
             with mock.patch.object(self.stub, "dispatch", side_effect=lose_root_reply):
                 with self.assertRaisesRegex(fresh.JiraError, "Lost the root transition reply"):
                     recovery.finish_filtered_run(home.path)
-                restarted = load_adapter(experimental_picks=True)
+                restarted = load_adapter(experimental_picks=True, verified_pick_history=True)
                 closed = restarted.PickReportSlot(*slot).finish_filtered_run(home.path)
                 self.assertEqual((closed["id"], closed["filteredBy"]), (root, topic))
                 self.assertEqual(posts, [transition])
@@ -2981,7 +2991,7 @@ title = "Deliver"
 """)
 
     def existing_pick_run(self, report):
-        writer = Home(self.site, experimental_picks=True)
+        writer = Home(self.site, experimental_picks=True, verified_pick_history=True)
         self.addCleanup(writer.close)
         self.run_ok(writer, "init", "--tracker", "jira", "--prefix", "CHK")
         self.write_formula(writer)
@@ -3217,7 +3227,7 @@ when-choice = "send"
                 view = self.run_ok(self.home, "choice", root, "--json")["choice"]
                 prefix = self.jira.of(self.stub.issues[root]["_nativeId"], "properties", stage)
                 dispatch = self.stub.dispatch
-                added = []
+                added: list[str] = []
 
                 def add_hold(
                     method,
@@ -3675,7 +3685,7 @@ when-choice = "send"
                 prefix = self.jira.of(
                     self.stub.issues[step]["_nativeId"], "properties", self.jira.WRITE
                 )
-                writes = []
+                writes: list[str] = []
                 dispatch = self.stub.dispatch
 
                 def add_hold(
@@ -3936,9 +3946,198 @@ when-choice = "send"
                 self.assertEqual(retry["blockedBy"], [root], retry)
 
 
+class JiraPublicPickSafety(unittest.TestCase):
+    """Use the distributed Jira adapter with no fixture history override."""
+
+    def setUp(self):
+        self.stub = StubPropertyTasks(auto_settle=True)
+        self.site = Site(self.stub)
+        self.addCleanup(self.site.close)
+        self.home = self.checkout()
+
+    def checkout(self, *, verified_pick_history=False):
+        home = Home(self.site, verified_pick_history=verified_pick_history)
+        self.addCleanup(home.close)
+        self.run_ok(home, "init", "--tracker", "jira", "--prefix", "CHK")
+        return home
+
+    def run_ok(self, home, *args):
+        code, output = home.dotdiw(*args)
+        self.assertEqual(code, 0, output)
+        return json.loads(output) if "--json" in args else output
+
+    def pour(self, home):
+        with open(os.path.join(home.path, "release.formula.toml"), "w", encoding="utf-8") as f:
+            f.write(
+                'formula = "release"\n[[steps]]\nid = "audit"\n'
+                '[[steps]]\npick = "Approved"\n[[steps]]\nid = "ship"\n'
+            )
+        run = self.run_ok(home, "formula", "pour", "release", "--json")
+        return run["rootId"], *run["stepIds"]
+
+    def test_unindexed_relationship_history_holds_both_terminal_reports(self):
+        root, audit, pick, ship = self.pour(self.home)
+        self.run_ok(self.home, "close", audit)
+        issued = self.run_ok(self.home, "pick", pick, "--json")["basis"]
+        child = self.run_ok(self.home, "create", "External sign-off", "--json")["id"]
+        for parent in ({"key": audit}, None):
+            status, reply = self.stub.dispatch(
+                "PUT", f"/rest/api/3/issue/{child}", {}, {"fields": {"parent": parent}}
+            )
+            self.assertEqual(status, 204, reply)
+        self.stub.lagging[child] = None
+        reader = self.checkout()
+        basis = self.run_ok(reader, "pick", pick, "--json")["basis"]
+        self.assertEqual(basis, issued, "The undiscovered sign-off must exercise the evidence gap")
+        before = len(self.stub.requests)
+        for outcome in ("pass", "filter-out"):
+            with self.subTest(outcome=outcome):
+                code, output = reader.dotdiw("pick", pick, outcome, "--basis", issued)
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("fresh manual approval", output)
+        self.assertFalse(
+            [
+                (verb, path)
+                for verb, path in self.stub.requests[before:]
+                if verb != "GET" and not path.endswith("/issue/bulkfetch")
+            ]
+        )
+        self.assertFalse(self.run_ok(reader, "pick", pick, "--json")["history"])
+        self.assertNotIn(ship, {item["id"] for item in self.run_ok(reader, "ready", "--json")})
+        for key in (ship, root):
+            code, output = reader.dotdiw("close", key)
+            self.assertNotEqual(code, 0, output)
+            self.assertEqual(self.stub.issues[key]["_status"], "To Do")
+        self.assertEqual(self.stub.issues[pick]["_status"], "To Do")
+        self.run_ok(reader, "pick", pick, "undetermined", "--basis", issued)
+        self.assertEqual(
+            self.run_ok(self.checkout(), "pick", pick, "--json")["state"], "undetermined"
+        )
+
+    def test_old_terminal_receipts_stay_unverified_after_restart(self):
+        for outcome in ("pass", "filter-out"):
+            with self.subTest(outcome=outcome):
+                writer = self.checkout(verified_pick_history=True)
+                root, audit, pick, ship = self.pour(writer)
+                self.run_ok(writer, "close", audit)
+                basis = self.run_ok(writer, "pick", pick, "--json")["basis"]
+                self.run_ok(writer, "pick", pick, outcome, "--basis", basis)
+                reader = self.checkout()
+                run = self.run_ok(reader, "pick", root, "--json")
+                view = run["picks"][0]
+                self.assertEqual(view["state"], "inconsistent", view)
+                self.assertEqual(view["history"][-1]["result"], outcome)
+                self.assertIsNone(run.get("disposition"), run)
+                self.assertFalse(
+                    next(item["eligible"] for item in run["items"] if item["item"]["id"] == ship)
+                )
+                start = len(self.stub.requests)
+                code, reply = reader.dotdiw("pick", pick, outcome, "--basis", basis)
+                self.assertNotEqual(code, 0, reply)
+                self.assertIn("manual approval", reply)
+                self.assertFalse(
+                    [
+                        (verb, path)
+                        for verb, path in self.stub.requests[start:]
+                        if verb != "GET" and not path.endswith("/issue/bulkfetch")
+                    ]
+                )
+
+    def test_transition_reply_loss_reports_the_native_status(self):
+        for verb, expected in (("close", "Done"), ("update", "In Progress")):
+            with self.subTest(verb=verb):
+                root, audit, _, _ = self.pour(self.home)
+                dispatch = self.stub.dispatch
+                native = self.stub.issues[audit]["_nativeId"]
+                path_to_transition = f"/rest/api/3/issue/{native}/transitions"
+                applied: list[int] = []
+
+                def lose(
+                    method,
+                    path,
+                    query,
+                    body,
+                    *,
+                    dispatch=dispatch,
+                    path_to_transition=path_to_transition,
+                    applied=applied,
+                ):
+                    response = dispatch(method, path, query, body)
+                    if method == "POST" and path == path_to_transition:
+                        applied.append(response[0])
+                        return 503, {"errorMessages": ["Transition reply lost"]}
+                    return response
+
+                command = (
+                    ("close", audit)
+                    if verb == "close"
+                    else (
+                        "update",
+                        audit,
+                        "--status",
+                        "in_progress",
+                    )
+                )
+                with mock.patch.object(self.stub, "dispatch", side_effect=lose):
+                    code, reply = self.home.dotdiw(*command)
+                self.assertNotEqual(code, 0, reply)
+                self.assertEqual(applied, [204])
+                self.assertIn(f"Jira reports {audit} as {expected}", reply)
+                self.assertEqual(self.stub.issues[audit]["_status"], expected)
+                self.assertEqual(self.stub.issues[root]["_status"], "To Do")
+
+    def test_lost_aggregate_transition_reply_keeps_the_requested_step(self):
+        with open(os.path.join(self.home.path, "audit.formula.toml"), "w", encoding="utf-8") as f:
+            f.write('formula = "audit"\n[[steps]]\nid = "review"\n')
+        poured = self.run_ok(self.home, "formula", "pour", "audit", "--json")
+        root, (step,) = poured["rootId"], poured["stepIds"]
+        native = self.stub.issues[root]["_nativeId"]
+        dispatch = self.stub.dispatch
+
+        def lose_root_reply(method, path, query, body):
+            result = dispatch(method, path, query, body)
+            if (method, path) == ("POST", f"/rest/api/3/issue/{native}/transitions"):
+                self.assertEqual(result[0], 204)
+                return 503, {"errorMessages": ["Root transition reply lost"]}
+            return result
+
+        with (
+            mock.patch.dict(os.environ, self.home.env, clear=True),
+            mock.patch.object(self.stub, "dispatch", side_effect=lose_root_reply),
+        ):
+            result = load_adapter().jira_close({"root": self.home.path, "id": step})
+        self.assertEqual((result["status"], result["closedIds"]), ("failed", []), result)
+        self.assertEqual((result["item"]["id"], result["item"]["status"]), (step, "closed"))
+        self.assertIn(f"Jira reports {root} as Done", result["summary"])
+        self.assertIn(f"Jira also reports {step} as Done", result["summary"])
+        for ident in (root, step):
+            self.assertEqual(self.stub.issues[ident]["_status"], "Done")
+
+    def test_lost_transition_reply_reports_an_observed_different_status(self):
+        step = self.run_ok(self.home, "create", "Audit", "--json")["id"]
+        native = self.stub.issues[step]["_nativeId"]
+        dispatch = self.stub.dispatch
+
+        def lose_reply_after_status_change(method, path, query, body):
+            if (method, path) == ("POST", f"/rest/api/3/issue/{native}/transitions"):
+                self.stub.issues[step]["_status"] = "In Progress"
+                return 503, {"errorMessages": ["Transition reply lost"]}
+            return dispatch(method, path, query, body)
+
+        with (
+            mock.patch.dict(os.environ, self.home.env, clear=True),
+            mock.patch.object(self.stub, "dispatch", side_effect=lose_reply_after_status_change),
+        ):
+            result = load_adapter().jira_close({"root": self.home.path, "id": step})
+        self.assertEqual((result["status"], result["closedIds"]), ("failed", []), result)
+        self.assertEqual((result["item"]["id"], result["item"]["status"]), (step, "in_progress"))
+        self.assertIn(f"Jira reports {step} as In Progress", result["summary"])
+        self.assertEqual(self.stub.issues[step]["_status"], "In Progress")
+
+
 class JiraPickReleaseRestart(unittest.TestCase):
     def test_release_outcomes_in_http_fixture(self):
-        site = Site(StubPropertyTasks(auto_settle=True))
+        site = Site(StubPropertyTasks(auto_settle=True), verified_pick_history=True)
         self.addCleanup(site.close)
         self.check_release_outcomes(site, "CHK")
 
@@ -3952,6 +4151,7 @@ class JiraPickReleaseRestart(unittest.TestCase):
             SimpleNamespace(url=site),
             project,
             {"JIRA_SITE": site, "JIRA_EMAIL": email, "JIRA_API_TOKEN": token},
+            outcomes=("undetermined",),
         )
 
     def check_release_outcomes(
@@ -4024,7 +4224,7 @@ class JiraPickReleaseRestart(unittest.TestCase):
 
     def test_migration_refuses_pick_runs_during_member_search_lag(self):
         stub = StubPropertyTasks(auto_settle=True)
-        site = Site(stub)
+        site = Site(stub, verified_pick_history=True)
         self.addCleanup(site.close)
         writer, reader = Home(site), Home(site)
         self.addCleanup(writer.close)
@@ -4074,7 +4274,7 @@ class JiraPickReleaseRestart(unittest.TestCase):
                 )
 
     def test_filter_at_intake_preserves_unperformed_renewal_work(self):
-        site = Site(StubPropertyTasks(auto_settle=True))
+        site = Site(StubPropertyTasks(auto_settle=True), verified_pick_history=True)
         self.addCleanup(site.close)
         home = Home(site)
         self.addCleanup(home.close)
@@ -4107,7 +4307,7 @@ class JiraPickReleaseRestart(unittest.TestCase):
 
     def test_release_in_http_fixture(self):
         stub = StubPropertyTasks(auto_settle=True)
-        site = Site(stub)
+        site = Site(stub, verified_pick_history=True)
         self.addCleanup(site.close)
         env = {"JIRA_SITE": site.url, "JIRA_EMAIL": MYSELF["emailAddress"], "JIRA_API_TOKEN": TOKEN}
         dispatch = stub.dispatch
@@ -4132,7 +4332,9 @@ class JiraPickReleaseRestart(unittest.TestCase):
                 self.check_restart(jira, env, project, outcome, cleanup)
 
     def check_restart(self, jira, env, project, outcome, cleanup):
-        writer = Home(SimpleNamespace(url=env["JIRA_SITE"]), project=project)
+        writer = Home(
+            SimpleNamespace(url=env["JIRA_SITE"]), project=project, verified_pick_history=True
+        )
         cleanup.callback(writer.close)
         handle, ledger = tempfile.mkstemp(prefix="dotdiw-jira-restart-", suffix=".jsonl")
         os.close(handle)
@@ -4251,7 +4453,9 @@ def call(method, path, *args, **kwargs):
         code, reply = writer.dotdiw(*args, env=interrupted)
         self.assertEqual(code, 79, reply)
 
-        reader = Home(SimpleNamespace(url=env["JIRA_SITE"]), project=project)
+        reader = Home(
+            SimpleNamespace(url=env["JIRA_SITE"]), project=project, verified_pick_history=True
+        )
         cleanup.callback(reader.close)
         install(reader)
         pending = run(reader, "pick", root, "--json")
@@ -13671,19 +13875,20 @@ def dotdiw_tests():
 
 
 if TYPE_CHECKING:
-    from test_dotdiw import ChoiceScenario, InlinePickReview, NestedPours
+    from test_dotdiw import ChoiceScenario, InlinePickReview, InlinePickWorkspace, NestedPours
 else:
     ChoiceScenario = dotdiw_tests().ChoiceScenario
     NestedPours = dotdiw_tests().NestedPours
     InlinePickReview = dotdiw_tests().InlinePickReview
+    InlinePickWorkspace = dotdiw_tests().InlinePickWorkspace
 
 
-class JiraInlinePickReview(InlinePickReview, unittest.TestCase):
-    workspace: Home
+class JiraInlinePickReview(InlinePickWorkspace, unittest.TestCase):
+    verified_pick_history = False
 
     def setUp(self):
         self.stub = StubPropertyTasks(auto_settle=True)
-        self.site = Site(self.stub)
+        self.site = Site(self.stub, verified_pick_history=self.verified_pick_history)
         self.addCleanup(self.site.close)
         self.workspace = Home(self.site)
         self.addCleanup(self.workspace.close)
@@ -13712,6 +13917,12 @@ class JiraInlinePickReview(InlinePickReview, unittest.TestCase):
         self.stub.issues[dispatch]["issuetype"] = {"name": "Initiative", "hierarchyLevel": 2}
         self.assertEqual(self.stub.issues[root]["issuetype"]["name"], "Epic")
         self.native_parent(root, dispatch)
+
+
+class JiraPickProtocolFixture(InlinePickReview, JiraInlinePickReview):
+    """Exercise the settlement protocol with complete synthetic native history."""
+
+    verified_pick_history = True
 
     def test_a_missing_declared_parent_holds_the_child(self):
         self.formula("order", '[[steps]]\npick = "Accepted order"\n[[steps]]\nid = "dispatch"\n')
@@ -13841,7 +14052,7 @@ class JiraInlinePickReview(InlinePickReview, unittest.TestCase):
                 self.ask("close", audit)
                 basis = self.ask("pick", gate, "--json")["basis"]
                 dispatch = self.stub.dispatch
-                intercepted = []
+                intercepted: list[str] = []
 
                 def change_input(
                     method,
@@ -14099,7 +14310,7 @@ class JiraInlinePickReview(InlinePickReview, unittest.TestCase):
                 target = root if operation == "root" else ship
                 native = self.stub.issues[target]["_nativeId"]
                 dispatch = self.stub.dispatch
-                injected = []
+                injected: list[str] = []
 
                 def race(
                     method,
@@ -14160,7 +14371,7 @@ class JiraInlinePickReview(InlinePickReview, unittest.TestCase):
                 child = self.ask("create", "Exception", "--json")["id"]
                 basis = self.ask("pick", gate, "--json")["basis"]
                 dispatch = self.stub.dispatch
-                intercepted = []
+                intercepted: list[str] = []
 
                 def edit(
                     method,
