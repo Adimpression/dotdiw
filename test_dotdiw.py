@@ -5203,6 +5203,8 @@ def impl_record_values(request):
     item = data["items"].get(request["id"])
     if item is None:
         return _no("item-not-found")
+    if request.get("requireOpen") and item["status"] == "closed":
+        return _no("step-closed")
     values = [dict(v) for v in item.get("values") or []]
     for v in request["values"]:
         at = next((i for i, h in enumerate(values) if h["label"] == v["label"]), None)
