@@ -3,8 +3,9 @@
 
 The scenario that defines an adapter lives in dotdiw, as the helper of
 check-tracker that `dotdiw tracker check <name>` runs: open, describe,
-create, need, show, list, ready, the blocked close, the close, update and a
-composed pour, one result per operation. These tests run it through the
+create, need, show, list, ready, the blocked close, the close, update,
+a composed pour, claims, choices and picks, one result per operation.
+These tests run it through the
 door against every adapter present on this machine -- local always, beads
 when bd is on PATH, jira against the stub in test_jira.py -- and then move a
 workspace between each ordered pair of them and back, holding titles,
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DOTDIW = os.path.join(HERE, "dotdiw")
@@ -61,9 +63,9 @@ class Present:
     """A home with every adapter present installed, a stub Jira up, and a
     repository keyed to a workspace under that home; dotdiw loaded once."""
 
-    def __init__(self):
+    def __init__(self, jira_stub=None):
         self.home = tempfile.mkdtemp(prefix="dotdiw-tracker-home-")
-        self.site = test_jira.Site()
+        self.site = test_jira.Site(jira_stub)
         os.makedirs(os.path.join(self.home, ".dotdiw", "trackers"))
         shutil.copy(test_jira.ADAPTER, os.path.join(self.home, ".dotdiw", "trackers", "jira.py"))
         self.before = {
@@ -128,14 +130,32 @@ class EveryAdapterPresent(unittest.TestCase):
     """The scenario, through the door, against each adapter here."""
 
     present: Present
+    stub: test_jira.StubPropertyTasks
 
     @classmethod
     def setUpClass(cls):
-        cls.present = Present()
+        cls.stub = test_jira.StubPropertyTasks(auto_settle=True)
+        cls.present = Present(cls.stub)
 
     @classmethod
     def tearDownClass(cls):
         cls.present.close()
+
+    def test_conformance_rejects_an_adapter_that_ignores_the_claim_guard(self):
+        m = self.present.m
+        operations = m.TRACKERS["local"]["operations"]
+        record_values = operations["operation.record-values"]
+
+        def ignores_guard(request):
+            return record_values({k: v for k, v in request.items() if k != "requireOpen"})
+
+        with mock.patch.dict(operations, {"operation.record-values": ignores_guard}):
+            report = m.invoke(
+                "operation.check-tracker", {"root": self.present.repo, "name": "local"}
+            )
+        failed = [r for r in report["results"] if r["status"] == "fail"]
+        self.assertEqual([r["operation"] for r in failed], ["operation.record-values"], failed)
+        self.assertIn("requireOpen", failed[0]["detail"])
 
     def test_the_scenario_passes_on_every_adapter(self):
         m = self.present.m
@@ -160,6 +180,7 @@ class EveryAdapterPresent(unittest.TestCase):
                             "operation.pour-steps",
                             "operation.record-values",
                             "operation.record-choice",
+                            "operation.record-pick",
                         ].index(op),
                     ),
                 )
@@ -167,8 +188,12 @@ class EveryAdapterPresent(unittest.TestCase):
                     with self.subTest(adapter=name, operation=r["operation"]):
                         self.assertEqual(r["status"], "pass", r.get("detail"))
         # Jira's check filled its declared project and nothing else.
-        self.assertEqual(
-            {f["project"]["key"] for f in self.present.site.stub.issues.values()}, {"CHK"}
+        self.assertEqual({f["project"]["key"] for f in self.stub.issues.values()}, {"CHK"})
+        self.assertFalse(
+            any(
+                job["name"].startswith("dotdiw.pick-terminal.") for job in self.stub.tasks.values()
+            ),
+            "Jira v5 conformance must leave unsupported picks unwritten",
         )
 
     def test_the_scenario_says_what_fails(self):

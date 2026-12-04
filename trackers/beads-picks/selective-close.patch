@@ -1,0 +1,332 @@
+MIT License
+
+Copyright (c) 2025 Beads Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--- a/internal/storage/issueops/close.go
++++ b/internal/storage/issueops/close.go
+@@ -5,7 +5,9 @@
+ 	"database/sql"
+ 	"errors"
+ 	"fmt"
++	"slices"
+ 	"strconv"
++	"strings"
+ 	"sync/atomic"
+ 	"time"
+ 
+@@ -72,6 +74,22 @@
+ // label, dependency, rename, or is_blocked writes that leave row_lock untouched
+ // (see the freshRowLock invariant in lease.go).
+ func CloseIssueCheckedInTx(ctx context.Context, tx DBTX, id, reason, actor, session string, force bool, expectedVersion *int64) (*CloseResult, error) {
++	return closeIssueCheckedInTx(ctx, tx, id, reason, actor, session, force, expectedVersion, nil, nil)
++}
++
++// CloseIssueExcludingChildrenInTx applies the checked close with an exact
++// list of parent-child dependents omitted from the native open-child count.
++// Blocking edges, the pin, the assignee and the template guard still apply.
++func CloseIssueExcludingChildrenInTx(ctx context.Context, tx DBTX, id, reason, actor, session string, excluded []string) (*CloseResult, error) {
++	return closeIssueCheckedInTx(ctx, tx, id, reason, actor, session, false, nil, excluded, nil)
++}
++
++// CloseIssueExcludingInTx also omits verified synthetic call edges.
++func CloseIssueExcludingInTx(ctx context.Context, tx DBTX, id, reason, actor, session string, excluded, callNeeds []string) (*CloseResult, error) {
++	return closeIssueCheckedInTx(ctx, tx, id, reason, actor, session, false, nil, excluded, callNeeds)
++}
++
++func closeIssueCheckedInTx(ctx context.Context, tx DBTX, id, reason, actor, session string, force bool, expectedVersion *int64, excluded, callNeeds []string) (*CloseResult, error) {
+ 	if expectedVersion != nil {
+ 		if err := CheckVersionInTx(ctx, tx, id, *expectedVersion); err != nil {
+ 			return nil, err
+@@ -98,13 +116,13 @@
+ 	// statements cannot retain a savepoint. The shared UOW uses a pinned
+ 	// *sql.Conn after START TRANSACTION, while embedded callers use *sql.Tx.
+ 	if !closeCheckedSavepointEligible(tx) {
+-		return closeIssueCheckedAfterSavepoint(ctx, tx, id, reason, actor, session, force, closed, targetColumn)
++		return closeIssueCheckedAfterSavepoint(ctx, tx, id, reason, actor, session, force, closed, targetColumn, excluded, callNeeds)
+ 	}
+ 	savepoint, err := createCloseCheckedSavepoint(ctx, tx)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	result, scopedErr := closeIssueCheckedAfterSavepoint(ctx, tx, id, reason, actor, session, force, closed, targetColumn)
++	result, scopedErr := closeIssueCheckedAfterSavepoint(ctx, tx, id, reason, actor, session, force, closed, targetColumn, excluded, callNeeds)
+ 	if scopedErr != nil {
+ 		if cleanupErr := rollbackAndReleaseCloseCheckedSavepoint(ctx, tx, savepoint); cleanupErr != nil {
+ 			return nil, fmt.Errorf("discard checked close savepoint after %v: %w", scopedErr, cleanupErr)
+@@ -129,8 +147,8 @@
+ 	}
+ }
+ 
+-func closeIssueCheckedAfterSavepoint(ctx context.Context, tx DBTX, id, reason, actor, session string, force, closed bool, targetColumn string) (*CloseResult, error) {
+-	openChildren, err := enforceClosePolicyForTargetInTx(ctx, tx, id, targetColumn, force, closed)
++func closeIssueCheckedAfterSavepoint(ctx context.Context, tx DBTX, id, reason, actor, session string, force, closed bool, targetColumn string, excluded, callNeeds []string) (*CloseResult, error) {
++	openChildren, err := enforceClosePolicyForTargetInTx(ctx, tx, id, targetColumn, force, closed, excluded, callNeeds)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -150,7 +168,7 @@
+ //
+ // closed is the target's pre-write closed state and targetColumn its dependency
+ // routing, both read by the caller from the same transaction.
+-func enforceClosePolicyForTargetInTx(ctx context.Context, tx DBTX, id, targetColumn string, force, closed bool) (int, error) {
++func enforceClosePolicyForTargetInTx(ctx context.Context, tx DBTX, id, targetColumn string, force, closed bool, excluded, callNeeds []string) (int, error) {
+ 	// This write precedes every child-count policy branch, including Force and
+ 	// idempotent closes. A concurrent new parent-child edge writes its own tier
+ 	// cell, while a close writes both tiers, so Dolt cannot merge a stale count
+@@ -158,7 +176,7 @@
+ 	if err := touchDependencyCoordinationInTx(ctx, tx, id); err != nil {
+ 		return 0, err
+ 	}
+-	openChildren, err := countOpenChildrenForTargetInTx(ctx, tx, id, targetColumn)
++	openChildren, err := countOpenChildrenForTargetInTx(ctx, tx, id, targetColumn, excluded...)
+ 	if err != nil {
+ 		return 0, err
+ 	}
+@@ -170,6 +188,9 @@
+ 		if err != nil {
+ 			return 0, err
+ 		}
++		blockers = slices.DeleteFunc(blockers, func(blocker publicops.Blocker) bool {
++			return blocker.Type == "blocks" && slices.Contains(callNeeds, blocker.ID)
++		})
+ 		if blocked && len(blockers) > 0 {
+ 			return 0, &publicops.BlockedError{IssueID: id, Blockers: blockers, Err: storage.ErrCloseBlocked}
+ 		}
+@@ -194,7 +215,7 @@
+ 	if !found {
+ 		return 0, fmt.Errorf("%w: issue %s", storage.ErrNotFound, id)
+ 	}
+-	return enforceClosePolicyForTargetInTx(ctx, tx, id, targetColumn, force, closed)
++	return enforceClosePolicyForTargetInTx(ctx, tx, id, targetColumn, force, closed, nil, nil)
+ }
+ 
+ func countOpenChildrenInTx(ctx context.Context, tx DBTX, id string) (int, error) {
+@@ -205,9 +226,17 @@
+ 	return countOpenChildrenForTargetInTx(ctx, tx, id, targetColumn)
+ }
+ 
+-func countOpenChildrenForTargetInTx(ctx context.Context, tx DBTX, id, targetColumn string) (int, error) {
++func countOpenChildrenForTargetInTx(ctx context.Context, tx DBTX, id, targetColumn string, excluded ...string) (int, error) {
+ 	if targetColumn != "depends_on_issue_id" && targetColumn != "depends_on_wisp_id" {
+ 		return 0, fmt.Errorf("count open children: unsupported target column %q", targetColumn)
++	}
++	clause := ""
++	params := []any{id}
++	if len(excluded) > 0 {
++		clause = " AND dependency.issue_id NOT IN (?" + strings.Repeat(", ?", len(excluded)-1) + ")"
++		for _, child := range excluded {
++			params = append(params, child)
++		}
+ 	}
+ 	var durableCount int
+ 	//nolint:gosec // G201: targetColumn is validated above against two hardcoded identifiers.
+@@ -218,8 +247,8 @@
+ 		WHERE dependency.%s = ?
+ 		  AND dependency.type = 'parent-child'
+ 		  AND child.status != 'closed'
+-	`, targetColumn)
+-	if err := tx.QueryRowContext(ctx, durableQuery, id).Scan(&durableCount); err != nil {
++	`, targetColumn) + clause
++	if err := tx.QueryRowContext(ctx, durableQuery, params...).Scan(&durableCount); err != nil {
+ 		return 0, fmt.Errorf("count open durable children for %s: %w", id, err)
+ 	}
+ 
+@@ -235,8 +264,8 @@
+ 		  AND NOT EXISTS (
+ 			SELECT 1 FROM dependencies AS durable WHERE durable.id = dependency.id
+ 		  )
+-	`, targetColumn)
+-	if err := tx.QueryRowContext(ctx, wispQuery, id).Scan(&wispCount); err != nil {
++	`, targetColumn) + clause
++	if err := tx.QueryRowContext(ctx, wispQuery, params...).Scan(&wispCount); err != nil {
+ 		if optionalBlockedTable("wisp_dependencies") && isTableNotExistError(err) {
+ 			return durableCount, nil
+ 		}
+--- a/internal/storage/embeddeddolt/issues.go
++++ b/internal/storage/embeddeddolt/issues.go
+@@ -207,6 +207,13 @@
+ 	return result, nil
+ }
+ 
++func (s *EmbeddedDoltStore) CloseIssueExcludingChildren(ctx context.Context, id, actor, reason string, excluded []string) error {
++	return s.withConn(ctx, true, func(tx *sql.Tx) error {
++		_, err := issueops.CloseIssueExcludingChildrenInTx(ctx, tx, id, reason, actor, "", excluded)
++		return err
++	})
++}
++
+ // IsBlocked checks if an issue is blocked by active dependencies.
+ func (s *EmbeddedDoltStore) IsBlocked(ctx context.Context, issueID string) (bool, []string, error) {
+ 	var blocked bool
+--- a/internal/storage/embeddeddolt/transaction.go
++++ b/internal/storage/embeddeddolt/transaction.go
+@@ -4,7 +4,10 @@
+ 
+ import (
+ 	"context"
++	"crypto/sha256"
+ 	"database/sql"
+ 	"fmt"
++	"hash"
++	"strings"
+ 	"time"
+ 
+@@ -131,6 +134,24 @@
+ func (t *embeddedTransaction) CloseIssue(ctx context.Context, id string, reason string, actor string, session string) error {
+ 	issueTable, _, eventTable, _ := issueops.WispTableRouting(issueops.IsActiveWispInTx(ctx, t.tx, id))
+ 	result, err := issueops.CloseIssueInTx(ctx, t.tx, id, reason, actor, session)
++	return t.markClosed(result, err, issueTable, eventTable)
++}
++
++// CloseIssueChecked keeps ordinary native close checks inside a larger write.
++func (t *embeddedTransaction) CloseIssueChecked(ctx context.Context, id, reason, actor string) error {
++	issueTable, _, eventTable, _ := issueops.WispTableRouting(issueops.IsActiveWispInTx(ctx, t.tx, id))
++	result, err := issueops.CloseIssueCheckedInTx(ctx, t.tx, id, reason, actor, "", false, nil)
++	return t.markClosed(result, err, issueTable, eventTable)
++}
++
++// CloseIssueExcluding keeps the native checks for all other relationship types.
++func (t *embeddedTransaction) CloseIssueExcluding(ctx context.Context, id, reason, actor string, children, callNeeds []string) error {
++	issueTable, _, eventTable, _ := issueops.WispTableRouting(issueops.IsActiveWispInTx(ctx, t.tx, id))
++	result, err := issueops.CloseIssueExcludingInTx(ctx, t.tx, id, reason, actor, "", children, callNeeds)
++	return t.markClosed(result, err, issueTable, eventTable)
++}
++
++func (t *embeddedTransaction) markClosed(result *issueops.CloseResult, err error, issueTable, eventTable string) error {
+ 	if err != nil || result.AlreadyClosed {
+ 		return err
+ 	}
+@@ -416,3 +437,115 @@
+ func (t *embeddedTransaction) EventsSince(ctx context.Context, cursor storage.EventCursor, issueID string, limit int) ([]*types.Event, error) {
+ 	return issueops.EventsSinceInTx(ctx, t.tx, cursor.CreatedAt, cursor.ID, issueID, limit)
+ }
++
++// PickDependencyEvents captures explicit edge and instruction edits.
++// Changing instructions back or settling the pick cannot erase that history.
++func (t *embeddedTransaction) PickDependencyEvents(ctx context.Context, ids []string) (map[string]string, error) {
++	if len(ids) == 0 {
++		return nil, nil
++	}
++	args := make([]any, 0, len(ids)+2)
++	args = append(args, types.EventDependencyAdded, types.EventDependencyRemoved)
++	for _, id := range ids {
++		args = append(args, id)
++	}
++	markers := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
++	query := `SELECT issue_id, id FROM events WHERE (event_type IN (?, ?) OR
++		CASE WHEN JSON_VALID(new_value) THEN
++			JSON_CONTAINS_PATH(new_value, 'one', '$.title', '$.description', '$.acceptance_criteria')
++		ELSE FALSE END) AND issue_id IN (` + markers + `) ORDER BY issue_id, id`
++	rows, err := t.tx.QueryContext(ctx, query, args...)
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	digests := make(map[string]hash.Hash)
++	for rows.Next() {
++		var issue, event string
++		if err := rows.Scan(&issue, &event); err != nil {
++			return nil, err
++		}
++		if digests[issue] == nil {
++			digests[issue] = sha256.New()
++		}
++		digests[issue].Write([]byte(event + "\x00"))
++	}
++	stamps := make(map[string]string, len(digests))
++	for issue, digest := range digests {
++		stamps[issue] = fmt.Sprintf("%x", digest.Sum(nil))
++	}
++	return stamps, rows.Err()
++}
++
++// InstallPickRelationshipHistory makes native dependency writes advance issue-specific
++// revisions even when a particular writer disables the optional event journal.
++func (s *EmbeddedDoltStore) InstallPickRelationshipHistory(ctx context.Context) error {
++	return s.withMutatingDBConn(ctx, func(db versioncontrolops.DBConn) error {
++		for _, table := range []string{"dependencies", "wisp_dependencies"} {
++			for _, operation := range []string{"INSERT", "DELETE", "UPDATE"} {
++				var writes []string
++				for _, row := range []string{"OLD", "NEW"} {
++					if (row == "OLD" && operation == "INSERT") || (row == "NEW" && operation == "DELETE") {
++						continue
++					}
++					target := "COALESCE(" + row + ".depends_on_issue_id, " + row + ".depends_on_wisp_id)"
++					writes = append(writes, fmt.Sprintf(
++						"INSERT INTO local_metadata (`key`, value) VALUES (CONCAT('dotdiw/pick/needs/', %[1]s.issue_id), UUID()) ON DUPLICATE KEY UPDATE value=VALUES(value); "+
++							"IF %[1]s.type = 'parent-child' AND %[2]s IS NOT NULL THEN "+
++							"INSERT INTO local_metadata (`key`, value) VALUES (CONCAT('dotdiw/pick/parent/', %[1]s.issue_id), UUID()), (CONCAT('dotdiw/pick/children/', %[2]s), UUID()) ON DUPLICATE KEY UPDATE value=VALUES(value); END IF; ",
++						row, target))
++				}
++				if operation == "UPDATE" {
++					writes = append([]string{"IF NOT (OLD.issue_id <=> NEW.issue_id AND OLD.type <=> NEW.type AND OLD.depends_on_issue_id <=> NEW.depends_on_issue_id AND OLD.depends_on_wisp_id <=> NEW.depends_on_wisp_id AND OLD.depends_on_external <=> NEW.depends_on_external) THEN "}, writes...)
++					writes = append(writes, "END IF; ")
++				}
++				name := "dotdiw_pick_" + table + "_" + strings.ToLower(operation)
++				query := fmt.Sprintf("CREATE TRIGGER %s AFTER %s ON %s FOR EACH ROW BEGIN %sEND", name, operation, table, strings.Join(writes, ""))
++				if _, err := db.ExecContext(ctx, query); err != nil {
++					var existing string
++					check := "SELECT name FROM dolt_schemas WHERE type = 'trigger' AND name = ?"
++					if readErr := db.QueryRowContext(ctx, check, name).Scan(&existing); readErr != nil || existing != name {
++						return err
++					}
++				}
++			}
++		}
++		return nil
++	})
++}
++
++// PickRelationshipRevisions reads independent native relationship revisions.
++func (t *embeddedTransaction) PickRelationshipRevisions(ctx context.Context, ids []string) (map[string]string, error) {
++	var triggers int
++	if err := t.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM dolt_schemas
++		WHERE type = 'trigger' AND name IN
++		('dotdiw_pick_dependencies_insert', 'dotdiw_pick_dependencies_delete', 'dotdiw_pick_dependencies_update',
++		 'dotdiw_pick_wisp_dependencies_insert', 'dotdiw_pick_wisp_dependencies_delete', 'dotdiw_pick_wisp_dependencies_update')`).Scan(&triggers); err != nil {
++		return nil, err
++	}
++	if triggers != 6 {
++		return nil, fmt.Errorf("native Beads relationship history is unavailable")
++	}
++	known := make(map[string]bool, len(ids))
++	for _, id := range ids {
++		known[id] = true
++	}
++	rows, err := t.tx.QueryContext(ctx, "SELECT `key`, value FROM local_metadata WHERE `key` LIKE 'dotdiw/pick/%'")
++	if err != nil {
++		return nil, err
++	}
++	defer rows.Close()
++	revisions := make(map[string]string)
++	for rows.Next() {
++		var key, revision string
++		if err := rows.Scan(&key, &revision); err != nil {
++			return nil, err
++		}
++		key = strings.TrimPrefix(key, "dotdiw/pick/")
++		_, id, _ := strings.Cut(key, "/")
++		if known[id] {
++			revisions[key] = revision
++		}
++	}
++	return revisions, rows.Err()
++}

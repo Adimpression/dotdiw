@@ -1293,4 +1293,15 @@ bites  what bd's ready printed as text is given unread            test_dotdiw.py
 bites  bd's human respond and dismiss run as they are             test_dotdiw.py test_no_command_run_as_it_is_closes_what_a_close_would_not (9 s)
 bites  a listing that is no ready is held as one while a pour is held test_dotdiw.py test_a_pour_cut_short_that_bd_still_holds_leaves_its_ready_alone (13 s)
 bites  a reopen or a need taken off that cannot be read runs      test_dotdiw.py test_under_beads_only_a_pour_makes_a_root (15 s)
-1295 of 1295 mutations caught
+bites  jira accepts a terminal pick from history without verified coverage test_jira.py test_unindexed_relationship_history_holds_both_terminal_reports (8 s)
+bites  jira omits the unverified history marker from old terminal receipts test_jira.py test_old_terminal_receipts_stay_unverified_after_restart (11 s)
+bites  jira reports a transition error without reading the saved status test_jira.py test_transition_reply_loss_reports_the_native_status (5 s)
+bites  jira approval omits the decision that excluded required native work test_jira.py test_excluding_a_native_signoff_requires_a_current_decision (15 s)
+bites  the public approval evaluator omits the decision that excluded native work test_dotdiw.py test_only_reachable_decisions_affect_the_approval_with_each_branch_state (1 s)
+bites  jira keeps an exclusion but omits its revision after a child becomes unreadable test_jira.py test_hidden_inactive_native_child_preserves_the_receiving_choice (9 s)
+bites  an inline pick pass releases work before the task closes   test_dotdiw.py test_a_durable_report_alone_does_not_offer_or_start_later_work (7 s)
+bites  a Jira inline pick pour publishes inventory as a property-only issue edit test_jira.py test_release_in_http_fixture (3 s)
+bites  a Jira inline pick activates without its guard receipt     test_jira.py test_failed_guard_receipt_leaves_the_activated_inventory_held (2 s)
+bites  jira returns the aggregate in place of the requested step after a lost reply test_jira.py test_lost_aggregate_transition_reply_keeps_the_requested_step (3 s)
+bites  jira drops an observed status that differs from the requested close test_jira.py test_lost_transition_reply_reports_an_observed_different_status (2 s)
+1306 of 1306 mutations caught

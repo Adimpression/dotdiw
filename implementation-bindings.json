@@ -1,7 +1,7 @@
 {
   "trackerInterface": {
     "number": 4,
-    "digest": "9c3526b7a2ea21ed"
+    "digest": "8e56c1f135d5cbbf"
   },
   "implementationBindings": [
     {
@@ -555,6 +555,30 @@
       "implementationMode": "inline-body",
       "privateHelpersUsed": false,
       "notes": "The local adapter's callable for this operation, dotdiw::TRACKERS[local][operations][operation.record-choice], reached only through the tracker door, invoke_tracker, by this operation's id; promise_bindings.py re-exports it for conformance."
+    },
+    {
+      "bindingId": "impl.record-the-pick",
+      "operationId": "operation.record-the-pick",
+      "implementationUnit": "promise_bindings::RecordThePick",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "notes": "The public operation delegates report acceptance to the selected adapter."
+    },
+    {
+      "bindingId": "impl.beads-record-pick",
+      "operationId": "operation.record-pick",
+      "implementationUnit": "promise_bindings::BeadsRecordPick",
+      "implementationMode": "external-product-call-only",
+      "privateHelpersUsed": false,
+      "notes": "The callable dotdiw::TRACKERS[beads][operations][operation.record-pick] exchanges a checked report with the installed embedded settlement companion."
+    },
+    {
+      "bindingId": "impl.local-record-pick",
+      "operationId": "operation.record-pick",
+      "implementationUnit": "promise_bindings::LocalRecordPick",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "notes": "The callable dotdiw::TRACKERS[local][operations][operation.record-pick] records and settles the report in one SQLite transaction."
     }
   ]
 }

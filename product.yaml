@@ -660,7 +660,7 @@ promiseChanges:
       A formula can declare one choice and outcome-dependent steps. The
       Local and Jira adapters accept new choice runs and keep each instance's
       definition, exact prerequisite IDs and append-only choice records.
-      Beads reports choices=false and refuses new choice pours before writing.
+      Beads reports choices=false and refuses choice pours without picks before writing.
       Existing Beads runs retain their evidence, selections and explicit reopen
       operation. On bd 1.3.4 open alternatives can hold the native parent after
       the selected work finishes. A caller supplies an
@@ -679,6 +679,21 @@ promiseChanges:
       outcome must enable the appropriate work for that draft, without
       pretending that work is already complete or approving a revised draft
       using the previous check.
+  - changeId: change.inline-pick-gates-work
+    summary: >
+      An inline pick becomes an ordinary task. The containing run records its
+      report for the exact checked basis. Later work requires a current pass
+      and closed pick task. A settled filter-out ends the run as not applicable
+      and preserves unperformed work. Undetermined keeps later work held.
+      The picks capability includes formulas combining picks and choices.
+      Jira supports pick pours, reads and undetermined observations in projects
+      with Epic and Task types. Pass and filter-out require verified relationship
+      history. When Jira cannot establish that history, Dotdiw holds the report
+      for fresh manual approval. Partial writes report the verified native state.
+    compatibility: additive
+    rationale: >
+      A procedure can establish whether it applies as evidence becomes available,
+      while keeping the caller's judgment and the resulting work separately visible.
 openQuestions:
   - questionId: question.hundreds-of-formulas
     question: >
