@@ -1,5 +1,5 @@
 formula = "mol-make-pull-request"
-description = "Commit and push in this project as a pull request, a PR: confirm there is one branch besides main and that this is it, decide what belongs in the commit, sweep the staged change for credentials and personal data, check the conventions still hold, pass the promise check with every test suite on the tree to be committed -- a bug it finds sends the change back into review -- move the version line when a release ships the change, write a message that says what is now true in plain sentences with a first line that fits the line, review it as the reader will, then commit — one commit per branch, its message the pull request's description — and get it onto the remote only once somebody has asked for a push and named where it goes. Use when you are about to commit, when you have changes to land, when you are writing a commit message, when something needs pushing, or when a pull request is to be created."
+description = "Commit and push in this project as a pull request, a PR: confirm there is one branch besides main and that this is it, decide what belongs in the commit, check the upstream tag before testing a release version, sweep the staged change for credentials and personal data, check the conventions still hold, pass the promise check with every test suite on the tree to be committed -- a bug it finds sends the change back into review -- write a message that says what is now true in plain sentences with a first line that fits the line, review it as the reader will, then commit — one commit per branch, its message the pull request's description — and get it onto the remote only once somebody has asked for a push and named where it goes. Use when committing, opening or pushing a pull request, or preparing or recovering a release."
 examples = [
   "Commit what I just changed",
   "Write the commit message for this change",
@@ -9,12 +9,13 @@ examples = [
   "Squash the branch into one commit",
   "Amend the commit with this change",
   "Bump the version for the release",
+  "Recover a merged release whose version is already published",
   "Rewrite the commit message plainly",
   "Fix the pull request title",
   "Create the PR",
   "Open a pull request for this change",
 ]
-version = 10
+version = 11
 type = "workflow"
 
 # Version 10: the deliberate breaks run here, every one, and their table is
@@ -42,13 +43,18 @@ title = "Run `dotdiw check` and fix anything it reports"
 needs = ["scope"]
 
 [[steps]]
+id = "evidence"
+title = "For release preparation, record the verified base commit. Reuse its evidence if the diff is limited to version declarations, version assertions and release instructions. Check that runtime logic and dependencies are identical."
+needs = ["version-files"]
+
+[[steps]]
 id = "promise"
-title = "Run the promise check on the tree to be committed -- `dotdiw mol pour mol-check-promise-artifacts`, followed through with every test suite: `python3 -I suites.py all`. A pull request is pushed only on a tree that has passed it. A bug it finds goes back into review: fix it under mol-answer-a-review, and raise the pull request again once that review passes"
-needs = ["scope"]
+title = "When reusing release evidence, check the version output, changed tests and release workflow. Otherwise pour mol-check-promise-artifacts and run `python3 -I suites.py all` on this tree. Send any failure to mol-answer-a-review."
+needs = ["evidence"]
 
 [[steps]]
 id = "breaks"
-title = "Run every deliberate break on the tree to be committed, from measurements/: `python3 -I measure/mutate_tracker.py`, every mutation caught, and write the table it prints to measurements/results/mutation-tracker.txt, so that the record covers each entry the table holds. A mutation that survives is a rule nothing holds: it goes back into review like a bug"
+title = "When reusing release evidence, keep the verified mutation record. Otherwise run `python3 -I measure/mutate_tracker.py` from measurements/, catch every mutation and save the full table to measurements/results/mutation-tracker.txt."
 needs = ["promise"]
 
 [[steps]]
@@ -58,8 +64,13 @@ needs = ["scope"]
 
 [[steps]]
 id = "version"
-title = "If a release ships this change, the version line in `dotdiw` moves in this commit, with the change that earns it -- a release is never a second pull request for the number"
+title = 'For a release, run `git ls-remote --exit-code --refs origin "refs/tags/v<version>"` with the proposed version. Exit 2 means the tag is free. If it exists, choose the next appropriate version. Resolve other lookup failures before testing.'
 needs = ["scope"]
+
+[[steps]]
+id = "version-files"
+title = "For a release, set the same version in dotdiw, pyproject.toml and uv.lock in the feature PR. If the feature already merged with a published version, put the new number in a release-preparation PR. Leave published tags in place."
+needs = ["version"]
 
 [[steps]]
 id = "review"
@@ -74,7 +85,7 @@ needs = ["review"]
 [[steps]]
 id = "commit"
 title = "Stage only what belongs and commit"
-needs = ["sweep", "conventions", "promise", "breaks", "version", "single"]
+needs = ["sweep", "conventions", "promise", "breaks", "single"]
 
 [[steps]]
 id = "verify"
@@ -93,7 +104,7 @@ needs = ["asked"]
 
 [[steps]]
 id = "irreversible"
-title = "Before a public remote, sweep once more and accept it is final -- a force-push does not remove a commit from a public repository, it stays reachable by SHA"
+title = "Before pushing to a public remote, sweep the change again and recheck any proposed release tag. A pushed commit remains reachable by SHA after a force-push."
 needs = ["where"]
 
 [[steps]]
