@@ -99,9 +99,23 @@ INFRASTRUCTURE = {
     "implicit_child",
     "native_children_by_parent",
     "choice_in_records",
+    "choice_relationship_history",
+    "choice_attachment_evidence",
+    "PickRecords",  # Associates supplied records with their pick evaluation.
+    "PickSnapshot",  # Computes a view from supplied records, with no tracker effects.
+    "pick_choice_evidence",
+    "filter_pick_blocker",
+    "has_pick_data",
+    "staged_pick_owner",
+    "authored_pick",
+    "validate_pick_plan",
+    "valid_pick_provenance",
+    "valid_pick_report",
+    "pick_report_action",
     "migrated_choice_bases",
     "choice_blocker",
     "closing_choice_blocker",
+    "membership_blocker",
     "required_evidence_inputs",
     "obligation_scopes",
     "members_by_owner",
@@ -175,8 +189,11 @@ INFRASTRUCTURE = {
     "suffix_owner",
     "shell_word",
     "held_for_writing",
+    "save_submission",
     "MigrationHolds",
     "made_by_a_stopped_move",
+    "migration_holds_in",
+    "allocation_dispatch",
     "adoption_lock",
     "held_at",
     "digest_of",
@@ -190,6 +207,7 @@ INFRASTRUCTURE = {
 PROVIDERS = {
     "directory_store",
     "directory_describe",
+    "directory_formula",
     "directory_list",
     "directory_show",
 }
@@ -207,7 +225,6 @@ DOOR = {"DoorError", "DoorSpec", "invoke", "witness_from"}
 TRACKER = {
     "TrackerDoorSpec",
     "TrackerTable",
-    "allocation_dispatch",
     "settle_adapter",
     "record_kinds",
     "hold_value",
@@ -240,12 +257,23 @@ ADAPTERS = {
         "beads_choice_revision_ids",
         "BeadsChoiceRevisions",
         "beads_choice_members",
+        "beads_choice_attachment_targets",
         "beads_revise",
         "beads_reopen_choice_roots",
         "beads_find",
         "beads_command",
         "beads_options",
+        "beads_forward_hierarchy",
+        "beads_forward_hierarchy_write",
+        "beads_forward_parent_update",
+        "beads_checked_hierarchy",
+        "beads_close_options",
         "beads_close_commands",
+        "beads_close_payload",
+        "beads_native_molecule",
+        "beads_formula_complete",
+        "beads_check_migration_statuses",
+        "beads_close_continuation",
         "beads_native_blockers",
         "beads_keep",
         "beads_take",
@@ -272,8 +300,66 @@ ADAPTERS = {
         "beads_json",
         "beads_rows",
         "beads_record",
+        "beads_native_parents",
         "beads_record_here",
+        "beads_write_receipt",
+        "beads_write_matches",
+        "beads_native_revision",
+        "beads_write_edges",
+        "beads_write_guard",
+        "beads_update_revision_supported",
+        "beads_choice_repair_preflight",
+        "beads_repair_edit",
+        "beads_unconfirmed_write",
+        "beads_inventory_rows",
         "beads_revision_records",
+        "beads_pick_evidence_revisions",
+        "beads_pick_evidence_revision",
+        "beads_released_guard",
+        "beads_role_identity",
+        "beads_scope_identity",
+        "beads_adopt_identity",
+        "beads_checked_endpoints",
+        "beads_row_identity",
+        "beads_close_proof",
+        "beads_bind_close_inputs",
+        "beads_scope_matches",
+        "beads_scope_states",
+        "beads_scope_holds",
+        "beads_inventory_membership",
+        "beads_related_rows",
+        "beads_close_scope_hold",
+        "beads_verify_close_membership",
+        "beads_related_proof",
+        "beads_scoped_member",
+        "beads_public_member",
+        "beads_controlled_membership",
+        "beads_pick_graph",
+        "beads_pick_settlement_plan",
+        "beads_pick_exchange",
+        "beads_pick_activate",
+        "beads_pick_companion",
+        "beads_pick_capable",
+        "beads_checked_close",
+        "beads_checked_close_command",
+        "beads_pick_invoke",
+        "beads_pick_probe",
+        "beads_pick_conversation",
+        "beads_work_frame",
+        "beads_managed_pours",
+        "beads_closed_already",
+        "beads_pick_work",
+        "beads_pick_completion_target",
+        "beads_managed_work",
+        "beads_close_observation",
+        "beads_close_managed",
+        "beads_close_related",
+        "beads_unverified_close",
+        "beads_managed_commands",
+        "beads_mark_managed",
+        "beads_value_changes",
+        "beads_pick_choice_plan",
+        "beads_record_pick",
         "beads_held_time",
         "beads_failed",
         "beads_actor",
@@ -282,10 +368,15 @@ ADAPTERS = {
         "beads_open",
         "beads_describe",
         "beads_create",
+        "beads_create_item",
         "beads_need",
         "beads_link",
         "beads_pour",
         "beads_pour_guarded",
+        "beads_poured_roles",
+        "beads_pour_attempt_summary",
+        "beads_migration_holds",
+        "beads_migrating",
         "beads_close",
         "beads_show",
         "beads_list",
@@ -295,21 +386,28 @@ ADAPTERS = {
         "beads_update",
         "beads_edit",
         "beads_ready",
+        "beads_ready_under",
+        "beads_ready_scope",
+        "beads_ready_in_scope",
         "beads_record_values",
         "beads_values",
         "beads_value_key",
         "beads_value_held",
         "beads_forward",
         "beads_restore",
+        "beads_publish_migration",
         "beads_recovery_read",
         "beads_metrics_off",
     },
     "local": {
         "local_revise",
         "local_hold_choices",
+        "local_hold_relationships",
         "local_choice_records",
         "local_reopen_choice_roots",
         "local_record_choice",
+        "local_record_pick",
+        "local_hold_picks",
         "local_store",
         "local_columns",
         "local_upgrade",
@@ -326,6 +424,13 @@ ADAPTERS = {
         "local_hold_calls",
         "local_under",
         "local_blockers",
+        "local_publish",
+        "local_publish_migration",
+        "local_recover_publication",
+        "local_publication",
+        "local_publication_receipt",
+        "local_inventory_holds",
+        "local_inventory_evidence",
         "local_waiting",
         "local_closing",
         "local_open",
@@ -345,10 +450,20 @@ ADAPTERS = {
 # What each adapter's extras serve: the body that reaches the extra, and so
 # the operation its tracker commands are declared on.
 EXTRAS = {
+    "checked-close": "operation.forward-to-the-tracker",
+    "bind-close-inputs": "operation.forward-to-the-tracker",
+    "verify-close-membership": "operation.forward-to-the-tracker",
+    "close-continuation": "operation.forward-to-the-tracker",
+    "check-migration-statuses": "operation.migrate-workspace",
+    "publish-migrated-run": "operation.migrate-workspace",
+    "settle-migrated-item": "operation.migrate-workspace",
+    "recover-local-publication": "operation.forward-to-the-tracker",
     "forward": "operation.forward-to-the-tracker",
     "read": "operation.forward-to-the-tracker",
     "restore-status": "operation.forward-to-the-tracker",
     "read-for-recovery": "operation.forward-to-the-tracker",
+    "ready-under": "operation.forward-to-the-tracker",
+    "close-related": "operation.forward-to-the-tracker",
     "metrics-off": "operation.turn-metrics-off",
     "upgrade": "operation.undo-earlier-adoption",
 }
@@ -360,6 +475,7 @@ EXTRAS = {
 # Infrastructure and operations, nothing else, may be called here.
 INTERFACE = {
     "show_choice",
+    "show_pick",
     "own_flags",
     "extract_tracker",
     "main",
@@ -400,16 +516,26 @@ INTERFACE = {
 
 # Module-level definitions that are part of exactly one operation's body.
 HELPERS = {
-    "WriteFormula": {"Titles", "slug", "past_titles", "steps_from"},
+    "WriteFormula": {
+        "Titles",
+        "slug",
+        "past_titles",
+        "steps_from",
+        "PickCaptureUnsupported",
+        "CaptureSourceUnavailable",
+    },
     "CheckTracker": {"conformance_scenario", "candidate_registered"},
     "ShowProviderFormula": {"formula_body"},
     "NameTheWork": {"parent_a_guard"},
     "PourProcedure": {
+        "pour_procedure_from",
         "formula_identity",
         "planned_calls",
         "planned_steps",
         "poured_within",
         "claimed_steps",
+        "calls_declare_picks",
+        "ordered_pick_dependencies",
     },
     "ForwardToTheTracker": {
         "answered",
@@ -418,6 +544,7 @@ HELPERS = {
         "read_in_records",
         "held_at_the_command_line",
         "ready_in_records",
+        "close_continuation",
         "stopped_here",
         "closes_that_follow",
         "through_the_pass_through",
@@ -438,6 +565,11 @@ RUNNERS = {
     "beads_quiet": "product.beads",
     "beads_terminal": "product.beads",
     "beads_run": "product.beads",
+    "beads_pick_exchange": "product.beads",
+    "beads_pick_activate": "product.beads",
+    "beads_pick_work": "product.beads",
+    "beads_pick_probe": "product.beads",
+    "beads_pick_invoke": "product.beads",
 }
 
 
@@ -818,6 +950,11 @@ class TheSort(unittest.TestCase):
             "beads_quiet",
             "beads_terminal",
             "beads_run",
+            "beads_pick_exchange",
+            "beads_pick_activate",
+            "beads_pick_work",
+            "beads_pick_conversation",
+            "beads_pick_companion",
             "beads_env",
             "beads_store",
             "BD_CONFIG",
@@ -860,8 +997,14 @@ class TheSort(unittest.TestCase):
             info = module.TRACKERS[name]["info"]
             self.assertEqual((info["name"], info["origin"]), (name, "shipped"))
             self.assertTrue(callable(module.TRACKERS[name]["store"]))
-        self.assertEqual(sorted(module.TRACKERS["beads"]["extras"]), sorted(EXTRAS))
-        self.assertEqual(sorted(module.TRACKERS["local"]["extras"]), ["upgrade"])
+        self.assertEqual(
+            sorted(module.TRACKERS["beads"]["extras"]),
+            sorted(set(EXTRAS) - {"recover-local-publication", "settle-migrated-item"}),
+        )
+        self.assertEqual(
+            sorted(module.TRACKERS["local"]["extras"]),
+            ["publish-migrated-run", "recover-local-publication", "upgrade"],
+        )
         self.assertEqual(module.DEFAULT_TRACKER, "local")
         for name in ADAPTERS["local"]:
             self.assertFalse(self.source.names_called(name) & set(RUNNERS), name)
@@ -967,7 +1110,9 @@ class TheCalls(unittest.TestCase):
             )
             for extra in extras:
                 extras_seen.setdefault(extra, set()).add(op["operationId"])
-        self.assertEqual(extras_seen, {extra: {op} for extra, op in EXTRAS.items()})
+        expected_extras = {extra: {op} for extra, op in EXTRAS.items()}
+        expected_extras["publish-migrated-run"].add("operation.check-tracker")
+        self.assertEqual(extras_seen, expected_extras)
 
     def test_nothing_is_shared_outside_the_algebra(self):
         """A non-infrastructure name reached from two bodies is an operation."""
@@ -1053,7 +1198,17 @@ class TheCalls(unittest.TestCase):
         through's runner is called from the adapter alone."""
         for name in self.source.defs:
             called = self.source.names_called(name)
-            if called & {"beads_terminal", "beads_run", "beads_quiet", "beads_find"}:
+            if called & {
+                "beads_terminal",
+                "beads_run",
+                "beads_quiet",
+                "beads_find",
+                "beads_pick_exchange",
+                "beads_pick_activate",
+                "beads_pick_work",
+                "beads_pick_probe",
+                "beads_pick_invoke",
+            }:
                 self.assertIn(name, ADAPTERS["beads"], "%s runs the tracker" % name)
 
     def test_the_commit_is_refused(self):
@@ -1838,6 +1993,7 @@ class AStepsRun(unittest.TestCase):
                 "run": "r",
             },
         }
+        self.published: list[str] | None = ["r.1", "r.2"]
         adapter = fake_adapter(m, "mem")
 
         def show(request):
@@ -1860,7 +2016,10 @@ class AStepsRun(unittest.TestCase):
 
         def listing(request):
             kept = [i for i in self.items.values() if i.get("run") == request.get("run")]
-            return {"status": "completed", "summary": "x", "items": kept, "exitCode": 0}
+            response = {"status": "completed", "summary": "x", "items": kept, "exitCode": 0}
+            if self.published is not None and request.get("run") == "r":
+                response["publishedStepIds"] = self.published
+            return response
 
         def record(request):
             item = self.items[request["id"]]
@@ -1979,6 +2138,32 @@ class AStepsRun(unittest.TestCase):
         self.assertEqual(
             run["open"], ["{{ staffing.roster-id }}", "{{ staffing.capacity }}", "{{ gone.x }}"]
         )
+
+    def test_matching_published_values_resolve_without_combining_partial_records(self):
+        self.items["r.2"]["step"] = "staffing"
+        first = [{"label": "roster-id", "text": "42"}]
+        second = [{"label": "capacity", "text": "80"}]
+        self.items["r.1"]["values"] = first
+        self.items["r.2"]["values"] = second
+        self.assertEqual(
+            self.ask("r")["run"]["open"],
+            ["{{ staffing.roster-id }}", "{{ staffing.capacity }}", "{{ gone.x }}"],
+        )
+        self.items["r.1"]["values"] = first + second
+        self.items["r.2"]["values"] = first + second
+        self.assertEqual(self.ask("r")["run"]["verifyUsing"], ["run:check 42 80 {{ gone.x }}"])
+        self.items["r.2"]["values"] = second + [{"label": "roster-id", "text": "4 2"}]
+        self.assertEqual(
+            self.ask("r")["run"]["verifyUsing"],
+            ["run:check {{ staffing.roster-id }} 80 {{ gone.x }}"],
+        )
+
+    def test_an_inventory_without_publication_leaves_values_and_calls_unverified(self):
+        self.published = None
+        self.items["r.2"]["calls"] = "unverified"
+        run = self.ask("r.1", "roster-id: 42")["run"]
+        self.assertIn("{{ staffing.roster-id }}", run["open"])
+        self.assertFalse(run.get("calls"), run)
 
     def test_the_root_reads_the_same_run_and_no_lines_record_nothing(self):
         self.ask("r.1", "roster-id: 42")
@@ -3355,14 +3540,21 @@ class TheName(unittest.TestCase):
     It may appear in the source only as the name of one of bd's own things:
     the executables, bd's config file, its formula directory, its state
     directory and the files it writes for agents. The install line for a checkout
-    that chose it and the learn guide's choice compatibility note may name it. Every other
+    that chose it and the learn guide's compatibility notes may name it. Every other
     string literal that carries the word is a sentence a worker would read, and
     fails here with the line it is on. Docstrings are the maintainers' and are
     not read.
     """
 
     WORD = re.compile(r"(?i)(?<![a-z0-9_])(bd|beads)(?![a-z0-9_])")
-    NAMES = {"bd", "beads", "beads is not installed. Run: brew install beads"}
+    NAMES = {
+        "bd",
+        "beads",
+        "beads is not installed. See trackers/README.md for the supported setup.",
+        "dotdiw-beads-picks",
+        "beads-1.4.0-rc.4-picks-v32",
+        r"^bd version 1\.4\.0-rc\.4(?:\s|$)",
+    }
     PATHS = ("~/.config/bd/config.yaml", "~/.beads/formulas", ".cursor/rules/beads.mdc", ".beads")
 
     def test_bd_is_named_only_as_a_thing_of_its_own(self):
@@ -3400,6 +3592,7 @@ class TheName(unittest.TestCase):
                     "Beads reports choices=false",
                     "An existing Beads choice",
                     "On bd 1.3.4,",
+                    "embedded Beads 1.4.0-rc.4",
                 ):
                     text = text.replace(phrase, "", 1)
             for path in self.PATHS:
@@ -3417,6 +3610,18 @@ class TheWitnessLog(unittest.TestCase):
 
     TRACKER: str = "beads"
     PATH: str | None = None
+
+    def require_pour_writer(self):
+        if self.TRACKER == "beads":
+            binary = shutil.which("bd")
+            companion = shutil.which(
+                os.environ.get("DOTDIW_BEADS_PICK_BRIDGE") or "dotdiw-beads-picks"
+            )
+            if not binary or not companion:
+                self.skipTest("Beads witness pours require the pinned checked writer")
+            version = subprocess.run([binary, "--version"], capture_output=True, text=True)
+            if version.returncode or not version.stdout.startswith("bd version 1.4.0-rc.4"):
+                self.skipTest("Beads witness pours require Beads 1.4.0-rc.4")
 
     def setUp(self):
         if self.TRACKER == "beads" and not shutil.which("bd"):
@@ -3534,6 +3739,7 @@ class TheWitnessLog(unittest.TestCase):
         self.assertIsNone(self.log(), "nothing asked for the log")
 
     def test_formula_pour_is_witnessed_as_a_pour(self):
+        self.require_pour_writer()
         code, out = self.dotdiw("init", "--prefix", "w", witness=True)
         self.assertEqual(code, 0, out)
         code, out = self.dotdiw("create", "Release v0.3.0 through the tap", witness=True)
@@ -3546,6 +3752,7 @@ class TheWitnessLog(unittest.TestCase):
         self.assertEqual(poured[0]["workId"], self.log()[0]["workId"])
 
     def test_a_real_run_is_a_story_the_contract_calls_valid(self):
+        self.require_pour_writer()
         code, out = self.dotdiw("init", "--prefix", "w", witness=True)
         self.assertEqual(code, 0, out)
         self.assertFalse(
@@ -3611,6 +3818,7 @@ class TheWitnessLog(unittest.TestCase):
         """A step closed where the log cannot see it leaves the root's close
         one the log cannot vouch for: recorded as such, and the story is
         incomplete, not valid."""
+        self.require_pour_writer()
         code, out = self.dotdiw("init", "--prefix", "w", witness=True)
         self.assertEqual(code, 0, out)
         code, out = self.dotdiw("create", "Release v0.3.0 through the tap", witness=True)
@@ -3637,6 +3845,7 @@ class TheWitnessLog(unittest.TestCase):
         self.assertEqual([m["storyStatus"] for m in report["matches"]], ["incomplete"], report)
 
     def test_a_pour_of_what_never_surfaced_is_not_a_valid_story(self):
+        self.require_pour_writer()
         with open(os.path.join(self.root, "other.formula.toml"), "w", encoding="utf-8") as fh:
             fh.write(
                 FORMULA.replace("mol-release-through-tap", "mol-other-thing")
@@ -3802,6 +4011,10 @@ class TheWitnessLogUnderLocal(TheWitnessLog):
             closing.start()
             try:
                 self.assertTrue(paused.wait(60), "the first close reached its log")
+                lock = os.path.join(tool.workspace(self.root), tool.TRACKER_LOCK)
+                with open(lock, "a", encoding="utf-8") as observer:
+                    with self.assertRaises(BlockingIOError):
+                        tool.fcntl.flock(observer, tool.fcntl.LOCK_EX | tool.fcntl.LOCK_NB)
                 second = subprocess.Popen(
                     [sys.executable, "-I", SCRIPT, "close", last],
                     cwd=self.root,
@@ -4024,6 +4237,17 @@ class TheGrpcProjection(unittest.TestCase):
         methods = {m.name: (m.input_type, m.output_type) for m in poa.service[0].method}
         for m in ours.service[0].method:
             self.assertEqual((m.input_type, m.output_type), methods[m.name], m.name)
+
+        pool = importlib.import_module("google.protobuf.descriptor_pool").DescriptorPool()
+        pool.Add(ours)
+        factory = importlib.import_module("google.protobuf.message_factory")
+        message = factory.GetMessageClass(
+            pool.FindMessageTypeByName(ours.package + ".PourProcedureResponse")
+        )()
+        receipt = {"stepRefsByKey": {'["call","verify"]': "receipt-1"}}
+        kind = self.module.PourProcedureResponse
+        self.module.grpc_message(receipt, kind, message)
+        self.assertEqual(self.module.grpc_request(message, kind), receipt)
 
 
 if __name__ == "__main__":

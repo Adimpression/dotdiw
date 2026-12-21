@@ -26,14 +26,16 @@ purpose: >
   come, so its story is incomplete. A pour is attributed to the create
   that surfaced its formula, failing that to the most recently named work; a
   pour the log cannot place is exactly what this contract exists to refuse.
-  This story does not model choices or revisions. A conditional run may
+  This story covers discovery and ordinary completion. A run with a choice or pick may
   complete with unselected steps still open; that is not evidence of an early
   close. The log preserves its actual everyStepClosed value and marks it
   conditional; this contract excludes conditional pours and closes from its
   completion story. A valid discovery prefix is not a completion certificate.
   Nor do earlier step_closed events prove completion
   after reopening. Choice correctness and revision-bound completion require
-  the actual run records; this log does not attest either.
+  the actual run records. For a pick run, a report read back is evidence of
+  its reported result and settlement. It does not certify completion of any
+  work that the pick held or left unperformed.
 sourceSemanticStack:
   products:
     - productId: product.dotdiw
@@ -64,6 +66,7 @@ semanticSources:
     - operation.name-the-work
     - operation.match-formulas
     - operation.pour-procedure
+    - operation.record-the-pick
   invariantIds:
     - invariant.work-starts-named
   goldenTraceIds:
@@ -103,6 +106,7 @@ observationSources:
       - formula_surfaced
       - nothing_surfaced
       - procedure_poured
+      - pick_report_read_back
     watermarkDelay: 1m
     requiredForValidStory: true
   beadsIssues:
@@ -177,6 +181,26 @@ eventClasses:
         state: surfaced
         keyField: formulaId
     produces:
+      - objectId: object.molecule
+        state: poured
+        keyField: moleculeId
+  pick_report:
+    eventClassId: event.pick-report-read-back
+    label:
+      anyOf:
+        - pick_report_read_back
+    count:
+      perCase: zeroOrMore
+    predicates:
+      - field: moleculeId
+        op: exists
+      - field: pickId
+        op: exists
+      - field: result
+        op: exists
+      - field: settled
+        op: exists
+    observes:
       - objectId: object.molecule
         state: poured
         keyField: moleculeId

@@ -33,6 +33,970 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 # (name, file, the text as it stands, the text that breaks the rule, the test that must fail)
 MUTATIONS = [
     (
+        "Beads migration allocates work before detecting unrestorable progress",
+        "dotdiw",
+        "                            if unrestorable_need:\n",
+        "                            if False:\n",
+        (
+            "test_dotdiw.py",
+            "TheTrackerCommands.test_a_workspace_moves_from_beads_to_local_and_back",
+        ),
+    ),
+    (
+        "Jira certifies a filter from a reservation without admission",
+        "trackers/jira.py",
+        "    filter_admitted = bool(filtered and admitted_filter(owner))\n",
+        "    filter_admitted = bool(filtered)\n",
+        (
+            "test_jira.py",
+            "JiraPickPropertyArbitration.test_a_nested_filter_closes_its_containing_run_after_interruption",
+        ),
+    ),
+    (
+        "Jira's filter reservation invalidates its own preparation evidence",
+        "trackers/jira.py",
+        "        known = JiraPickRead(evidence_snapshot, issues)\n",
+        "        known = JiraPickRead(snapshot, issues)\n",
+        (
+            "test_jira.py",
+            "JiraPickPropertyArbitration.test_a_nested_filter_closes_its_containing_run_after_interruption",
+        ),
+    ),
+    (
+        "Jira withdraws an admitted filter when retained work later changes",
+        "trackers/jira.py",
+        '            if filter_admitted and key == filtered and records[key]["status"] == "closed":\n',
+        "            if False:\n",
+        (
+            "test_jira.py",
+            "JiraPickPropertyArbitration.test_a_nested_filter_closes_its_containing_run_after_interruption",
+        ),
+    ),
+    (
+        "Jira presents a pick run's earlier root projection to the choice reader",
+        "trackers/jira.py",
+        '                    context["runRoot"] = evaluated.graph.every[final["key"]]\n',
+        "",
+        ("test_jira.py", "JiraPickProtocolFixture.test_workflow_matrix_choice_reauthorization"),
+    ),
+    (
+        "Beads loses the requested session at the checked close",
+        "dotdiw",
+        '                    session = beads_session(theirs or os.environ.get("CLAUDE_SESSION_ID"))\n',
+        '                    session = beads_session(os.environ.get("CLAUDE_SESSION_ID"))\n',
+        (
+            "test_dotdiw.py",
+            "TheClaimCommand.test_under_beads_the_last_step_closes_the_root_of_its_run",
+        ),
+    ),
+    (
+        "Beads follows a close that raced with another writer",
+        "dotdiw",
+        '            if key not in before and key not in shut and now.get(key, {}).get("status") == "closed"\n',
+        '            if key not in shut and now.get(key, {}).get("status") == "closed"\n',
+        (
+            "test_dotdiw.py",
+            "TheClaimCommand.test_under_beads_a_close_another_writer_made_first_is_not_this_ones",
+        ),
+    ),
+    (
+        "Jira reports a choice as the first blocker of an unfinished pick run",
+        "trackers/jira.py",
+        "                        if prerequisite is not None and not staged_pick_hold(prerequisite):\n"
+        '                            if record(prerequisite).get("choice"):\n',
+        "                        if prerequisite is not None:\n"
+        '                            if record(prerequisite).get("choice"):\n',
+        (
+            "test_jira.py",
+            "JiraPickPropertyArbitration.test_public_choice_cannot_release_a_staged_pick_run",
+        ),
+    ),
+    (
+        "Beads records a claim before checking whether it can repair the choice",
+        "dotdiw",
+        "    if repair and (\n"
+        "        problem := beads_choice_repair_preflight(root, every, {ident}, changing=bool(edits))\n"
+        "    ):\n"
+        '        return failed_as(RecordValuesResponse, "unsupported", "No values were changed. " + problem)\n',
+        "",
+        (
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_value_refusal_can_recover_an_already_saved_value",
+        ),
+    ),
+    (
+        "Jira ignores a required allocation's migration hold",
+        "trackers/jira.py",
+        "        if issue is not None and (migration := migration_blocker(issue, evidence=True)):\n"
+        "            return migration\n",
+        "",
+        (
+            "test_jira.py",
+            "ACallMoves.test_a_done_unfinished_approval_holds_other_checkouts_and_other_migrations",
+        ),
+    ),
+    (
+        "a migration replays a natively released allocation",
+        "dotdiw",
+        '                if observed_release.get("released") is True:',
+        "                if False:",
+        (
+            "test_jira.py",
+            "ACallMoves.test_restart_respects_native_release_on_both_sides_of_the_journal_write",
+        ),
+    ),
+    (
+        "a replacement publication reinstates the source's settled claims",
+        "dotdiw",
+        "                    if source not in settled and source not in repairs:",
+        "                    if source not in repairs:",
+        ("test_jira.py", "ACallMoves.test_republication_preserves_a_settled_siblings_claim"),
+    ),
+    (
+        "beads drops the obligation when a poured prerequisite disappears",
+        "dotdiw",
+        "                    holds.setdefault(key, needed)\n",
+        "                    pass\n",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_a_deleted_prerequisite_still_holds_ready_start_and_close",
+        ],
+    ),
+    (
+        "beads can certify a formula with no recorded inventory",
+        "dotdiw",
+        'elif "pouredMembers" not in role and row.get("issue_type") in BEADS_ROOT_TYPES:',
+        "elif False:",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_legacy_inventory_never_certifies_a_deleted_member",
+        ],
+    ),
+    (
+        "beads ignores verified retirement of an ordinary poured prerequisite",
+        "dotdiw",
+        "                if needed in retired:\n                    continue\n",
+        "                if False:\n                    continue\n",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_managed_close_accepts_housekeeping_of_a_finished_run",
+        ],
+    ),
+    (
+        "beads assumes a missing ordinary owner proves its prerequisites were retired",
+        "dotdiw",
+        '                set(row.get("retiredNeeds") or ())\n',
+        "                set(needs)\n",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_managed_close_accepts_housekeeping_of_a_finished_run",
+        ],
+    ),
+    (
+        "beads forgets the actor requested for the parent-child edge",
+        "dotdiw",
+        '            nativeActor=given.get("actor"),\n',
+        "            nativeActor=None,\n",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_help_and_surplus_arguments_leave_native_edges_untouched",
+        ],
+    ),
+    (
+        "beads loses the close receipt when successor readiness fails",
+        "dotdiw",
+        '        and response.get("closedRefs")\n        and response.get("output")\n',
+        '        and False\n        and response.get("output")\n',
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_close_cli_emits_the_receipt_once_when_successor_read_fails",
+        ],
+    ),
+    (
+        "beads certifies a run with a missing recorded member",
+        "dotdiw",
+        "        if inventory_problem:\n            holds.setdefault(key, missing_inventory.get(key, inventory_problem))\n",
+        "        if False:\n            holds.setdefault(key, missing_inventory.get(key, inventory_problem))\n",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_deleted_unfinished_member_holds_formula_completion",
+        ],
+    ),
+    (
+        "beads changes a parent edge after the endpoint was replaced",
+        "dotdiw",
+        '        not beads_native_revision(request["endpoints"][key])\n        or not beads_write_matches(request["endpoints"][key], rows.get(key))',
+        "        key not in rows",
+        [
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_edge_removal_preserves_a_replacement_attachment",
+        ],
+    ),
+    (
+        "jira omits an ordinary flat member's native identity",
+        "trackers/jira.py",
+        '                    memberId=native_steps[s["id"]],\n',
+        "",
+        ["test_jira.py", "JiraFormulaChoices.test_renamed_ordinary_members_keep_their_native_role"],
+    ),
+    (
+        "beads starts a migrated copy before closing its sign-off child",
+        "dotdiw",
+        "                        *approval_children.get(ident, ()),\n",
+        "",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_migration_restores_closed_prerequisites_before_started_work",
+        ],
+    ),
+    (
+        "beads parent-child dependency edits leave an earlier choice basis valid",
+        "dotdiw",
+        '                    "revisions": {key: os.urandom(16).hex() for key in targets},\n',
+        '                    "revisions": {},\n',
+        [
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_dependency_parent_edges_retire_issued_choice_bases_without_a_vote",
+        ],
+    ),
+    (
+        "beads continuation certifies a closed formula root without its members",
+        "dotdiw",
+        "        finished = beads_formula_complete(root, aggregate)\n",
+        "        finished = True\n",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_poured_continuation_checks_open_members_after_native_root_close",
+        ],
+    ),
+    (
+        "beads standalone continuation drops read-only suggestions",
+        "dotdiw",
+        '            if suggestion\n            else native.rstrip("\\n") or json.dumps(closed)\n',
+        '            if False\n            else native.rstrip("\\n") or json.dumps(closed)\n',
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_standalone_continue_preserves_the_unblocked_suggestions",
+        ],
+    ),
+    (
+        "beads removes a prerequisite after its identity changed",
+        "dotdiw",
+        '                    expected_need = (request.get("writeNeeds") or {}).get(needed)\n',
+        "                    expected_need = beads_row_identity(rows.get(needed) or {})\n",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_checked_start_preserves_a_replacement_prerequisite",
+        ],
+    ),
+    (
+        "beads does not advance choice evidence at a native relationship change",
+        "dotdiw",
+        "                    if targets_to_revise := beads_choice_attachment_targets(every, implicated):",
+        "                    if False:",
+        [
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_approval_attachment_round_trip_retires_an_unused_basis",
+        ],
+    ),
+    (
+        "beads quick capture allocates before checking choice repair",
+        "dotdiw",
+        "        if native_update or native_edge or native_capture:\n",
+        "        if native_update or native_edge:\n",
+        [
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_cli_noop_and_quick_capture_use_choice_repair_preflight",
+        ],
+    ),
+    (
+        "beads forwards a choice revision for an unchanged title",
+        "dotdiw",
+        "            if native_update and not changing:\n",
+        "            if False:\n",
+        [
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_cli_noop_and_quick_capture_use_choice_repair_preflight",
+        ],
+    ),
+    (
+        "a move ignores an open prerequisite when restoring started work",
+        "dotdiw",
+        "                            unrestorable_need = inherited or closing_choice_blocker(\n",
+        "                            unrestorable_need = inherited or (lambda *args, **kwargs: None)(\n",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_migration_refuses_blocked_started_work_before_allocation",
+        ],
+    ),
+    (
+        "beads intersects two different scoped ready observations",
+        "dotdiw",
+        "        qualified = confirmed\n",
+        "        qualified = {key: row for key, row in confirmed.items() if key in qualified}\n        break\n",
+        [
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_scoped_ready_retries_when_native_qualification_changes",
+        ],
+    ),
+    (
+        "beads trusts a closed native molecule without checking its members",
+        "dotdiw",
+        "    if verified and native_molecule:\n",
+        "    if verified and native_molecule and not finished:\n",
+        [
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_native_molecule_continuation_preserves_its_shape",
+        ],
+    ),
+    (
+        "beads discovers successors outside the verified native molecule",
+        "dotdiw",
+        '        native_parent = scoped.get("parent")\n',
+        "        native_parent = None\n",
+        [
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_native_molecule_continuation_preserves_its_shape",
+        ],
+    ),
+    (
+        "beads refuses safe read-only suggestions after close",
+        "dotdiw",
+        "            if pours or auto_claim:\n",
+        "            if pours or auto_claim or suggest:\n",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_checked_close_suggests_only_newly_unblocked_work",
+        ],
+    ),
+    (
+        "jira opens a scoped call's inactive branches before classifying its links",
+        "trackers/jira.py",
+        '            [] if item.get("calls") and (required_only or item["id"] == run) else item["needs"]\n',
+        '            [] if required_only and item.get("calls") else item["needs"]\n',
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_direct_call_skips_its_restricted_inactive_alternative",
+        ],
+    ),
+    (
+        "jira omits native call member identities for an ordinary pour",
+        "trackers/jira.py",
+        "            held.update(memberId=targets[named(step)].native_id, published=True)\n",
+        "            if stage_picks:\n                held.update(memberId=targets[named(step)].native_id, published=True)\n",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_direct_call_skips_its_restricted_inactive_alternative",
+        ],
+    ),
+    (
+        "jira omits the native identity of a top-level caller",
+        "trackers/jira.py",
+        "            held.update(memberId=targets[named(step)].native_id, published=True)\n",
+        '            if stage_picks or step.get("within"):\n'
+        "                held.update(memberId=targets[named(step)].native_id, published=True)\n",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_renamed_top_level_caller_still_resolves_its_complete_run",
+        ],
+    ),
+    (
+        "a move starts the copy before restoring its prerequisite closure",
+        "dotdiw",
+        '                    if want == "in_progress" and item["id"] in waiting_on_closes:\n',
+        "                    if False:\n",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_migration_restores_closed_prerequisites_before_started_work",
+        ],
+    ),
+    (
+        "Jira releases a copy before restoring the migration closure it relies on",
+        "dotdiw",
+        "                if native_settlement and ident not in repairs and ident in waiting_on_closes\n",
+        "                if False\n",
+        (
+            "test_jira.py",
+            "AStoppedMoveHoldsWhatItMade.test_a_close_the_target_refuses_is_one_whose_blockers_can_be_closed",
+        ),
+    ),
+    (
+        "beads ignores choice prerequisites when attaching an ordinary approval",
+        "dotdiw",
+        "    affected = set(scopes.values())",
+        '    affected = {key for field, key in scopes.items() if field != "parent"}',
+        [
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_native_approval_attachment_cannot_restore_the_old_choice",
+        ],
+    ),
+    (
+        "beads skips the checked revision of a proposed parent",
+        "dotdiw",
+        '                    expected = request.get("writeParent")',
+        "                    expected = rows.get(target_parent)",
+        [
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_checked_compound_start_keeps_the_proposed_parent_incarnation",
+        ],
+    ),
+    (
+        "beads migration allocates despite an unsupported source status",
+        "dotdiw",
+        '                    if status_check["status"] != "completed":',
+        "                    if False:",
+        [
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_migration_preflights_status_before_allocating_any_copy",
+        ],
+    ),
+    (
+        "beads parent-filtered ready lists only direct children through the list spelling",
+        "dotdiw",
+        '            descendants="ready-under" in extras,',
+        '            descendants=verb == "ready" and "ready-under" in extras,',
+        [
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_native_readiness_options_keep_their_scope_and_boolean",
+        ],
+    ),
+    (
+        "beads exempts explicit suggestions when automatic continuation is disabled",
+        "dotdiw",
+        '            options.get("suggest-next") is True\n            or options.get("claim-next") is True',
+        '            (options.get("suggest-next") is True and options.get("no-auto") is not True)\n'
+        '            or options.get("claim-next") is True',
+        [
+            "test_dotdiw.py",
+            "APourUnderBeadsCutShort.test_a_close_takes_no_next_item_while_a_pour_is_held",
+        ],
+    ),
+    (
+        "a scoped ready response bypasses the typed tracker door",
+        "dotdiw",
+        '        if extra == "ready-under":\n            hold_tracker_response("operation.ready-items", name, response)',
+        '        if False:\n            hold_tracker_response("operation.ready-items", name, response)',
+        ["test_dotdiw.py", "WhatAModuleGetsWrong.test_scoped_ready_uses_the_typed_ready_response"],
+    ),
+    (
+        "beads close discards an unreadable sign-off with a recorded parent",
+        "dotdiw",
+        '                        unconfirmedParent=omitted[key].get("parent"),',
+        "                        unconfirmedParent=None,",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_unreadable_native_signoff_holds_forced_close",
+        ),
+    ),
+    (
+        "beads choice repair writes after the target identity changes",
+        "dotdiw",
+        '    code, out, _ = beads_quiet(["update", ident, "--json", *flags, stamp, *guard], root)',
+        '    code, out, _ = beads_quiet(["update", ident, "--json", *flags, stamp], root)',
+        (
+            "test_dotdiw.py",
+            "BeadsFormulaChoices.test_choice_repair_never_reopens_a_replacement_root",
+        ),
+    ),
+    (
+        "beads sends an unguarded status-only update",
+        "dotdiw",
+        "    if status_change and not checked_writer:",
+        "    if False:",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_status_changes_require_the_checked_writer",
+        ),
+    ),
+    (
+        "beads forwards continuation for multiple close targets",
+        "dotdiw",
+        "            and len(closing_words) != 1\n",
+        "            and len(closing_words) == 0\n",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_continue_validates_target_count_and_returns_native_json",
+        ),
+    ),
+    (
+        "beads runs relationship edits before checking compound-write support",
+        "dotdiw",
+        '        if flags or "-s" in batch_fields:',
+        "        if False:",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_compound_edits_probe_revision_guard_before_removing_needs",
+        ),
+    ),
+    (
+        "beads certifies a deleted allocation from its create receipt",
+        "dotdiw",
+        "    item, revision_error = beads_record_here(receipt, root, confirm_write=True)",
+        "    item, revision_error = beads_record_here(receipt, root)",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_create_receipt_preserves_allocation_when_exact_issue_disappears",
+        ),
+    ),
+    (
+        "beads forwards continuation as a bare native close array",
+        "dotdiw",
+        '                    out["output"] = rendered',
+        "                    pass",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_continue_validates_target_count_and_returns_native_json",
+        ),
+    ),
+    (
+        "beads treats an explicit false all switch as true",
+        "dotdiw",
+        '                scope="all" if listing_all else "open",',
+        '                scope="all" if "--all" in flags else "open",',
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_list_switch_values_agree_across_forwarding_modes",
+        ),
+    ),
+    (
+        "beads mixes an old ready snapshot with new ancestry",
+        "dotdiw",
+        '            answer = invoke_extra("ready-under", dict(common, parent=parent))',
+        '            answer = invoke_tracker("operation.ready-items", dict(common))\n'
+        '            listed = invoke_tracker("operation.list-items", dict(common, scope="all"))\n'
+        '            parents = {parent} | {row["id"] for row in listed["items"] if row.get("parent") == parent}\n'
+        '            answer["items"] = [row for row in answer["items"] if row.get("parent") in parents]',
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_filtered_ready_never_combines_old_eligibility_with_new_ancestry",
+        ),
+    ),
+    (
+        "beads omits incoming attachments found only by the native query",
+        "dotdiw",
+        "            if row is not None:\n                rows.append(row)\n                listed.add(key)",
+        "            if row is not None and member:\n                rows.append(row)\n                listed.add(key)",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_omitted_native_attachment_changes_the_run_etag_and_migrates",
+        ),
+    ),
+    (
+        "beads adopts later relationships as its batch acknowledgement",
+        "dotdiw",
+        "        if not after or not beads_write_matches(written, after.get(ident)):\n"
+        "            return beads_unconfirmed_write(UpdateItemResponse, ident, written)",
+        "        if not after or ident not in after:\n"
+        "            return beads_unconfirmed_write(UpdateItemResponse, ident, written)\n"
+        "        written = after[ident]",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_relationship_batch_preserves_a_later_native_edit",
+        ),
+    ),
+    (
+        "beads certifies a write after its issue disappears from inventory",
+        "dotdiw",
+        '    if confirm_write or (item["id"] in relevant and "revision" not in row):',
+        '    if item["id"] in relevant and "revision" not in row:',
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_final_write_receipt_preserves_acknowledged_fields",
+        ),
+    ),
+    (
+        "beads structured readiness treats a native boolean as an ordinary list",
+        "dotdiw",
+        '        (native_readiness.get("options") or {}).get("ready") is True',
+        '        flags.get("--ready") in (True, "true")',
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_native_readiness_options_keep_their_scope_and_boolean",
+        ),
+    ),
+    (
+        "beads parent readiness stops before the grandchildren",
+        "dotdiw",
+        "    reached.remove(parent)\n    return reached",
+        "    return set(children.get(parent, ()))",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_native_readiness_options_keep_their_scope_and_boolean",
+        ),
+    ),
+    (
+        "beads claim fails after committing when its native list omitted an unrelated item",
+        "dotdiw",
+        "    return beads_write_receipt(answer, written, root, repair=repair, repair_only=not flags)",
+        '    listing = beads_listing({"root": root, "scope": "all"})\n'
+        '    if listing["status"] != "completed":\n'
+        '        return failed_as(RecordValuesResponse, "adapter-failed", listing["summary"])\n'
+        "    return beads_write_receipt(answer, written, root, repair=repair, repair_only=not flags)",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_missing_inventory_member_withholds_the_root_item_etag",
+        ),
+    ),
+    (
+        "beads refuses closing when automatic continuation is disabled",
+        "dotdiw",
+        '            or (options.get("continue") is True and not show_only)',
+        '            or options.get("continue") is True',
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_continue_without_auto_closes_without_claiming",
+        ),
+    ),
+    (
+        "beads leaves omitted native prerequisites out of its inventory",
+        "dotdiw",
+        "    pending = list(rows)\n    tried = set(listed)\n",
+        "    pending = []\n    tried = set(listed)\n",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_omitted_parent_never_releases_dependent_work",
+        ),
+    ),
+    (
+        "beads treats an unreadable native parent as absent",
+        "dotdiw",
+        '        if (parent := required.get("parent")) and parent not in snapshot.every:',
+        '        if (parent := required.get("parent")) and False:',
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_omitted_parent_never_releases_dependent_work",
+        ),
+    ),
+    (
+        "beads checks the former parent of a CLI update target",
+        "dotdiw",
+        "        proposed = {**records, **{ident: dict(records[ident], parent=parent) for ident in targets}}",
+        "        proposed = records",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_cli_update_checks_proposed_parent_for_the_entire_batch",
+        ),
+    ),
+    (
+        "beads native next claim bypasses inherited membership",
+        "dotdiw",
+        "        if takes_the_next and (\n"
+        '            options.get("claim-next") or (options.get("continue") and not show_only)\n'
+        "        ):",
+        "        if False:",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_filtered_ready_and_automatic_claim_keep_the_inherited_hold",
+        ),
+    ),
+    (
+        "beads a write receipt can certify another issue",
+        "dotdiw",
+        '    if not current or written.get("id") != current.get("id"):\n        return False\n    identity = beads_row_identity(written)',
+        "    if current:\n        return True\n    if not current:\n        return False\n    identity = beads_row_identity(written)",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_write_receipt_does_not_certify_a_replacement",
+        ),
+    ),
+    (
+        "beads builds a separate admission graph per CLI target",
+        "dotdiw",
+        "        if snapshot is not None and (disputed := membership_blocker(ident, snapshot.every)):",
+        "        if snapshot is not None and (disputed := membership_blocker(ident, proposed)):",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_cli_batch_builds_at_most_one_membership_snapshot",
+        ),
+    ),
+    (
+        "beads ordinary admission ignores inherited disputed prerequisites",
+        "dotdiw",
+        "        todo.extend(snapshot.inputs(required))\n",
+        "        todo.extend(applicable_needs(required))\n",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_child_inherits_a_disputed_closed_prerequisite",
+        ),
+    ),
+    (
+        "migration discards a source membership hold with no run address",
+        "dotdiw",
+        '                if item.get("unverifiedMembership") or member.get("unverifiedMembership"):',
+        "                if False:",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_migration_refuses_a_source_hold_without_a_run_address",
+        ),
+    ),
+    (
+        "beads a disputed call holds decisions requiring only its verified sibling",
+        "dotdiw",
+        "        for ancestor in (item, *self.native_ancestors(item)):\n"
+        "            if held := staged_pick_owner(ancestor, self.every):",
+        "        for ancestor in (item, *self.native_ancestors(item)):\n"
+        '            if ancestor.get("unverifiedMembership"):\n'
+        '                return str(ancestor["id"])\n'
+        "            if held := staged_pick_owner(ancestor, self.every):",
+        (
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_disputed_call_holds_the_whole_run_and_releases_the_intact_sibling",
+        ),
+    ),
+    (
+        "beads exact item tokens trust an incomplete inventory",
+        "dotdiw",
+        "    if verify_membership and (missing := beads_left_out(rows, root, reconcile=True)):",
+        "    if False:",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_missing_inventory_member_withholds_the_root_item_etag",
+        ),
+    ),
+    (
+        "beads write receipts skip the public membership projection",
+        "dotdiw",
+        "        item, unavailable = beads_record_here(witness, root, confirm_write=True)\n",
+        "        item, unavailable = beads_record(witness), None\n",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_write_receipts_project_disputed_membership_and_current_etags",
+        ),
+    ),
+    (
+        "beads close recovery stamps an item whose native revision is unavailable",
+        "dotdiw",
+        "        if unavailable or beads_native_revision(raw) is None:\n",
+        "        if unavailable:\n",
+        (
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_failed_managed_choice_repair_reconciles_the_requested_item",
+        ),
+    ),
+    (
+        "beads drops disputed prerequisites from the checked graph",
+        "dotdiw",
+        "        every[key] = beads_public_member(every[key], scopes, holds)\n",
+        "        pass\n",
+        (
+            "test_dotdiw.py",
+            "BeadsInlinePickReview.test_disputed_closed_requirement_holds_pick_and_consumer",
+        ),
+    ),
+    (
+        "beads closes an ordinary consumer of a disputed prerequisite",
+        "dotdiw",
+        "        for key in ids:\n            if member := membership_blocker(key, every):\n"
+        "                return beads_unverified_close(member, key)\n        return None\n",
+        "        return None\n",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_disputed_closed_requirement_holds_an_independent_consumer",
+        ),
+    ),
+    (
+        "beads exact read omits a disputed membership hold",
+        "dotdiw",
+        '        "item": beads_public_member(beads_record(rows[0], revisions=relevant), scopes, holds),',
+        '        "item": beads_record(rows[0], revisions=relevant),',
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_ordinary_membership_disagreement_holds_admission",
+        ),
+    ),
+    (
+        "beads filtered reads omit disputed membership holds",
+        "dotdiw",
+        "            beads_public_member(item, scope_states, membership_holds, scoped=run is not None)",
+        "            beads_public_member(item, scope_states, membership_holds if not parent else {}, scoped=run is not None)",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_ordinary_membership_disagreement_holds_admission",
+        ),
+    ),
+    (
+        "migration attributes retired nested evidence to a replacement caller",
+        "dotdiw",
+        '                if (item.get("within") or member.get("within")) and any(\n',
+        "                if False and any(\n",
+        (
+            "test_dotdiw.py",
+            "BeadsUnmanagedWorkflowInvariants.test_migration_cannot_attribute_an_old_claim_to_a_replacement_caller",
+        ),
+    ),
+    (
+        "beads repairs choices without the verified pick evidence",
+        "dotdiw",
+        '                checked["pickEvidenceRevisions"],\n'
+        "                require_revisions=True,\n"
+        "            ).every\n",
+        '                checked["pickEvidenceRevisions"],\n'
+        "                require_revisions=True,\n"
+        "            ).every\n"
+        "            every = dict(every)\n",
+        (
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_public_pour_sets_the_pick_capability_and_keeps_choice_separate",
+        ),
+    ),
+    (
+        "beads loses the known blocker on an unactivated report",
+        "dotdiw",
+        '                    action, detail = "pick-waiting", ""\n',
+        '                    action, detail = "adapter-failed", detail\n',
+        (
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_interrupted_pass_resumes_from_the_same_report",
+        ),
+    ),
+    (
+        "beads asks the checked writer to close an unmanaged staged issue",
+        "dotdiw",
+        "    binary = beads_pick_companion()\n    if beads_managed_commands(root) or beads_checked_close(root):\n        if not binary:\n            return failed_as(\n                CloseItemResponse,",
+        "    binary = beads_pick_companion()\n    if True:\n        if not binary:\n            return failed_as(\n                CloseItemResponse,",
+        (
+            "test_dotdiw.py",
+            "BeadsStagedPickRuns.test_a_native_report_is_recoverable_while_every_managed_path_holds_the_run",
+        ),
+    ),
+    (
+        "jira treats a published retired choice as an unpublished stage",
+        "trackers/jira.py",
+        "admitted_history = admitted_writes(props, include_retired=True)",
+        "admitted_history = admitted_writes(props)",
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_a_deferred_observation_retires_the_other_homes_old_vote",
+        ),
+    ),
+    (
+        "jira starts an ordinary branch without its choice",
+        "trackers/jira.py",
+        "                    if check_branches and (blocker := choice_blocker(every[key], every)):\n"
+        "                        return blocker\n",
+        "",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_ordinary_choice_branch_requires_current_selection_to_start",
+        ),
+    ),
+    (
+        "jira returns the aggregate in place of the requested step after a lost reply",
+        "trackers/jira.py",
+        "    except (UnconfirmedTransition, UnverifiedPickWork) as e:\n",
+        "    except UnconfirmedTransition as e:\n"
+        "        return e.response(closing=True)\n"
+        "    except UnverifiedPickWork as e:\n",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_lost_aggregate_transition_reply_keeps_the_requested_step",
+        ),
+    ),
+    (
+        "jira drops an observed status that differs from the requested close",
+        "trackers/jira.py",
+        "    blocker = None\n"
+        "    try:\n"
+        "        blocker = pick_work_blocker(observations.checkout, target.project, current, closing=closing)\n",
+        '    if closing and record(current)["status"] != "closed":\n'
+        "        return None\n"
+        "    blocker = None\n"
+        "    try:\n"
+        "        blocker = pick_work_blocker(observations.checkout, target.project, current, closing=closing)\n",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_lost_transition_reply_reports_an_observed_different_status",
+        ),
+    ),
+    (
+        "jira accepts a terminal pick from history without verified coverage",
+        "trackers/jira.py",
+        'if result != "undetermined" and not PICK_COMPLETE_RELATIONSHIP_HISTORY:',
+        "if False:",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_unindexed_relationship_history_holds_both_terminal_reports",
+        ),
+    ),
+    (
+        "jira omits the unverified history marker from old terminal receipts",
+        "trackers/jira.py",
+        "    if not PICK_COMPLETE_RELATIONSHIP_HISTORY and (reports or winning_filter):\n"
+        '        root["pickHistoryUnverified"] = True\n',
+        "",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_old_terminal_receipts_stay_unverified_after_restart",
+        ),
+    ),
+    (
+        "jira reports a transition error without reading the saved status",
+        "trackers/jira.py",
+        "if failure.status not in (0, 408) and failure.status < 500:",
+        "if True:",
+        (
+            "test_jira.py",
+            "JiraPublicPickSafety.test_transition_reply_loss_reports_the_native_status",
+        ),
+    ),
+    (
+        "jira approval omits the decision that excluded required native work",
+        "trackers/jira.py",
+        "        exclusions=bases,\n",
+        "",
+        (
+            "test_jira.py",
+            "JiraPickV5Refusal.test_excluding_a_native_signoff_requires_a_current_decision",
+        ),
+    ),
+    (
+        "the public approval evaluator omits the decision that excluded native work",
+        "dotdiw",
+        "        exclusions=bases,\n",
+        "",
+        (
+            "test_dotdiw.py",
+            "ApprovalReachability.test_only_reachable_decisions_affect_the_approval_with_each_branch_state",
+        ),
+    ),
+    (
+        "jira keeps an exclusion but omits its revision after a child becomes unreadable",
+        "trackers/jira.py",
+        '                        records[parent]["childRevision"] = hashlib.sha256(',
+        '                        records[parent]["unusedRevision"] = hashlib.sha256(',
+        (
+            "test_jira.py",
+            "JiraFormulaChoices.test_hidden_inactive_native_child_preserves_the_receiving_choice",
+        ),
+    ),
+    (
+        "an inline pick pass releases work before the task closes",
+        "dotdiw",
+        '            state = "passed" if closed else "pending"',
+        '            state = "passed"',
+        (
+            "test_dotdiw.py",
+            "LocalPickRuns.test_a_durable_report_alone_does_not_offer_or_start_later_work",
+        ),
+    ),
+    (
+        "a Jira inline pick pour publishes inventory as a property-only issue edit",
+        "trackers/jira.py",
+        '            call("PUT", root_target.path("properties", PICK_INVENTORY), pick_inventory)',
+        '            call("PUT", root_target.path(), {"properties": [{"key": PICK_INVENTORY, "value": pick_inventory}]})',
+        ("test_jira.py", "JiraPickReleaseRestart.test_release_in_http_fixture"),
+    ),
+    (
+        "a Jira inline pick activates without its guard receipt",
+        "trackers/jira.py",
+        "        and (not confirm_receipt or props.get(PICK_ACTIVATION) == expected)",
+        "",
+        (
+            "test_jira.py",
+            "JiraPickPropertyArbitration.test_failed_guard_receipt_leaves_the_activated_inventory_held",
+        ),
+    ),
+    (
         "a confirmed replacement hides a different generation reusing its former key",
         "trackers/jira.py",
         "    return roles, obsolete - current.keys()",
@@ -53,20 +1017,10 @@ MUTATIONS = [
         ),
     ),
     (
-        "conflicting values can fill a verification slot",
+        "a later task appears as a published call",
         "dotdiw",
-        "                    if len(candidates) == 1:",
-        "                    if candidates:",
-        (
-            "test_dotdiw.py",
-            "FormulaChoices.test_disagreeing_step_values_leave_only_their_scoped_slot_open",
-        ),
-    ),
-    (
-        "a verification reference combines partial claims from different items",
-        "dotdiw",
-        "                if any(substitutions.items() <= values.items() for values in records):",
-        "                if True:",
+        '        if kid.get("calls") and kid["id"] in evidence_sources:',
+        '        if kid.get("calls"):',
         (
             "test_dotdiw.py",
             "FormulaChoices.test_disagreeing_step_values_leave_only_their_scoped_slot_open",
@@ -215,8 +1169,8 @@ MUTATIONS = [
     (
         "a created member reports the obsolete run in its receipt",
         "trackers/jira.py",
-        '                item["run"] = owner["key"]\n            if caller_id:',
-        "                pass\n            if caller_id:",
+        '                item=shown_record(request.get("root"), allocation["project"], current),',
+        '                item=dict(public_record(current), run=request["run"]),',
         ("test_jira.py", "AStoppedMoveHoldsWhatItMade.test_created_membership_after_owner_rename"),
     ),
     (
@@ -246,8 +1200,8 @@ MUTATIONS = [
     (
         "a native hold treats a reused display key as the ready candidate",
         "dotdiw",
-        'if shown.get("nativeId") != (native or item["id"]):',
-        'if native is not None and shown.get("nativeId") != native:',
+        '                    if not stopped.can_check(shown, beads=adapter is BEADS) or (\n                        native is not None\n                        and current != native\n                        or native is None\n                        and current is not None\n                        and current not in (item["id"], item.get("allocationIdentity"))\n                    ):\n',
+        "                    if not stopped.can_check(shown, beads=adapter is BEADS) or (\n                        native is not None and current != native\n                    ):\n",
         (
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_ready_cannot_infer_an_unbound_rows_identity_from_identical_fields",
@@ -263,11 +1217,23 @@ MUTATIONS = [
             "AStoppedMoveHoldsWhatItMade.test_deletion_retry_preserves_a_renamed_allocation_that_becomes_readable",
         ),
     ),
+    # Both the admission callback and the scoped write address check the project.
     (
         "Jira continues a multipart claim after the step leaves the project",
         "trackers/jira.py",
-        'call("PUT", target.path("properties", name), body)',
-        'call("PUT", of(target.native_id, "properties", name), body)',
+        "        if authorize is not None:\n            authorize()\n"
+        "        name = write_name(properties)\n"
+        '        body: dict[str, Any] = {"values": part, "workBasis": True}\n'
+        "        if group is not None:\n"
+        "            body.update(group=group, part=n, of=len(writes))\n"
+        "        properties[name] = body\n"
+        '        call("PUT", target.path("properties", name), body)',
+        "        name = write_name(properties)\n"
+        '        body: dict[str, Any] = {"values": part, "workBasis": True}\n'
+        "        if group is not None:\n"
+        "            body.update(group=group, part=n, of=len(writes))\n"
+        "        properties[name] = body\n"
+        '        call("PUT", of(target.native_id, "properties", name), body)',
         (
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_scoped_claim_writes_stop_after_the_issue_moves_projects",
@@ -306,8 +1272,8 @@ MUTATIONS = [
     (
         "a guarded pour releases its guard after a member key has changed",
         "trackers/jira.py",
-        "before_transition=confirm_members",
-        "before_transition=None",
+        "            before_transition=confirm,\n",
+        "            before_transition=None,\n",
         (
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_guard_release_keeps_the_allocated_steps_identity_through_its_transition",
@@ -316,7 +1282,7 @@ MUTATIONS = [
     (
         "pending migration recovery looks up a vacant key",
         "dotdiw",
-        "address = native_ids.get(source) if source in pending_allocations else None",
+        "address = native_ids.get(source)",
         "address = None",
         (
             "test_jira.py",
@@ -476,8 +1442,8 @@ MUTATIONS = [
     (
         "a close with an inconclusive migration identity can run",
         "dotdiw",
-        '            if check_identity and not shown.get("nativeId"):\n                return [',
-        "            if False:\n                return [",
+        "            if not stopped.can_check(shown, beads=adapter is BEADS):\n",
+        "            if False:\n",
         (
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_unconfirmed_identity_does_not_release_a_stopped_copy",
@@ -506,7 +1472,7 @@ MUTATIONS = [
     (
         "a missing native endpoint is treated as a different issue",
         "trackers/jira.py",
-        'if native_prerequisite(issue, link)["id"] != native_id:',
+        'if native_prerequisite(issue, link, expected_site=expected_site)["id"] != native_id:',
         'if endpoint.get("id") != native_id:',
         (
             "test_jira.py",
@@ -556,8 +1522,8 @@ MUTATIONS = [
     (
         "jira sends a dependency to the current holder of the checked prerequisite key",
         "trackers/jira.py",
-        '"outwardIssue": {"id": prerequisite.native_id}',
-        '"outwardIssue": {"key": needs}',
+        '"inwardIssue": {"id": prerequisite.native_id}',
+        '"inwardIssue": {"key": needs}',
         (
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_resumed_dependency_uses_both_verified_native_ids",
@@ -566,8 +1532,8 @@ MUTATIONS = [
     (
         "jira sends a dependency from the current holder of the checked waiter key",
         "trackers/jira.py",
-        '"inwardIssue": {"id": waiter.native_id}',
-        '"inwardIssue": {"key": ident}',
+        '"outwardIssue": {"id": waiter.native_id}',
+        '"outwardIssue": {"key": ident}',
         (
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_resumed_dependency_uses_both_verified_native_ids",
@@ -676,7 +1642,7 @@ MUTATIONS = [
     (
         "jira forgets the verified inactive role of an unavailable native child",
         "trackers/jira.py",
-        "excluded_children.add((parent, key))",
+        "excluded_children[parent, key] = bases",
         "pass",
         (
             "test_jira.py",
@@ -756,8 +1722,8 @@ MUTATIONS = [
     (
         "jira releases an unreadable acknowledged move against an older checkout observation",
         "trackers/jira.py",
-        "if fresh is None and outstanding:",
-        "if False:",
+        "if fresh is None and (outstanding or k in exact_children):",
+        "if fresh is None and k in exact_children:",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_an_acknowledged_move_outweighs_an_older_checkout_parent",
@@ -786,7 +1752,7 @@ MUTATIONS = [
     (
         "jira records the normal reason before checking an already closed step",
         "trackers/jira.py",
-        "if waiting and not restore_reason:",
+        'if waiting and (\n                not restore_reason or (waiting.get("item") or {}).get("evidencePending")\n            ):',
         "if False:",
         (
             "test_jira.py",
@@ -854,10 +1820,10 @@ MUTATIONS = [
         ],
     ),
     (
-        "choices: an unfinished pour exposes eligible work",
-        "dotdiw",
-        '                and i["id"] not in held\n                and closing_choice_blocker(i, every, calls=calls, check_edges=True) is None',
-        "                and closing_choice_blocker(i, every, calls=calls, check_edges=True) is None",
+        "choices: an unfinished Jira pour certifies its partial inventory",
+        "trackers/jira.py",
+        "        if whole_run and root_issue is not None and unfinished_flat_inventory(root_issue):\n",
+        "        if False:\n",
         [
             "test_jira.py",
             "JiraFormulaChoices.test_a_partial_choice_pour_exposes_no_eligible_preparation",
@@ -866,8 +1832,8 @@ MUTATIONS = [
     (
         "choices: nested Beads ownership becomes encoded text",
         "dotdiw",
-        '                    "--metadata=" + json.dumps({**beads_metadata(raw[owner_id]), BEADS_KEY: mine}),',
-        '                    "--set-metadata=" + BEADS_KEY + "=" + json.dumps(mine),',
+        '        publication[owner_id]["choiceNeeds"] = [by_step[name] for name in definition["needs"]]',
+        '        publication[owner_id]["choiceNeeds"] = json.dumps([by_step[name] for name in definition["needs"]])',
         [
             "test_dotdiw.py",
             "BeadsFormulaChoices.test_two_calls_keep_their_own_choices_and_revising_one_reopens_only_its_consumers",
@@ -1016,7 +1982,7 @@ MUTATIONS = [
     (
         "choices: an unselected branch counts toward completion",
         "dotdiw",
-        '            if view and view["status"] == "filled" and view.get("outcome") != at["whenChoice"]:\n                return True',
+        '            if view and view["status"] == "filled" and view.get("outcome") != at["whenChoice"]:\n                if pick_bases is not None:\n                    pick_bases[owner["id"]] = pick_choice_evidence(owner, view)\n                return True',
         '            if view and view["status"] == "filled" and view.get("outcome") != at["whenChoice"]:\n                return False',
         [
             "test_dotdiw.py",
@@ -1053,7 +2019,7 @@ MUTATIONS = [
     (
         "choices: capture drops conditional rules",
         "dotdiw",
-        '    if byid[parent].get("choice") or any(\n        r.get("choice") or r.get("whenChoice") is not None for r in members\n    ):',
+        '    if source.get("choice") or any(\n        r.get("choice") or r.get("whenChoice") is not None for r in members\n    ):',
         "    if False:",
         [
             "test_dotdiw.py",
@@ -1711,7 +2677,7 @@ MUTATIONS = [
     (
         "a checkout on beads is told to install dotdiw again",
         "dotdiw",
-        '"beads is not installed. Run: brew install beads"',
+        '"beads is not installed. See trackers/README.md for the supported setup."',
         '"dotdiw is not fully installed. Run: brew install adimpression/tap/dotdiw"',
         [
             "test_dotdiw.py",
@@ -1758,8 +2724,8 @@ MUTATIONS = [
     (
         "sys.exit in an operation ends the command",
         "dotdiw",
-        "            hold_tracker_response(operation, name, response)\n        except MODULE_MISTAKES as e:\n",
-        "            hold_tracker_response(operation, name, response)\n        except Exception as e:\n",
+        "            hold_tracker_response(operation, name, response)\n            return response\n        except MODULE_MISTAKES as e:\n",
+        "            hold_tracker_response(operation, name, response)\n            return response\n        except Exception as e:\n",
         ["test_dotdiw.py", "WhatAModuleGetsWrong.test_an_operation_that_exits_fails_the_check"],
     ),
     (
@@ -2077,8 +3043,10 @@ MUTATIONS = [
     (
         "a forward extra's output is not shown",
         "dotdiw",
-        '        else:\n            sys.stdout.write(response.get("output") or "")\n        return\n    glyphs',
-        "        else:\n            pass\n        return\n    glyphs",
+        '        else:\n            sys.stdout.write(response.get("output") or "")\n        return\n'
+        '    if response["status"] == "completed" and response.get("output"):',
+        "        else:\n            pass\n        return\n"
+        '    if response["status"] == "completed" and response.get("output"):',
         [
             "test_dotdiw.py",
             "WhatAModuleGetsWrong.test_a_forward_extra_that_prints_nothing_is_shown",
@@ -2094,8 +3062,8 @@ MUTATIONS = [
     (
         "a tracker that cannot answer gives placeholder steps",
         "dotdiw",
-        '        if listed["status"] != "completed":\n            reason = "not-installed"',
-        '        if listed.get("reason") == "not-installed":\n            reason = "not-installed"',
+        '    if shown["status"] != "completed":\n        raise CaptureSourceUnavailable(shown["summary"])',
+        '    if shown["status"] != "completed":\n        return None',
         [
             "test_dotdiw.py",
             "WhatAModuleGetsWrong.test_steps_from_work_are_refused_when_the_tracker_cannot_answer",
@@ -2427,8 +3395,8 @@ MUTATIONS = [
     (
         "beads makes its root an epic",
         "dotdiw",
-        '    argv = ["create", "--title=" + request["title"], "--type=molecule", "--priority=2", "--json"]\n',
-        '    argv = ["create", "--title=" + request["title"], "--type=epic", "--priority=2", "--json"]\n',
+        '        kind="molecule",\n        required=[guard] if guard else [],',
+        '        kind="epic",\n        required=[guard] if guard else [],',
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
@@ -2574,8 +3542,8 @@ MUTATIONS = [
     (
         "beads keeps no means on a root it makes",
         "dotdiw",
-        '    if means:\n        argv += ["--metadata=" + beads_means({}, means)]\n    code, out, err = beads_quiet(argv, root)\n    rows = beads_json(out) if code == 0 else []\n',
-        '    if False:\n        argv += ["--metadata=" + beads_means({}, means)]\n    code, out, err = beads_quiet(argv, root)\n    rows = beads_json(out) if code == 0 else []\n',
+        '        means=request.get("verifyUsing") or [],\n    )\n    if said or not root_id:',
+        "        means=[],\n    )\n    if said or not root_id:",
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
@@ -2665,6 +3633,16 @@ MUTATIONS = [
         ["test_dotdiw.py", "TheMeansToProveARun.test_check_names_a_value_it_cannot_read"],
     ),
     (
+        "tracker check leaves Beads without an actor in a fresh scratch store",
+        "dotdiw",
+        '            git(["config", "--local", "user.name", "Dotdiw tracker check"], scratch)\n',
+        "",
+        [
+            "test_dotdiw.py",
+            "WhatAModuleGetsWrong.test_the_check_of_beads_leaves_the_checkout_as_it_was",
+        ],
+    ),
+    (
         "tracker check does not hold the round trip",
         "dotdiw",
         '            (shown["item"].get("description"), shown["item"].get("verifyUsing")) == (said, means),\n',
@@ -2725,8 +3703,8 @@ MUTATIONS = [
     (
         "beads keeps no means on an item it creates",
         "dotdiw",
-        '        argv += ["--metadata=" + beads_means({"metadata": given}, means)]\n',
-        '        argv += ["--metadata=" + beads_means({"metadata": given}, [])]\n',
+        '        metadata = beads_means({"metadata": given}, means)\n',
+        '        metadata = beads_means({"metadata": given}, [])\n',
         ["test_dotdiw.py", "TheBeadsMetadata.test_the_means_are_kept_in_the_issues_metadata"],
     ),
     (
@@ -2812,8 +3790,8 @@ MUTATIONS = [
     (
         "local storage follows a symbolic link",
         "dotdiw",
-        '            if not name.endswith((".formula.toml", ".formula.json")) or os.path.islink(path):\n',
-        '            if not name.endswith((".formula.toml", ".formula.json")):\n',
+        "            if not name.endswith(FORMULA_SUFFIXES) or os.path.islink(path):\n",
+        "            if not name.endswith(FORMULA_SUFFIXES):\n",
         [
             "test_dotdiw.py",
             "TheFormulaProviders.test_local_storage_leaves_out_dot_directories_and_symbolic_links",
@@ -3088,14 +4066,20 @@ MUTATIONS = [
         "dotdiw",
         "    with registry_lock():\n        registry = read_registry()\n        taken = taken_in(",
         "    with contextlib.nullcontext():\n        registry = read_registry()\n        taken = taken_in(",
-        ["test_dotdiw.py", "TheFormulaProviders.test_a_registration_waits_for_the_registry_lock"],
+        [
+            "test_dotdiw.py",
+            "TheFormulaProviders.test_register_and_remove_hold_the_registry_lock_through_publication",
+        ],
     ),
     (
         "a removal writes without the registry's lock",
         "dotdiw",
         "    with registry_lock():\n        registry = read_registry()\n        entry = ",
         "    with contextlib.nullcontext():\n        registry = read_registry()\n        entry = ",
-        ["test_dotdiw.py", "TheFormulaProviders.test_a_registration_waits_for_the_registry_lock"],
+        [
+            "test_dotdiw.py",
+            "TheFormulaProviders.test_register_and_remove_hold_the_registry_lock_through_publication",
+        ],
     ),
     (
         "a registration writes over a registry it did not read",
@@ -3447,8 +4431,8 @@ MUTATIONS = [
     (
         "formula new --from reads the first 300 items alone",
         "dotdiw",
-        '        "operation.list-items", {"root": root, "tracker": tracker, "scope": "all"}\n    )\n    if listed["status"] != "completed":\n        return None\n',
-        '        "operation.list-items", {"root": root, "tracker": tracker, "scope": "all", "limit": 300}\n    )\n    if listed["status"] != "completed":\n        return None\n',
+        '    listed = invoke_tracker(\n        "operation.list-items", dict(where, scope="all", **({"run": scope} if scope else {}))\n    )\n    if listed["status"] != "completed":\n        raise CaptureSourceUnavailable(listed["summary"])\n    rows = list(\n        {\n            r["id"]: r for r in [*(listed.get("items") or []), *(shown.get("children") or [])]\n        }.values()\n    )\n',
+        '    listed = invoke_tracker(\n        "operation.list-items", dict(where, scope="all", limit=300, **({"run": scope} if scope else {}))\n    )\n    if listed["status"] != "completed":\n        raise CaptureSourceUnavailable(listed["summary"])\n    rows = listed.get("items") or []\n',
         [
             "test_dotdiw.py",
             "TheLocalAdapter.test_the_notice_the_past_titles_and_from_read_every_item",
@@ -3457,8 +4441,8 @@ MUTATIONS = [
     (
         "a pour under beads answers its step ids sorted",
         "dotdiw",
-        '        ids[s["id"]] = str(rows[0].get("id"))\n    return {\n        "status": "completed",\n        "summary": "Poured %d steps under %s." % (len(ids), root_id),\n        "rootId": root_id,\n        "stepIds": [ids[s["id"]] for s in steps],\n',
-        '        ids[s["id"]] = str(rows[0].get("id"))\n    return {\n        "status": "completed",\n        "summary": "Poured %d steps under %s." % (len(ids), root_id),\n        "rootId": root_id,\n        "stepIds": sorted(ids.values()),\n',
+        "    member_ids = [ids[step_named(step)] for step in steps]",
+        "    member_ids = sorted(ids.values())",
         [
             "test_dotdiw.py",
             "TheMeansToProveARun.test_under_beads_a_pour_answers_its_steps_in_the_formulas_order",
@@ -3467,8 +4451,8 @@ MUTATIONS = [
     (
         "a pour under beads that fails after its root names nothing it made",
         "dotdiw",
-        '                "summary": "Poured %d of %d steps under %s%s, and the next failed: %s"\n                % (\n                    len(ids),\n                    len(steps),\n                    root_id,\n                    " (%s)" % ", ".join(ids[x["id"]] for x in steps if x["id"] in ids)\n                    if ids\n                    else "",\n                    said,\n                ),\n',
-        '                "summary": said,\n',
+        '                    " under %s" % root_ref if root_ref else "",',
+        '                    "",',
         [
             "test_dotdiw.py",
             "TheMeansToProveARun.test_under_beads_a_pour_that_fails_after_its_root_names_it",
@@ -3477,8 +4461,8 @@ MUTATIONS = [
     (
         "beads create reads a title as a flag",
         "dotdiw",
-        '        "create",\n        "--title=" + request["title"],\n        "--type=task",\n',
-        '        "create",\n        request["title"],\n        "--type=task",\n',
+        '        "create",\n        "--title=" + title,\n        "--type=task",\n',
+        '        "create",\n        title,\n        "--type=task",\n',
         ["test_dotdiw.py", "TheBeadsAdapter.test_a_title_that_reads_like_a_flag_is_kept_as_given"],
     ),
     (
@@ -3491,43 +4475,43 @@ MUTATIONS = [
     (
         "beads pour reads the root's title as a flag",
         "dotdiw",
-        '    argv = ["create", "--title=" + request["title"], "--type=molecule", "--priority=2", "--json"]\n',
-        '    argv = ["create", request["title"], "--type=molecule", "--priority=2", "--json"]\n',
+        '    root_id, said = allocate(\n        request["title"],',
+        '    root_id, said = allocate(\n        request["title"].lstrip("-"),',
         ["test_dotdiw.py", "TheBeadsAdapter.test_a_title_that_reads_like_a_flag_is_kept_as_given"],
     ),
     (
         "beads pour reads a step's title as a flag",
         "dotdiw",
-        '        argv = ["create", "--title=" + s["title"], "--parent=" + root_id, "--type=task", "--json"]\n',
-        '        argv = ["create", s["title"], "--parent=" + root_id, "--type=task", "--json"]\n',
+        '        key, said = allocate(\n            step["title"],',
+        '        key, said = allocate(\n            step["title"].lstrip("-"),',
         ["test_dotdiw.py", "TheBeadsAdapter.test_a_title_that_reads_like_a_flag_is_kept_as_given"],
     ),
     (
         "beads pour reads the root's description as a flag",
         "dotdiw",
-        '    means = list(request.get("verifyUsing") or [])\n    if description:\n        argv += ["--description=" + description]\n',
-        '    means = list(request.get("verifyUsing") or [])\n    if description:\n        argv += [description]\n',
+        '        description=request.get("description") or "",\n        means=request.get("verifyUsing") or [],',
+        '        description=(request.get("description") or "").lstrip("-"),\n        means=request.get("verifyUsing") or [],',
         ["test_dotdiw.py", "TheBeadsAdapter.test_a_title_that_reads_like_a_flag_is_kept_as_given"],
     ),
     (
         "local pours steps that share an id",
         "dotdiw",
-        '    transaction (local_hold_calls)."""\n    steps = list(request.get("steps") or [])\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = shared_step_id(steps)\n',
-        '    transaction (local_hold_calls)."""\n    steps = list(request.get("steps") or [])\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = None\n',
+        '    pick_steps = {step_named(step) for step in steps if "pick" in step}\n    if pick_steps or any("pickAfter" in step or "pickOrdinal" in step for step in steps):\n        try:\n            validate_pick_plan(steps)\n        except ValueError as error:\n            return failed_as(PourStepsResponse, "bad-pick", "%s Nothing was poured." % error)\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = shared_step_id(steps)\n',
+        '    pick_steps = {step_named(step) for step in steps if "pick" in step}\n    if pick_steps or any("pickAfter" in step or "pickOrdinal" in step for step in steps):\n        try:\n            validate_pick_plan(steps)\n        except ValueError as error:\n            return failed_as(PourStepsResponse, "bad-pick", "%s Nothing was poured." % error)\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = None\n',
         ["test_dotdiw.py", "TheLocalAdapter.test_steps_that_share_an_id_pour_nothing"],
     ),
     (
         "beads pours steps that share an id",
         "dotdiw",
-        '        return failed_as(PourStepsResponse, *BEADS_NO_WORKSPACE)\n    steps = list(request.get("steps") or [])\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = shared_step_id(steps)\n',
-        '        return failed_as(PourStepsResponse, *BEADS_NO_WORKSPACE)\n    steps = list(request.get("steps") or [])\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = None\n',
+        '    picks = any({"pick", "pickAfter", "pickOrdinal"} & step.keys() for step in steps)\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = shared_step_id(steps)\n',
+        '    picks = any({"pick", "pickAfter", "pickOrdinal"} & step.keys() for step in steps)\n    if not steps:\n        return {\n            "status": "failed",\n            "reason": "no-steps",\n            "exitCode": 1,\n            "summary": "No steps to pour.",\n        }\n    shared = None\n',
         ["test_dotdiw.py", "TheBeadsAdapter.test_steps_that_share_an_id_pour_nothing"],
     ),
     (
         "a cut-short beads pour leaves out the steps it made",
         "dotdiw",
-        '                    " (%s)" % ", ".join(ids[x["id"]] for x in steps if x["id"] in ids)\n                    if ids\n                    else "",\n',
-        '                    "",\n',
+        '            "stepIds": list(made.values()),\n            "stepIdsByKey": made,\n',
+        '            "stepIds": [],\n            "stepIdsByKey": {},\n',
         [
             "test_dotdiw.py",
             "TheMeansToProveARun.test_under_beads_a_pour_that_fails_after_its_root_names_it",
@@ -3536,8 +4520,8 @@ MUTATIONS = [
     (
         "formula pour --json drops a pour cut short",
         "dotdiw",
-        '    if request.get("json") and response.get("moleculeRef"):\n',
-        '    if request.get("json") and response.get("moleculeRef") and response["status"] == "completed":\n',
+        '    if request.get("json") and (allocations or called):\n',
+        '    if request.get("json") and (allocations or called) and response["status"] == "completed":\n',
         [
             "test_dotdiw.py",
             "TheMeansToProveARun.test_under_beads_a_pour_that_fails_after_its_root_names_it",
@@ -4030,8 +5014,8 @@ MUTATIONS = [
     (
         "beads pours a step without its claim",
         "dotdiw",
-        '        argv = ["create", "--title=" + s["title"], "--parent=" + root_id, "--type=task", "--json"]\n        poured: dict[str, Any] = {"step": s["id"], "run": root_id}\n        if s.get("claim"):\n            poured["claim"] = s["claim"]\n',
-        '        argv = ["create", "--title=" + s["title"], "--parent=" + root_id, "--type=task", "--json"]\n        poured: dict[str, Any] = {"step": s["id"], "run": root_id}\n        if s.get("claim"):\n            pass\n',
+        '            for field in ("whenChoice", "choice", "claim", "calls")',
+        '            for field in ("whenChoice", "choice", "calls")',
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
@@ -4051,7 +5035,9 @@ MUTATIONS = [
     (
         "beads creates an item without what a move carries",
         "dotdiw",
-        '    moved = {k: request[k] for k in ("step", "claim", "run", "within", "calls") if request.get(k)}\n',
+        "    moved: dict[str, Any] = {\n"
+        '        k: request[k] for k in ("step", "claim", "run", "within", "calls") if request.get(k)\n'
+        "    }\n",
         "    moved: dict[str, Any] = {}\n",
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
@@ -4110,15 +5096,56 @@ MUTATIONS = [
     (
         "a step reads its own run as if it were the root",
         "dotdiw",
-        '    if shown["status"] == "completed" and shown["item"].get("run"):\n',
-        "    if False:\n",
+        '    if member and member.get("run"):\n        its_run = str(member["run"])\n',
+        '    if False:\n        its_run = str(member["run"])\n',
         ["test_promise.py", "AStepsRun.test_values_are_recorded_and_the_run_read_back"],
+    ),
+    (
+        "Jira migration allocates an unheld run root",
+        "trackers/jira.py",
+        '        if request.get("publicationPending"):\n',
+        "        if False:\n",
+        ["test_jira.py", "ACallMoves.test_pending_migration_is_held_on_a_fresh_jira_checkout"],
+    ),
+    (
+        "migration accepts a published member without a source allocation identity",
+        "dotdiw",
+        "                if member and (\n"
+        '                    identity != member.get("allocationIdentity")\n'
+        "                    or not identity\n"
+        '                    and item["id"] in published_runs.get(owner or "", ())\n'
+        "                ):\n",
+        "                if False:\n",
+        [
+            "test_jira.py",
+            "ACallMoves.test_migration_rejects_replaced_local_source_or_destination_allocation",
+        ],
+    ),
+    (
+        "a missing Local publication member still certifies a run",
+        "dotdiw",
+        "                original, missing = local_publication(conn, run, omitted)\n",
+        "                original, missing = local_publication(conn, run, omitted)\n                missing = None\n",
+        [
+            "test_dotdiw.py",
+            "NestedPoursUnderLocal.test_deleted_or_reused_step_allocation_cannot_certify_a_run",
+        ],
+    ),
+    (
+        "a flat Jira run can close without a publication receipt",
+        "trackers/jira.py",
+        "        return original is None or len(original) != expected\n",
+        "        return False\n",
+        [
+            "test_jira.py",
+            "JiraFormulaChoices.test_flat_publication_failure_holds_work_and_lost_reply_reconciles_native_keys",
+        ],
     ),
     (
         "a value that is not simple fills the means",
         "dotdiw",
-        "                        if CLAIM_SIMPLE.match(value):\n",
-        "                        if True:\n",
+        "                if len(values) == 1 and CLAIM_SIMPLE.match(value := values.pop()):\n",
+        "                if len(values) == 1 and (value := values.pop()):\n",
         [
             "test_promise.py",
             "AStepsRun.test_a_value_that_is_not_simple_fills_the_claim_and_not_the_means",
@@ -4242,8 +5269,8 @@ MUTATIONS = [
     (
         "a means' placeholder splits at its first dot",
         "dotdiw",
-        '        step, dot, label = inner.rpartition(".")\n',
-        '        step, dot, label = inner.partition(".")\n',
+        '                step, dot, label = name.rpartition(".")\n',
+        '                step, dot, label = name.partition(".")\n',
         ["test_promise.py", "AStepsRun.test_a_step_id_with_a_dot_names_its_step_in_the_means"],
     ),
     (
@@ -4312,8 +5339,8 @@ MUTATIONS = [
     (
         "beads pours a step without its run",
         "dotdiw",
-        '        argv = ["create", "--title=" + s["title"], "--parent=" + root_id, "--type=task", "--json"]\n        poured: dict[str, Any] = {"step": s["id"], "run": root_id}\n',
-        '        argv = ["create", "--title=" + s["title"], "--parent=" + root_id, "--type=task", "--json"]\n        poured: dict[str, Any] = {"step": s["id"]}\n',
+        '            "pouredKey": name,\n            "run": root_id,',
+        '            "pouredKey": name,',
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
@@ -4364,8 +5391,8 @@ MUTATIONS = [
     (
         "a step is read in the run of the parent it stands under",
         "dotdiw",
-        '    if shown["status"] == "completed" and shown["item"].get("run"):\n        its_run = str(shown["item"]["run"])\n',
-        '    if shown["status"] == "completed" and shown["item"].get("parent"):\n        its_run = str(shown["item"]["parent"])\n',
+        '    if member and member.get("run"):\n        its_run = str(member["run"])\n',
+        '    if member and member.get("parent"):\n        its_run = str(member["parent"])\n',
         [
             "test_promise.py",
             "AStepsRun.test_a_step_moved_away_is_read_in_the_run_it_was_poured_in",
@@ -4374,8 +5401,8 @@ MUTATIONS = [
     (
         "a step moved under another run's root is read in that run",
         "dotdiw",
-        '    if shown["status"] == "completed" and shown["item"].get("run"):\n        its_run = str(shown["item"]["run"])\n',
-        '    if shown["status"] == "completed" and shown["item"].get("parent"):\n        its_run = str(shown["item"]["parent"])\n',
+        '    if member and member.get("run"):\n        its_run = str(member["run"])\n',
+        '    if member and member.get("parent"):\n        its_run = str(member["parent"])\n',
         [
             "test_dotdiw.py",
             "TheClaimCommand.test_a_run_reads_only_the_steps_it_poured",
@@ -4400,8 +5427,8 @@ MUTATIONS = [
     (
         "beads lists every item in a run",
         "dotdiw",
-        '    if run is not None:\n        items = [i for i in items if i.get("run") == run]\n    relevant: dict[str, str | None] = {}\n    if revisions and items:\n        if parent or request.get("scope") != "all":\n            context, unavailable = beads_revision_records(root)\n            if unavailable:\n                return failed_as(ListItemsResponse, "adapter-failed", unavailable["summary"])\n        relevant, projection_error = beads_choice_revision_ids(root, context)\n        if projection_error:\n            return failed_as(ListItemsResponse, "adapter-failed", projection_error["summary"])\n    selected: list[TrackerItem] = []\n    chunk = max(1, min(limit or 1024, 1024))\n    for at in range(0, len(items), chunk):\n        candidates = items[at : at + chunk]\n        needed = [item["id"] for item in candidates if item["id"] in relevant]\n        full_rows = beads_shown(needed, root) if needed else {}\n        if full_rows is None or any(ident not in full_rows for ident in needed):\n            return failed_as(\n                ListItemsResponse,\n                "adapter-failed",\n                "The tracker could not read every listed item\'s durable revision.",\n            )\n        for candidate in candidates:\n            item = (\n                beads_record(full_rows[candidate["id"]], revisions=relevant)\n                if candidate["id"] in full_rows\n                else candidate\n            )\n            if (\n                isinstance(relevant, BeadsChoiceRevisions)\n                and item["kind"] == "task"\n                and item["id"] in relevant.owners\n            ):\n                item["ownsRun"] = True\n            if (\n                (request.get("scope") == "all" or item["status"] != "closed")\n                and (not parent or item.get("parent") == parent)\n                and (run is None or item.get("run") == run)\n            ):\n                selected.append(item)\n        if limit and len(selected) >= limit:\n            break\n    items = selected[: limit or None]\n',
-        '    if run is not None:\n        items = list(items)\n    relevant: dict[str, str | None] = {}\n    if revisions and items:\n        if parent or request.get("scope") != "all":\n            context, unavailable = beads_revision_records(root)\n            if unavailable:\n                return failed_as(ListItemsResponse, "adapter-failed", unavailable["summary"])\n        relevant, projection_error = beads_choice_revision_ids(root, context)\n        if projection_error:\n            return failed_as(ListItemsResponse, "adapter-failed", projection_error["summary"])\n    selected: list[TrackerItem] = []\n    chunk = max(1, min(limit or 1024, 1024))\n    for at in range(0, len(items), chunk):\n        candidates = items[at : at + chunk]\n        needed = [item["id"] for item in candidates if item["id"] in relevant]\n        full_rows = beads_shown(needed, root) if needed else {}\n        if full_rows is None or any(ident not in full_rows for ident in needed):\n            return failed_as(\n                ListItemsResponse,\n                "adapter-failed",\n                "The tracker could not read every listed item\'s durable revision.",\n            )\n        for candidate in candidates:\n            item = (\n                beads_record(full_rows[candidate["id"]], revisions=relevant)\n                if candidate["id"] in full_rows\n                else candidate\n            )\n            if (\n                isinstance(relevant, BeadsChoiceRevisions)\n                and item["kind"] == "task"\n                and item["id"] in relevant.owners\n            ):\n                item["ownsRun"] = True\n            if (\n                (request.get("scope") == "all" or item["status"] != "closed")\n                and (not parent or item.get("parent") == parent)\n                and True\n            ):\n                selected.append(item)\n        if limit and len(selected) >= limit:\n            break\n    items = selected[: limit or None]\n',
+        '    run, limit = request.get("run"), request.get("limit") or 0',
+        '    run, limit = None, request.get("limit") or 0',
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
@@ -4414,8 +5441,8 @@ MUTATIONS = [
     (
         "jira lists a step without its values",
         "trackers/jira.py",
-        'for whole in full_project_rows(request.get("root"), project, sources).values()',
-        "for whole in sources",
+        'pick_sources = full_project_rows(request.get("root"), project, sources)',
+        'pick_sources = {i["key"]: i for i in sources}',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_issue_with_values_and_no_step_lists_as_it_shows",
@@ -4458,9 +5485,9 @@ MUTATIONS = [
     (
         "a root closes while a step of its run is open, under jira",
         "trackers/jira.py",
-        '                out.append(c["id"])\n    return out\n',
+        '                out.append(c["id"])\n    return out\n\n\nclass IssueTarget',
         '                out.append(c["id"])\n'
-        '    return [child for child in out if every.get(child, {}).get("run") != key]\n',
+        '    return [child for child in out if every.get(child, {}).get("run") != key]\n\n\nclass IssueTarget',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_what_was_written_elsewhere_holds_a_close_by_what_a_search_finds",
@@ -4613,8 +5640,8 @@ MUTATIONS = [
     (
         "beads lists every item in an empty run",
         "dotdiw",
-        '    if run is not None:\n        items = [i for i in items if i.get("run") == run]\n    relevant: dict[str, str | None] = {}\n    if revisions and items:\n        if parent or request.get("scope") != "all":\n            context, unavailable = beads_revision_records(root)\n            if unavailable:\n                return failed_as(ListItemsResponse, "adapter-failed", unavailable["summary"])\n        relevant, projection_error = beads_choice_revision_ids(root, context)\n        if projection_error:\n            return failed_as(ListItemsResponse, "adapter-failed", projection_error["summary"])\n    selected: list[TrackerItem] = []\n    chunk = max(1, min(limit or 1024, 1024))\n    for at in range(0, len(items), chunk):\n        candidates = items[at : at + chunk]\n        needed = [item["id"] for item in candidates if item["id"] in relevant]\n        full_rows = beads_shown(needed, root) if needed else {}\n        if full_rows is None or any(ident not in full_rows for ident in needed):\n            return failed_as(\n                ListItemsResponse,\n                "adapter-failed",\n                "The tracker could not read every listed item\'s durable revision.",\n            )\n        for candidate in candidates:\n            item = (\n                beads_record(full_rows[candidate["id"]], revisions=relevant)\n                if candidate["id"] in full_rows\n                else candidate\n            )\n            if (\n                isinstance(relevant, BeadsChoiceRevisions)\n                and item["kind"] == "task"\n                and item["id"] in relevant.owners\n            ):\n                item["ownsRun"] = True\n            if (\n                (request.get("scope") == "all" or item["status"] != "closed")\n                and (not parent or item.get("parent") == parent)\n                and (run is None or item.get("run") == run)\n            ):\n                selected.append(item)\n        if limit and len(selected) >= limit:\n            break\n    items = selected[: limit or None]\n',
-        '    if run:\n        items = [i for i in items if i.get("run") == run]\n    relevant: dict[str, str | None] = {}\n    if revisions and items:\n        if parent or request.get("scope") != "all":\n            context, unavailable = beads_revision_records(root)\n            if unavailable:\n                return failed_as(ListItemsResponse, "adapter-failed", unavailable["summary"])\n        relevant, projection_error = beads_choice_revision_ids(root, context)\n        if projection_error:\n            return failed_as(ListItemsResponse, "adapter-failed", projection_error["summary"])\n    selected: list[TrackerItem] = []\n    chunk = max(1, min(limit or 1024, 1024))\n    for at in range(0, len(items), chunk):\n        candidates = items[at : at + chunk]\n        needed = [item["id"] for item in candidates if item["id"] in relevant]\n        full_rows = beads_shown(needed, root) if needed else {}\n        if full_rows is None or any(ident not in full_rows for ident in needed):\n            return failed_as(\n                ListItemsResponse,\n                "adapter-failed",\n                "The tracker could not read every listed item\'s durable revision.",\n            )\n        for candidate in candidates:\n            item = (\n                beads_record(full_rows[candidate["id"]], revisions=relevant)\n                if candidate["id"] in full_rows\n                else candidate\n            )\n            if (\n                isinstance(relevant, BeadsChoiceRevisions)\n                and item["kind"] == "task"\n                and item["id"] in relevant.owners\n            ):\n                item["ownsRun"] = True\n            if (\n                (request.get("scope") == "all" or item["status"] != "closed")\n                and (not parent or item.get("parent") == parent)\n                and (not run or item.get("run") == run)\n            ):\n                selected.append(item)\n        if limit and len(selected) >= limit:\n            break\n    items = selected[: limit or None]\n',
+        '    run, limit = request.get("run"), request.get("limit") or 0',
+        '    run, limit = request.get("run") or None, request.get("limit") or 0',
         ["test_tracker.py", "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter"],
     ),
     (
@@ -4705,8 +5732,8 @@ MUTATIONS = [
     (
         "a close runs where the tracker cannot be read",
         "dotdiw",
-        '            elif listed.get("reason") not in TRACKER_CANNOT_ANSWER:\n                failed = dict(listed)\n                failed["summary"] = (\n                    "Nothing ran: what the tracker holds open could not be read',
-        '            elif False:\n                failed = dict(listed)\n                failed["summary"] = (\n                    "Nothing ran: what the tracker holds open could not be read',
+        '            elif listed.get("reason") not in TRACKER_CANNOT_ANSWER:\n                failed = dict(listed)\n                failed["summary"] = (\n                    "Nothing ran: the work\'s membership could not be verified',
+        '            elif False:\n                failed = dict(listed)\n                failed["summary"] = (\n                    "Nothing ran: the work\'s membership could not be verified',
         [
             "test_dotdiw.py",
             "TheClaimCommand.test_under_beads_a_close_does_not_run_where_the_tracker_cannot_be_read",
@@ -4725,17 +5752,17 @@ MUTATIONS = [
     (
         "the pass-through leaves the root of a run open",
         "dotdiw",
-        "    follows = closes_that_follow(common, shut, {**before, **now}, standing, keep, held)\n",
+        "    follows = closes_that_follow(common, follow_members, {**before, **now}, standing, keep, held)\n",
         "    follows: list[Response] = []\n",
         [
             "test_dotdiw.py",
-            "TheClaimCommand.test_under_beads_the_last_step_closes_the_root_of_its_run",
+            "BeadsUnmanagedWorkflowInvariants.test_pass_through_preserves_the_leaf_close_and_never_writes_an_unchecked_root",
         ],
     ),
     (
         "a module's root is left open",
         "dotdiw",
-        "            answers += closes_that_follow(common, closed, records, None, holds)\n",
+        "                answers += closes_that_follow(common, closed, records, None, holds)\n",
         "",
         [
             "test_dotdiw.py",
@@ -4755,8 +5782,8 @@ MUTATIONS = [
     (
         "local waits by needs alone",
         "dotdiw",
-        "        for nxt in needs + choice_waits(every.get(at) or {}, every, sources) + under:\n",
-        "        for nxt in needs + choice_waits(every.get(at) or {}, every):\n",
+        "        for nxt in needs + choice_waits(record, every, sources) + under + gates:\n",
+        "        for nxt in needs + choice_waits(record, every, sources) + gates:\n",
         [
             "test_dotdiw.py",
             "TheLocalAdapter.test_a_root_and_its_step_cannot_come_to_wait_on_each_other",
@@ -4765,7 +5792,7 @@ MUTATIONS = [
     (
         "local takes a parent that waits on the item",
         "dotdiw",
-        "            if parent and (parent == ident or parent in local_waiting(conn, ident, drop)):\n",
+        "            if parent and (\n                parent == ident or parent in local_waiting(conn, ident, drop) or inherited_cycle\n            ):\n",
         "            if False:\n",
         [
             "test_dotdiw.py",
@@ -4808,8 +5835,8 @@ MUTATIONS = [
     (
         "local checks a parent before its write",
         "dotdiw",
-        '    try:\n        with local_write(conn):\n            before = local_fetch(conn, ident)\n            if before is None:\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (parent == ident or parent in local_waiting(conn, ident, drop)):\n',
-        '    try:\n        early = local_waiting(conn, ident, [str(n) for n in request.get("dropNeeds") or []])\n        with local_write(conn):\n            before = local_fetch(conn, ident)\n            if before is None:\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (parent == ident or parent in early):\n',
+        '    try:\n        with local_write(conn):\n            before = local_fetch(conn, ident)\n            if before is None:\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            if "pick" in before.keys():\n                if request.get("status") not in (None, "closed"):\n                    owner = (\n                        local_fetch(conn, before["run"])\n                        if before["pick"] and before["run"]\n                        else None\n                    )\n                    if before["filtered_by"] or (owner and owner["filtered_by"] == ident):\n                        return failed_as(\n                            UpdateItemResponse, "unsupported", "The pick has ended this run."\n                        )\n                held_gates = json.loads(before["pick_gates"] or "[]")\n                if set(held_gates) & set(drop):\n                    return failed_as(\n                        UpdateItemResponse, "unsupported", "A pick gate cannot be removed."\n                    )\n            if request.get("status") == "in_progress" or request.get("assignee"):\n                holds = local_inventory_holds(conn, [ident, *([parent] if parent else [])])\n                if blocked := holds.get(ident) or (holds.get(parent) if parent else None):\n                    return failed_as(\n                        UpdateItemResponse, "unsupported", "%s is held by %s." % (ident, blocked)\n                    )\n            starting = {"choice", "pick"}.intersection(before.keys()) and (\n                (request.get("status") == "in_progress" and before["status"] != "in_progress")\n                or bool(request.get("assignee") and request["assignee"] != before["assignee"])\n            )\n            if starting:\n                every = local_choice_records(conn)\n                if gate := PickSnapshot(every).blocker(every[ident]):\n                    return failed_as(\n                        UpdateItemResponse,\n                        "unsupported",\n                        "%s is held by %s." % (ident, gate),\n                    )\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            inherited_cycle = False\n            if parent and parent != before["parent"] and "pick" in before.keys():\n                picks = PickSnapshot(local_choice_records(conn))\n                inherited_cycle = any(\n                    ident == gate or ident in local_waiting(conn, gate)\n                    for gate in picks.gates(picks.every[parent])\n                )\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (\n                parent == ident or parent in local_waiting(conn, ident, drop) or inherited_cycle\n            ):\n',
+        '    try:\n        early = local_waiting(conn, ident, [str(n) for n in request.get("dropNeeds") or []])\n        with local_write(conn):\n            before = local_fetch(conn, ident)\n            if before is None:\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % ident,\n                }\n            drop = [str(n) for n in request.get("dropNeeds") or []]\n            if "pick" in before.keys():\n                if request.get("status") not in (None, "closed"):\n                    owner = (\n                        local_fetch(conn, before["run"])\n                        if before["pick"] and before["run"]\n                        else None\n                    )\n                    if before["filtered_by"] or (owner and owner["filtered_by"] == ident):\n                        return failed_as(\n                            UpdateItemResponse, "unsupported", "The pick has ended this run."\n                        )\n                held_gates = json.loads(before["pick_gates"] or "[]")\n                if set(held_gates) & set(drop):\n                    return failed_as(\n                        UpdateItemResponse, "unsupported", "A pick gate cannot be removed."\n                    )\n            if request.get("status") == "in_progress" or request.get("assignee"):\n                holds = local_inventory_holds(conn, [ident, *([parent] if parent else [])])\n                if blocked := holds.get(ident) or (holds.get(parent) if parent else None):\n                    return failed_as(\n                        UpdateItemResponse, "unsupported", "%s is held by %s." % (ident, blocked)\n                    )\n            starting = {"choice", "pick"}.intersection(before.keys()) and (\n                (request.get("status") == "in_progress" and before["status"] != "in_progress")\n                or bool(request.get("assignee") and request["assignee"] != before["assignee"])\n            )\n            if starting:\n                every = local_choice_records(conn)\n                if gate := PickSnapshot(every).blocker(every[ident]):\n                    return failed_as(\n                        UpdateItemResponse,\n                        "unsupported",\n                        "%s is held by %s." % (ident, gate),\n                    )\n            for need in drop:\n                held = local_fetch(conn, need)\n                if held is not None and "within_item" in held.keys():\n                    if held["within_item"] == ident:\n                        return {\n                            "status": "failed",\n                            "exitCode": 1,\n                            "summary": CALL_NEED_HELD % (ident, need),\n                        }\n            if parent and not local_fetch(conn, parent):\n                return {\n                    "status": "failed",\n                    "reason": "item-not-found",\n                    "exitCode": 1,\n                    "summary": "%s names no item here." % parent,\n                }\n            inherited_cycle = False\n            if parent and parent != before["parent"] and "pick" in before.keys():\n                picks = PickSnapshot(local_choice_records(conn))\n                inherited_cycle = any(\n                    ident == gate or ident in local_waiting(conn, gate)\n                    for gate in picks.gates(picks.every[parent])\n                )\n            # Checked as the item will wait once the needs given to take off\n            # are off, so that a parent that waited on it only through one of\n            # them is no cycle; and nothing written where it is refused.\n            if parent and (parent == ident or parent in early or inherited_cycle):\n',
         [
             "test_dotdiw.py",
             "TheLocalAdapter.test_a_parent_and_a_need_cannot_close_a_cycle_between_them",
@@ -4945,7 +5972,10 @@ MUTATIONS = [
         "dotdiw",
         "        shut += [i for i in marked if i not in named and i in now and i in before]\n",
         "        shut += []\n",
-        ["test_promise.py", "TheWitnessLog.test_a_real_run_is_a_story_the_contract_calls_valid"],
+        [
+            "test_dotdiw.py",
+            "TheClaimCommand.test_under_beads_a_native_aggregate_close_emits_both_witnesses",
+        ],
     ),
     (
         "a close not read back passes without a word",
@@ -5045,8 +6075,9 @@ MUTATIONS = [
     (
         "options before the verb hide a root's type",
         "dotdiw",
-        '    if args and (\n        request.get("mark") or args[0].startswith("-") or args[0] in ("update", "q", "label", "dep")\n    ):\n',
-        '    if args and args[0] in ("update", "q", "label", "dep"):\n',
+        '    if args and (\n        request.get("mark")\n        or args[0].startswith("-")\n'
+        '        or args[0] in ("update", "q", "label", "dep", "link", "reopen")\n    ):\n',
+        '    if args and args[0] in ("update", "q", "label", "dep", "link"):\n',
         ["test_dotdiw.py", "TheClaimCommand.test_under_beads_only_a_pour_makes_a_root"],
     ),
     (
@@ -5082,7 +6113,7 @@ MUTATIONS = [
     (
         "a need named twice is checked as one",
         "dotdiw",
-        "        if len(needs) > 1:\n"
+        "        if len(words) > 2 or len(needs) > 1:\n"
         '            return "refused:%s naming more than one need" % said, None, [], []\n',
         "",
         ["test_dotdiw.py", "TheClaimCommand.test_under_beads_every_way_of_closing_a_root_is_held"],
@@ -5090,18 +6121,19 @@ MUTATIONS = [
     (
         "a close's own session hides dotdiw's mark",
         "dotdiw",
-        '    if args and (\n        request.get("mark") or args[0].startswith("-") or args[0] in ("update", "q", "label", "dep")\n    ):\n',
-        '    if args and (args[0].startswith("-") or args[0] in ("update", "q", "label", "dep")):\n',
+        '    if args and (\n        request.get("mark")\n        or args[0].startswith("-")\n'
+        '        or args[0] in ("update", "q", "label", "dep", "link", "reopen")\n    ):\n',
+        '    if args and (args[0].startswith("-") or args[0] in ("update", "q", "label", "dep", "link")):\n',
         [
             "test_dotdiw.py",
-            "TheClaimCommand.test_under_beads_the_last_step_closes_the_root_of_its_run",
+            "BeadsUnmanagedWorkflowInvariants.test_pass_through_preserves_the_leaf_close_and_never_writes_an_unchecked_root",
         ],
     ),
     (
         "a close checks a run by the id as given, not as bd reads it",
         "dotdiw",
-        '    ident = str(found[0].get("id"))\n    listed = beads_list({"root": root, "scope": "all"})\n',
-        '    ident = request["id"]\n    listed = beads_list({"root": root, "scope": "all"})\n',
+        '    ident = str(found[0].get("id"))\n    if beads_migrating(found[0], beads_migration_holds(root)):\n        return {\n            "status": "blocked",\n            "reason": "blocked",\n            "exitCode": 1,\n            "summary": "%s is held by unfinished migration. Resume the migration first." % ident,\n            "closedIds": [],\n            "blockedBy": [ident],\n        }\n',
+        '    ident = request["id"]\n    if beads_migrating(found[0], beads_migration_holds(root)):\n        return {\n            "status": "blocked",\n            "reason": "blocked",\n            "exitCode": 1,\n            "summary": "%s is held by unfinished migration. Resume the migration first." % ident,\n            "closedIds": [],\n            "blockedBy": [ident],\n        }\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_a_root_named_by_its_short_id_is_held_as_by_its_full_one",
@@ -5226,7 +6258,9 @@ MUTATIONS = [
     (
         "a pinned root escapes the check before its close",
         "dotdiw",
+        "            # the open ones may leave out some that do, a pinned one in bd's.\n"
         '            listed = invoke_tracker("operation.list-items", dict(common, scope="all"))\n',
+        "            # the open ones may leave out some that do, a pinned one in bd's.\n"
         '            listed = invoke_tracker("operation.list-items", dict(common, scope="open"))\n',
         [
             "test_dotdiw.py",
@@ -5290,8 +6324,12 @@ MUTATIONS = [
     (
         "a pass-through that reads no command is refused every command",
         "dotdiw",
-        '        if "read" in extras:\n            return through_the_pass_through(common, argv, etags, terminal)\n',
-        "        if True:\n            return through_the_pass_through(common, argv, etags, terminal)\n",
+        '        if "read" in extras:\n            return through_the_pass_through(\n'
+        '                common, argv, etags, terminal, scoped_ready="ready-under" in extras\n'
+        "            )\n",
+        "        if True:\n            return through_the_pass_through(\n"
+        '                common, argv, etags, terminal, scoped_ready="ready-under" in extras\n'
+        "            )\n",
         ["test_dotdiw.py", "WhatAModuleGetsWrong.test_a_forward_extra_is_held_to_the_same_rule"],
     ),
     (
@@ -5332,6 +6370,16 @@ MUTATIONS = [
         ],
     ),
     (
+        "beads reports unresolved aggregate membership as open work",
+        "dotdiw",
+        '        disputed = {w for w in waiting if (now.get(w) or {}).get("unverifiedMembership")}\n',
+        "        disputed = set()\n",
+        [
+            "test_dotdiw.py",
+            "TheBeadsAdapter.test_the_item_named_gone_after_its_close_still_holds_the_run",
+        ],
+    ),
+    (
         "an answer of bd's that is no list is read as a listing of nothing",
         "dotdiw",
         '    if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("id") for r in rows):\n',
@@ -5360,13 +6408,13 @@ MUTATIONS = [
         ["test_dotdiw.py", "TheBeadsAdapter.test_a_listing_that_is_no_list_of_rows_is_no_listing"],
     ),
     (
-        "a typed close runs on a listing that leaves out the item named",
+        "a typed close uses an inventory that still omits the target after reconciliation",
         "dotdiw",
         "    if ident not in every:\n        return failed_as(\n            CloseItemResponse,",
         "    if False:\n        return failed_as(\n            CloseItemResponse,",
         [
             "test_dotdiw.py",
-            "TheBeadsAdapter.test_a_listing_that_leaves_out_the_item_named_closes_nothing",
+            "TheBeadsAdapter.test_a_close_resolves_a_listing_omission_or_refuses_it",
         ],
     ),
     (
@@ -5494,8 +6542,8 @@ MUTATIONS = [
     (
         "a ready set that cannot be read is given as empty",
         "dotdiw",
-        "    rows = beads_rows(out)\n    if rows is None:\n        return failed_as(ReadyItemsResponse,",
-        "    rows = beads_rows(out) or []\n    if rows is None:\n        return failed_as(ReadyItemsResponse,",
+        "        rows = beads_rows(out)\n        if rows is None:\n            return {}, failed_as(ReadyItemsResponse,",
+        "        rows = beads_rows(out) or []\n        if rows is None:\n            return {}, failed_as(ReadyItemsResponse,",
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_what_is_no_listing_is_no_empty_one_for_children_or_the_ready",
@@ -5681,8 +6729,8 @@ MUTATIONS = [
     (
         "a step's run is read from the item shown in its gone root's place",
         "dotdiw",
-        '        shown = shown_by_its_id(\n            its_run, invoke_tracker("operation.show-item", dict(where, id=its_run))\n        )\n',
-        '        shown = invoke_tracker("operation.show-item", dict(where, id=its_run))\n',
+        "            shown = shown_by_its_id(its_run, shown)\n",
+        "            pass\n",
         [
             "test_dotdiw.py",
             "AnIdTheTrackerGaveIsReadWhole.test_a_step_whose_root_is_gone_reads_no_run",
@@ -5711,8 +6759,8 @@ MUTATIONS = [
     (
         "a move copies the item shown in a listed one's place",
         "dotdiw",
-        '                    shown = shown_by_its_id(\n                        item["id"],\n                        invoke_tracker(\n                            "operation.show-item", {"root": root, "tracker": src, "id": item["id"]}\n                        ),\n                    )\n',
-        '                    shown = invoke_tracker("operation.show-item", {"root": root, "tracker": src, "id": item["id"]})\n',
+        '                shown = shown_by_its_id(\n                    item["id"],\n                    invoke_tracker("operation.show-item", source_read),\n                )\n',
+        '                shown = invoke_tracker("operation.show-item", source_read)\n',
         [
             "test_dotdiw.py",
             "AnIdTheTrackerGaveIsReadWhole.test_a_move_copies_no_other_item_under_a_listed_id",
@@ -5781,7 +6829,7 @@ MUTATIONS = [
     (
         "a listing under beads that leaves out a step of a run is every item",
         "dotdiw",
-        "        left_out = beads_left_out(rows, root)\n",
+        "        left_out = beads_left_out(rows, root, reconcile=reconcile)\n",
         "        left_out = None\n",
         [
             "test_dotdiw.py",
@@ -5791,8 +6839,8 @@ MUTATIONS = [
     (
         "a pour under beads gives its steps no run label",
         "dotdiw",
-        '        argv += ["--metadata=" + json.dumps({BEADS_KEY: poured}, ensure_ascii=False)]\n        argv += ["--labels=" + BEADS_RUN_LABEL]\n',
-        '        argv += ["--metadata=" + json.dumps({BEADS_KEY: poured}, ensure_ascii=False)]\n',
+        '                    "labels": [BEADS_RUN_LABEL] if parent else [],',
+        '                    "labels": [],',
         [
             "test_dotdiw.py",
             "TheClaimCommand.test_under_beads_no_command_takes_the_run_label_off_a_step",
@@ -5912,7 +6960,7 @@ MUTATIONS = [
     (
         "a step of a run is found by its label alone",
         "dotdiw",
-        '            BEADS_RUN_LABEL in (row.get("labels") or [])\n            or isinstance((beads_own(row) or {}).get("run"), str)\n            or ident in runs\n            or any(ident.startswith(n + ".") for n in runs)\n',
+        '            BEADS_RUN_LABEL in (row.get("labels") or [])\n            or any(field in role for field in ("run", "runIdentity", "within", "withinIdentity"))\n            or ident in runs\n            or any(ident.startswith(n + ".") for n in runs)\n',
         '            BEADS_RUN_LABEL in (row.get("labels") or [])\n            or ident in runs\n',
         [
             "test_dotdiw.py",
@@ -5942,8 +6990,8 @@ MUTATIONS = [
     (
         "a label remove of the run label runs",
         "dotdiw",
-        ' or args[0] in ("update", "q", "label", "dep")\n',
-        ' or args[0] in ("update", "q", "dep")\n',
+        ' or args[0] in ("update", "q", "label", "dep", "link", "reopen")\n',
+        ' or args[0] in ("update", "q", "dep", "link")\n',
         [
             "test_dotdiw.py",
             "TheClaimCommand.test_under_beads_no_command_takes_the_run_label_off_a_step",
@@ -5972,7 +7020,7 @@ MUTATIONS = [
     (
         "a step of a run is found by its label or its id alone",
         "dotdiw",
-        '            or isinstance((beads_own(row) or {}).get("run"), str)\n            or ident in runs\n',
+        '            or any(field in role for field in ("run", "runIdentity", "within", "withinIdentity"))\n            or ident in runs\n',
         "            or ident in runs\n",
         [
             "test_dotdiw.py",
@@ -6076,8 +7124,8 @@ MUTATIONS = [
     (
         "a claim the tracker declines is reported as its failure",
         "dotdiw",
-        '            if recorded.get("reason") in ("item-not-found", "unsupported")\n',
-        '            if recorded.get("reason") in ("item-not-found",)\n',
+        '            if recorded.get("reason") in ("item-not-found", "unsupported", "step-closed")\n',
+        '            if recorded.get("reason") in ("item-not-found", "step-closed")\n',
         ["test_promise.py", "AStepsRun.test_a_tracker_that_records_no_values_says_so"],
     ),
     (
@@ -6173,8 +7221,8 @@ MUTATIONS = [
     (
         "a write answered in records compares nothing",
         "dotdiw",
-        "                return refusal(operation, [compared])\n        holds: list[str] = []\n        refused, closing = held_at_the_command_line(\n",
-        "                pass\n        holds: list[str] = []\n        refused, closing = held_at_the_command_line(\n",
+        "                return refusal(operation, [compared])\n        if captured is not None:\n",
+        "                pass\n        if captured is not None:\n",
         [
             "test_dotdiw.py",
             "TheLocalAdapterHeldToWhatWasRead.test_a_write_on_a_stale_read_writes_nothing",
@@ -6183,8 +7231,8 @@ MUTATIONS = [
     (
         "a write checked under the pass-through compares nothing",
         "dotdiw",
-        "                return refusal(operation, [compared])\n        every: dict[str, TrackerItem] | None = None\n",
-        "                pass\n        every: dict[str, TrackerItem] | None = None\n",
+        '                return refusal(operation, [compared])\n        admitting = named == "assign"',
+        '                pass\n        admitting = named == "assign"',
         [
             "test_dotdiw.py",
             "TheBeadsAdapterHeldToWhatWasRead.test_a_write_on_a_stale_read_writes_nothing",
@@ -6393,7 +7441,7 @@ MUTATIONS = [
     (
         "a pour makes its steps unheld",
         "dotdiw",
-        '    with held_for_writing(root, request.get("tracker")) as held:\n',
+        '    with (\n        contextlib.nullcontext(True)\n        if checkpoint\n        else held_for_writing(root, request.get("tracker"))\n    ) as held:\n',
         "    with contextlib.nullcontext(True) as held:\n",
         [
             "test_jira.py",
@@ -6463,7 +7511,7 @@ MUTATIONS = [
     (
         "a stopped move's step closes",
         "dotdiw",
-        "    stopped = stopped_here(common) if closing_words else MigrationHolds()\n",
+        "    stopped = stopped_here(common) if closing_words or admitting else MigrationHolds()\n",
         "    stopped = MigrationHolds()\n",
         [
             "test_jira.py",
@@ -6473,7 +7521,7 @@ MUTATIONS = [
     (
         "a stopped move's step closes through the pass-through",
         "dotdiw",
-        "    stopped = stopped_here(common) if closing_words else MigrationHolds()\n",
+        "    stopped = stopped_here(common) if closing_words or admitting else MigrationHolds()\n",
         "    stopped = stopped_here(common) if every is None and closing_words else MigrationHolds()\n",
         [
             "test_dotdiw.py",
@@ -6493,11 +7541,11 @@ MUTATIONS = [
     (
         "ready gives a stopped move's steps",
         "dotdiw",
-        "        if stopped:\n            check_identity = stopped.needs_identity()",
-        "        if False:\n            check_identity = stopped.needs_identity()",
+        '        if answer["status"] == "completed" and (stopped or parent):\n',
+        '        if answer["status"] == "completed" and parent:\n',
         [
             "test_jira.py",
-            "AStoppedMoveHoldsWhatItMade.test_a_step_it_made_stays_unclosed_until_a_run_finishes_it",
+            "AStoppedMoveHoldsWhatItMade.test_a_record_naming_no_pair_holds_what_its_stopped_run_made_before_any_run",
         ],
     ),
     (
@@ -6573,8 +7621,11 @@ MUTATIONS = [
     (
         "a move reads no item it made unread from its source",
         "dotdiw",
-        "                    check_identity\n                    or key not in settled\n                    or deleted\n                    or discover_owner",
-        "                    check_identity\n                    or key not in ids\n                    or deleted\n                    or discover_owner",
+        '                wholes[item["id"]] = shown["item"]\n'
+        '                item = listed_ids[key] = shown["item"]\n',
+        "                if key not in ids or key in settled:\n"
+        '                    wholes[item["id"]] = shown["item"]\n'
+        '                    item = listed_ids[key] = shown["item"]\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_unfinished_item_is_taken_as_jira_shows_it_while_its_search_lags",
@@ -6723,7 +7774,7 @@ MUTATIONS = [
     (
         "a pass-through's ready is refused whole while a move stands",
         "dotdiw",
-        "            if stopped and read_in_records(argv):\n",
+        '            if stopped and named == "ready" and read_in_records(argv):\n',
         "            if False:\n",
         [
             "test_dotdiw.py",
@@ -6863,8 +7914,8 @@ MUTATIONS = [
     (
         "jira updates an issue of another project",
         "trackers/jira.py",
-        '        issue = fetch_here(key, project)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        target = IssueTarget.from_issue(issue, project)\n        key = target.key\n        if request.get("reconfirmDeletedIds"):',
-        '        issue = fetch(key)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        target = IssueTarget.from_issue(issue, project)\n        key = target.key\n        if request.get("reconfirmDeletedIds"):',
+        '        issue = fetch_here(key, project)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        target = IssueTarget.from_issue(issue, project)\n        key = target.key\n',
+        '        issue = fetch(key)\n        if issue is None:\n            return {\n                "status": "failed",\n                "reason": "item-not-found",\n                "exitCode": 1,\n                "summary": "%s names no issue here." % key,\n            }\n        project = issue["fields"]["project"]["key"]\n        target = IssueTarget.from_issue(issue, project)\n        key = target.key\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_checkout_on_another_project_reaches_no_issue_of_this_one",
@@ -6913,8 +7964,8 @@ MUTATIONS = [
     (
         "a move from another store reuses what it read",
         "dotdiw",
-        '            elsewhere = held_to("from", source_store)\n',
-        "            elsewhere = None\n",
+        '            if elsewhere := held_to("from", source_store):\n',
+        '            if False and (elsewhere := held_to("from", source_store)):\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_stopped_move_from_one_site_finishes_from_it_alone",
@@ -7093,7 +8144,8 @@ MUTATIONS = [
     (
         "a move settles nothing before its closes",
         "dotdiw",
-        '            done = [i["id"] for i in unsettled if i.get("status") != "closed" or i["id"] in relink]\n',
+        '            done = [\n                i["id"]\n                for i in unsettled\n                if i["id"] not in starting_after_closes\n'
+        '                and (i.get("status") != "closed" or i["id"] in relink)\n            ]\n',
         "            done: list[str] = []\n",
         [
             "test_jira.py",
@@ -7113,8 +8165,8 @@ MUTATIONS = [
     (
         "a move holds what it is told the source deleted",
         "dotdiw",
-        "            settled.extend(missing)\n",
-        "            pass\n",
+        "                for absent_source in missing:\n                    mark_settled(absent_source)\n",
+        "                pass\n",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_item_the_source_holds_no_more_stays_held_until_said",
@@ -7153,8 +8205,10 @@ MUTATIONS = [
     (
         "a move reads not whole what it makes again",
         "dotdiw",
-        "                    check_identity\n                    or key not in settled\n                    or deleted\n                    or discover_owner",
-        "                    check_identity\n                    or key not in settled\n                    or discover_owner",
+        '                source_read: Request = {"root": root, "tracker": src, "id": item["id"]}\n',
+        "                if ids.get(key) in deleted and key in settled:\n"
+        "                    continue\n"
+        '                source_read: Request = {"root": root, "tracker": src, "id": item["id"]}\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_finished_issue_said_deleted_is_made_again",
@@ -7323,7 +8377,7 @@ MUTATIONS = [
     (
         "a move takes an item as its listing has it",
         "dotdiw",
-        '                    item = listed_ids[key] = shown["item"]\n',
+        '                item = listed_ids[key] = shown["item"]\n',
         "",
         [
             "test_jira.py",
@@ -7554,7 +8608,7 @@ MUTATIONS = [
     (
         "local's close closes in its wake what a move holds",
         "dotdiw",
-        '            if item["id"] in keep or item["id"] in closed:\n',
+        '            if (\n                item["id"] in keep\n                or "allocation-identity:" + str(item["allocation_id"]) in keep\n                or item["id"] in closed\n            ):\n',
         '            if item["id"] in closed:\n',
         [
             "test_jira.py",
@@ -7584,7 +8638,7 @@ MUTATIONS = [
     (
         "a close is told of nothing to keep open",
         "dotdiw",
-        "                            keepOpen=holds or None,\n",
+        "                            keepOpen=keep_open or None,\n",
         "                            keepOpen=None,\n",
         [
             "test_jira.py",
@@ -7602,10 +8656,10 @@ MUTATIONS = [
         ],
     ),
     (
-        "jira's close closes in its wake what a move holds",
+        "jira lets a member close while its owner has a migration hold",
         "trackers/jira.py",
-        '                issue["id"] in keep\n                or root["id"] in keep\n                or "allocation:" + str(allocation_token(issue)) in keep\n                or root["id"] in closed\n',
-        '                root["id"] in closed\n',
+        "        if held := migration_blocker(at, evidence=True):\n            return held\n",
+        "",
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_root_held_to_wait_on_an_issue_made_again_stays_open_in_the_wake_of_its_run",
@@ -7634,8 +8688,8 @@ MUTATIONS = [
     (
         "the pass-through's guard says nothing of what a move holds",
         "dotdiw",
-        "            common, closing_words, edges, every, writes, holds\n",
-        "            common, closing_words, edges, every, writes\n",
+        "            writes,\n            holds,\n            admitting=admitting,\n",
+        "            writes,\n            admitting=admitting,\n",
         [
             "test_dotdiw.py",
             "TheTrackerCommands.test_under_beads_a_root_a_stopped_move_holds_stays_open_when_its_last_step_closes",
@@ -7647,8 +8701,8 @@ MUTATIONS = [
         '        list(request.get("keepOpen") or []),\n        closes_held(pours_held(now, lambda g: beads_show',
         "        [],\n        closes_held(pours_held(now, lambda g: beads_show",
         [
-            "test_tracker.py",
-            "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter",
+            "test_dotdiw.py",
+            "TheBeadsAdapter.test_the_close_fallback_preserves_a_root_marked_keep_open",
         ],
     ),
     (
@@ -7784,8 +8838,8 @@ MUTATIONS = [
     (
         "a move keeps as to be linked again what it has linked again",
         "dotdiw",
-        '            done = [i["id"] for i in unsettled if i.get("status") != "closed" or i["id"] in relink]\n',
-        '            done = [i["id"] for i in unsettled if i.get("status") != "closed"]\n',
+        '                and (i.get("status") != "closed" or i["id"] in relink)\n',
+        '                and i.get("status") != "closed"\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_an_issue_closed_in_jira_stays_closed_when_its_need_is_made_again",
@@ -7837,8 +8891,8 @@ MUTATIONS = [
         "        for n in removed:\n            graph.extend",
         "        for n in []:\n            graph.extend",
         [
-            "test_tracker.py",
-            "EveryAdapterPresent.test_the_scenario_passes_on_every_adapter",
+            "test_dotdiw.py",
+            "TheBeadsAdapter.test_the_fallback_batch_removes_only_the_requested_prerequisite",
         ],
     ),
     (
@@ -7984,15 +9038,15 @@ MUTATIONS = [
     (
         "bd's list --ready lists what a move holds",
         "dotdiw",
-        '            or named == "list"\n',
-        "            or False\n",
+        '            named == "list" and ((reading or {}).get("options") or {}).get("ready") is True\n',
+        "            False\n",
         [
             "test_dotdiw.py",
             "TheTrackerCommands.test_under_beads_what_a_stopped_move_holds_is_neither_listed_ready_nor_claimed",
         ],
     ),
     (
-        "bd's close claims the next ready while a move stands",
+        "bd's close suggests the next issue while a move stands",
         "dotdiw",
         "        if takes_the_next:\n            stopped = stopped_here(common)\n",
         "        if False:\n            stopped = stopped_here(common)\n",
@@ -8191,8 +9245,8 @@ MUTATIONS = [
     (
         "local checks a parent as though no need were taken off",
         "dotdiw",
-        "parent in local_waiting(conn, ident, drop)):",
-        "parent in local_waiting(conn, ident)):",
+        "parent in local_waiting(conn, ident, drop) or inherited_cycle",
+        "parent in local_waiting(conn, ident) or inherited_cycle",
         [
             "test_dotdiw.py",
             "TheLocalAdapter.test_a_need_taken_off_as_the_item_is_put_under_what_it_needed_is_no_cycle",
@@ -8209,20 +9263,24 @@ MUTATIONS = [
         ],
     ),
     (
-        "beads writes the parent before it takes needs off",
+        "beads keeps the prerequisite while moving under it",
         "dotdiw",
-        '                graph.append(["dep", "add", ident, changes["--parent"], "parent-child"])',
-        '                graph.insert(0, ["dep", "add", ident, changes["--parent"], "parent-child"])',
+        '                work_plan["dropNeeds"] = dropped\n',
+        '                work_plan["dropNeeds"] = []\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_a_need_taken_off_as_the_item_is_put_under_what_it_needed_is_no_cycle",
         ],
     ),
     (
-        "beads keeps needs off an update bd refused",
+        "Beads removes a prerequisite before the checked update commits",
         "dotdiw",
-        "        code, out, err = beads_batch(graph, root)",
-        '        beads_batch([row for row in graph if row[:2] == ["dep", "remove"]], root)\n        code, out, err = beads_batch(graph, root)',
+        "        witness = native_receipt if native_receipt is not None else {}\n"
+        "        answer = beads_managed_work(\n",
+        "        witness = native_receipt if native_receipt is not None else {}\n"
+        "        for need in removed:\n"
+        '            beads_quiet(["dep", "remove", ident, need], root)\n'
+        "        answer = beads_managed_work(\n",
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_an_update_refused_keeps_the_needs_it_was_to_take_off",
@@ -8441,8 +9499,8 @@ MUTATIONS = [
     (
         "jira checks no parent for a cycle",
         "trackers/jira.py",
-        '            if above["key"] == key or reaches(',
-        "            if False and reaches(",
+        '            if (\n                above["key"] == key\n                or reaches(',
+        '            if False and (\n                above["key"] == key\n                or reaches(',
         [
             "test_jira.py",
             "TheHostedAdapter.test_a_parent_that_waits_on_the_issue_is_refused_unless_the_need_it_waits_through_comes_off",
@@ -8795,17 +9853,17 @@ MUTATIONS = [
         '            if way is not None:\n                if "summary" in fields:\n                    call("PUT", of(key), {"fields": {"summary":fields["summary"]}})\n                transition:',
         [
             "test_jira.py",
-            "TheHostedAdapter.test_an_update_whose_transition_jira_refuses_writes_none_of_the_rest",
+            "TheHostedAdapter.test_a_refused_transition_preserves_edits_unneeded_for_admission",
         ],
     ),
     (
-        "jira takes needs off before the transition it may be refused",
+        "jira removes unrelated prerequisites before a refused transition",
         "trackers/jira.py",
         "            if way is not None:\n                transition:",
         '            for link in now.get("issuelinks") or []:\n                other = str((link.get("inwardIssue") or {}).get("key") or "").upper()\n                if (link.get("type") or {}).get("name") == "Blocks" and other in drop:\n                    call("DELETE", "/rest/api/3/issueLink/%s" % link["id"])\n            if way is not None:\n                transition:',
         [
             "test_jira.py",
-            "TheHostedAdapter.test_an_update_whose_transition_jira_refuses_writes_none_of_the_rest",
+            "TheHostedAdapter.test_a_refused_transition_preserves_edits_unneeded_for_admission",
         ],
     ),
     (
@@ -8923,10 +9981,213 @@ MUTATIONS = [
         ],
     ),
     (
+        "beads recovers sparse nested allocations by position",
+        "dotdiw",
+        '    keyed = poured.get("stepIdsByKey")\n',
+        "    keyed = None\n",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_partial_nested_pour_preserves_each_surviving_step_key",
+        ],
+    ),
+    (
+        "beads resumes claim values without checking the original allocation",
+        "dotdiw",
+        '            if operation in (\n                "create",\n                "migration-link",\n                "edit",\n                "start",\n                "close",\n                "values",\n            ) and any(\n                beads_row_identity(rows.get(key, {})) != identity\n                for key, identity in endpoints.items()\n            ):\n',
+        '            if operation in (\n                "create",\n                "migration-link",\n                "edit",\n                "start",\n                "close",\n            ) and any(\n                beads_row_identity(rows.get(key, {})) != identity\n                for key, identity in endpoints.items()\n            ):\n',
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_resumed_migration_never_edits_the_replacement_allocation",
+        ],
+    ),
+    (
+        "a missing formula consumes the procedure correlation ID",
+        "dotdiw",
+        "        stamp = POUR_SUBMISSION.set(submission)\n",
+        '        if checkpoint and not found:\n            save_submission(checkpoint, {"ident": ident, "resolution": r, "calls": calls, "plan": plan})\n        stamp = POUR_SUBMISSION.set(submission)\n',
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_a_missing_formula_does_not_reserve_its_correlation_id",
+        ],
+    ),
+    (
+        "an invalid dependency consumes the procedure correlation ID",
+        "dotdiw",
+        "        stamp = POUR_SUBMISSION.set(submission)\n",
+        "        if submission and not needs_picks:\n            save_submission(*submission)\n        stamp = POUR_SUBMISSION.set(submission)\n",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_a_missing_formula_does_not_reserve_its_correlation_id",
+        ],
+    ),
+    (
+        "legacy beads migration writes its mapped target without an original receipt",
+        "dotdiw",
+        "                                or ident in copies_to_write\n                                or ident in reparenting\n",
+        "",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_legacy_migration_map_cannot_authorize_writes_on_its_replacement",
+        ],
+    ),
+    (
+        "beads partial pour loses the rejected guard when its next read fails",
+        "dotdiw",
+        '        rejected.update(answer.get("invalidAllocations", []))\n',
+        "",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_pour_retry_reports_surviving_allocations_without_unsafe_guard_instructions",
+        ],
+    ),
+    (
+        "beads throws away pending pour receipts when the writer disappears",
+        "dotdiw",
+        "    binary = beads_pick_companion() if installed else None\n",
+        '    binary = beads_pick_companion() if installed else None\n    if binary is None:\n        return failed_as(PourStepsResponse, "adapter-failed", "Nothing was poured.")\n',
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_readonly_retry_preserves_the_partial_pour_receipt",
+        ],
+    ),
+    (
+        "beads opens a restored pour journal in its former home",
+        "dotdiw",
+        '                    with open(os.path.join(store, filename), encoding="utf-8") as recorded:\n',
+        '                    with open(attempt if attempt and os.path.isabs(attempt) else os.path.join(store, filename), encoding="utf-8") as recorded:\n',
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_correlated_procedure_replays_from_a_restored_home",
+        ],
+    ),
+    (
+        "beads drops a partial pour when its executable is unavailable",
+        "dotdiw",
+        "    installed = bool(beads_find())\n",
+        "    installed = bool(beads_find())\n    if not installed:\n        return failed_as(PourStepsResponse, *BEADS_NOT_INSTALLED)\n",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_readonly_retry_preserves_the_partial_pour_receipt",
+        ],
+    ),
+    (
+        "jira start reports the choice before checking its upstream pick",
+        "trackers/jira.py",
+        '            check_branches\n            and item.get("whenChoice")\n            and (\n                upstream := unsupported_pick_need(\n',
+        '            False\n            and item.get("whenChoice")\n            and (\n                upstream := unsupported_pick_need(\n',
+        [
+            "test_jira.py",
+            "JiraPickV5Refusal.test_release_choice_and_its_branch_inherit_an_assessments_pick_hold",
+        ],
+    ),
+    (
+        "formula pour suppresses the verified partial receipt when its root is missing",
+        "dotdiw",
+        '    if request.get("json") and (allocations or called):\n',
+        '    if request.get("json") and root:\n',
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_pour_retry_reports_surviving_allocations_without_unsafe_guard_instructions",
+        ],
+    ),
+    (
+        "beads migration links a replacement allocation",
+        "dotdiw",
+        '            if operation in (\n                "create",\n                "migration-link",\n                "edit",\n                "start",\n                "close",\n                "values",\n            ) and any(\n                beads_row_identity(rows.get(key, {})) != identity\n                for key, identity in endpoints.items()\n            ):\n',
+        "            if False:\n",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_migration_links_only_the_original_allocated_prerequisite",
+        ],
+    ),
+    (
+        "beads migration retries without its recovery writer",
+        "dotdiw",
+        '        if (\n            pending_allocations\n            or record.get("allocationRecovery")\n'
+        '            or dst == "beads"\n            and allocation_identities\n'
+        "        ) and not recoverable_allocations:\n",
+        "        if False:\n",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_migration_recovers_a_top_level_allocation_without_a_made_id",
+        ],
+    ),
+    (
+        "later attachments fill the original template slots",
+        "dotdiw",
+        '        if kid.get("step") and kid["id"] in evidence_sources:',
+        '        if kid.get("step"):',
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_later_steps_cannot_fill_published_template_slots",
+        ],
+    ),
+    (
+        "beads uses live step labels as published evidence bindings",
+        "dotdiw",
+        "                            roles[member].get(field) != original.get(field)\n"
+        '                            for field in ("step", "within", "calls")',
+        "                            False for field in ()",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_published_step_roles_keep_verification_bound",
+        ],
+    ),
+    (
+        "beads repeats a correlated procedure without its original allocation token",
+        "dotdiw",
+        '                    **(\n                        {"correlationId": request["correlationId"]}\n                        if request.get("correlationId")\n                        else {}\n                    ),\n',
+        "",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_correlated_procedure_recovers_after_the_first_member_reply_is_lost",
+        ],
+    ),
+    (
+        "beads resolves originally allocated migration copies by their old keys",
+        "dotdiw",
+        '                if dst == "beads" and token:\n                    return written(\n                        "operation.show-item",\n                        {"id": allocation_sources.get(source, source), "allocationToken": token},\n                    )\n',
+        "",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_migration_recovers_a_renamed_copy_before_accepting_deletion",
+        ],
+    ),
+    (
+        "beads treats unreadable pour references as verified",
+        "dotdiw",
+        "                rejected.update(previous_rejections)\n",
+        "                rejected.update(previous_rejections)\n                verified.update(expected)\n",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_pour_retry_reports_surviving_allocations_without_unsafe_guard_instructions",
+        ],
+    ),
+    (
+        "beads reserves a procedure before its tracker accepts the plan",
+        "dotdiw",
+        "        stamp = POUR_SUBMISSION.set(submission)\n",
+        "        if submission:\n            save_submission(*submission)\n        stamp = POUR_SUBMISSION.set(submission)\n",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_a_predispatch_refusal_does_not_freeze_a_correlated_procedure",
+        ],
+    ),
+    (
+        "beads certifies a resumed create under an unexpected parent",
+        "dotdiw",
+        "            or beads_native_parents(actual) != ({parent} if parent else set())\n",
+        "",
+        [
+            "test_dotdiw.py",
+            "BeadsNativePickSettlement.test_recovered_creation_requires_the_expected_empty_parent_set",
+        ],
+    ),
+    (
         "beads omits the allocated id when its revision read fails",
         "dotdiw",
-        '            % (item["id"], revision_error["summary"]),\n            "item": item,\n            "madeId": item["id"],\n',
-        '            % (item["id"], revision_error["summary"]),\n            "item": item,\n',
+        '    if revision_error:\n        return attach_native_receipt(\n            {\n                "status": "failed",\n                "reason": "adapter-failed",\n                "exitCode": 1,\n                "summary": "Created %s, but its revision context could not be read: %s"\n                % (item["id"], revision_error["summary"]),\n                "item": item,\n                "madeId": item["id"],\n            }\n        )\n',
+        '    if revision_error:\n        return {\n            "status": "failed",\n            "reason": "adapter-failed",\n            "exitCode": 1,\n            "summary": "Created %s, but its revision context could not be read: %s"\n            % (item["id"], revision_error["summary"]),\n            "item": item,\n        }\n',
         [
             "test_dotdiw.py",
             "TheBeadsAdapter.test_a_migration_resumes_the_item_created_before_its_revision_read_failed",
@@ -8985,7 +10246,7 @@ MUTATIONS = [
     (
         "jira loses the recorded branch of an unreadable native child",
         "trackers/jira.py",
-        "        return choice_inactive(role, records)\n\n\ndef parent_receipts(",
+        "        return choice_inactive(role, records, bases=bases)\n\n\ndef parent_receipts(",
         "        return False\n\n\ndef parent_receipts(",
         [
             "test_jira.py",
@@ -8995,8 +10256,8 @@ MUTATIONS = [
     (
         "jira cancels an acknowledged move when its separate edit fails",
         "trackers/jira.py",
-        'if "parent" in fields and 400 <= e.status < 500:',
-        "if 400 <= e.status < 500:",
+        "if parent_uncertain and 400 <= error.status < 500:",
+        "if 400 <= error.status < 500:",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_a_rejected_assignee_edit_keeps_the_acknowledged_transition_move",
@@ -9035,8 +10296,8 @@ MUTATIONS = [
     (
         "learn advertises new choice pours on Beads",
         "dotdiw",
-        "new choice runs. Beads reports choices=false and refuses a choice anywhere",
-        "new choice runs. Beads reports choices=true and accepts a choice anywhere",
+        "new choice runs without picks. Beads reports choices=false and refuses a",
+        "new choice runs without picks. Beads reports choices=true and accepts a",
         (
             "test_dotdiw.py",
             "FormulaChoices.test_learn_identifies_the_adapters_for_new_and_historical_choice_runs",
@@ -9183,13 +10444,13 @@ MUTATIONS = [
         ),
     ),
     (
-        "jira omits the relationship from an exact project listing",
+        "jira omits the native parent from an exact issue read",
         "trackers/jira.py",
         "self.publish_identities([reading])",
         "self.publish_identities(list(reading.direct_holders))",
         (
             "test_jira.py",
-            "JiraFormulaChoices.test_project_and_run_listings_remember_the_exact_members_new_parent",
+            "JiraFormulaChoices.test_an_exact_issue_read_records_the_parent_needed_by_a_later_close",
         ),
     ),
     (
@@ -9199,7 +10460,7 @@ MUTATIONS = [
         "issue = listed_issue(\n                    native or key,\n                    None if native else project,\n                    visible_only=True,\n                )\n            if issue is None:",
         (
             "test_jira.py",
-            "JiraFormulaChoices.test_project_and_run_listings_remember_the_exact_members_new_parent",
+            "JiraFormulaChoices.test_scoped_member_discovery_keeps_the_exact_native_parent_observation",
         ),
     ),
     (
@@ -9242,8 +10503,8 @@ MUTATIONS = [
     (
         "jira writes claim parts to the former key",
         "trackers/jira.py",
-        "keep_values(target, values, properties)",
-        "keep_values(IssueTarget(target.key, key, project), values, properties)",
+        "keep_values(target, values, properties, authorize=authorize)",
+        "keep_values(IssueTarget(target.key, key, project), values, properties, authorize=authorize)",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_claim_values_survive_a_step_key_reassignment_during_the_write",
@@ -9252,8 +10513,8 @@ MUTATIONS = [
     (
         "jira reads claim results from a key that can change owners",
         "trackers/jira.py",
-        'issue = target.read()\n        repaired = reopen_choice_roots(request.get("root"), project, issue, repair_only=not changed)',
-        'issue = held(key)\n        repaired = reopen_choice_roots(request.get("root"), project, issue, repair_only=not changed)',
+        "acknowledged = True\n        issue = target.read()\n        if changed and not saved(issue):",
+        "acknowledged = True\n        issue = held(key)\n        if changed and not saved(issue):",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_claim_values_survive_a_step_key_reassignment_during_the_write",
@@ -9322,8 +10583,8 @@ MUTATIONS = [
     (
         "jira edits a reassigned field key",
         "trackers/jira.py",
-        'of(target.native_id),\n                        {\n                            "fields": fields,',
-        'of(key),\n                        {\n                            "fields": fields,',
+        'of(target.native_id),\n                        {\n                            "fields": edit,',
+        'of(key),\n                        {\n                            "fields": edit,',
         (
             "test_jira.py",
             "JiraFormulaChoices.test_update_writes_and_confirms_the_initial_native_issue_after_key_reuse",
@@ -9372,8 +10633,8 @@ MUTATIONS = [
     (
         "jira certifies a closed standalone task without confirming its children",
         "trackers/jira.py",
-        'if not owner and current["status"] == "closed":\n            inactive =',
-        'if not owner and current["status"] == "closed" and current.get("run"):\n            inactive =',
+        'if not owner and current["status"] == "closed" and not pick_scope:\n            inactive =',
+        'if not owner and current["status"] == "closed" and not pick_scope and current.get("run"):\n            inactive =',
         (
             "test_jira.py",
             "JiraFormulaChoices.test_repeat_standalone_close_still_requires_its_reopened_child",
@@ -9583,8 +10844,8 @@ MUTATIONS = [
     (
         "a run certifies a different root in its inventory",
         "dotdiw",
-        'if listed_root and (\n        listed_root["id"] != top["id"]\n        or (\n            top.get("choiceOwnerIdentity")\n            and listed_root.get("choiceOwnerIdentity") != top["choiceOwnerIdentity"]\n        )\n    ):',
-        "if False:",
+        '    if (\n        (owner_id and not listed_root)\n        or listed_root\n        and (\n            not allocation\n            and listed_root["id"] != top["id"]\n            or any(\n                top.get(field) and listed_root.get(field) != top[field]\n                for field in ("allocationIdentity", "choiceOwnerIdentity", "pickIdentity")\n            )\n        )\n    ):\n',
+        "    if False:\n",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_a_scoped_inventory_cannot_substitute_another_root",
@@ -9603,8 +10864,8 @@ MUTATIONS = [
     (
         "a run ETag can omit the member requested through the tracker door",
         "dotdiw",
-        'if member_id != top["id"] and not any(',
-        "if False and not any(",
+        '        member\n        and member.get("run")\n        and not any(\n',
+        '        False\n        and member\n        and member.get("run")\n        and not any(\n',
         (
             "test_jira.py",
             "JiraFormulaChoices.test_step_read_refuses_an_inventory_that_omits_its_requested_member",
@@ -9677,7 +10938,7 @@ MUTATIONS = [
         "if former:",
         (
             "test_jira.py",
-            "JiraFormulaChoices.test_known_legacy_member_with_another_run_id_holds_its_consumer",
+            "JiraFormulaChoices.test_legacy_guard_refuses_a_reassigned_owner_key",
         ),
     ),
     (
@@ -9803,8 +11064,8 @@ MUTATIONS = [
     (
         "jira closes the current occupant of a reused key",
         "trackers/jira.py",
-        'call("POST", of(target.native_id, "transitions"), {"transition": {"id": transition}})',
-        'call("POST", of(target.key, "transitions"), {"transition": {"id": transition}})',
+        'call("POST", of(target.native_id, "transitions"), body, expected_site=expected_site)',
+        'call("POST", of(target.key, "transitions"), body, expected_site=expected_site)',
         (
             "test_jira.py",
             "JiraFormulaChoices.test_close_transitions_and_confirms_the_immutable_issue_after_key_reuse",
@@ -10834,7 +12095,7 @@ MUTATIONS = [
     (
         "jira counts a hidden excluded child against the standalone destination",
         "trackers/jira.py",
-        "return choice_inactive(role, records)",
+        "return choice_inactive(role, records, bases=bases)",
         "return False",
         (
             "test_jira.py",
@@ -10888,7 +12149,7 @@ MUTATIONS = [
         "failed = failed or code\n                    break\n                else:",
         (
             "test_dotdiw.py",
-            "BeadsFormulaChoices.test_mixed_batch_continues_to_the_eligible_target_after_a_refusal",
+            "TheClaimCommand.test_the_cli_fallback_continues_after_a_native_close_refusal",
         ),
     ),
     (
@@ -10898,7 +12159,7 @@ MUTATIONS = [
         '                target = command[-1]\n                if target != batch[0][-1]:\n                    command = command[:-2] + ["--force"] + command[-2:]\n                holds = close_blockers',
         (
             "test_dotdiw.py",
-            "BeadsFormulaChoices.test_batch_close_preserves_the_native_gate_check_on_another_target",
+            "TheClaimCommand.test_the_cli_fallback_never_forces_a_later_batch_target",
         ),
     ),
     (
@@ -10934,8 +12195,10 @@ MUTATIONS = [
     (
         "jira ignores the owning choice of a standalone native child",
         "trackers/jira.py",
-        "return native_id == owner.issue_id and choice_inactive(dict(child, run=owner.key), records)",
-        "return False",
+        '        return owner_issue.get("id") == owner.issue_id and choice_inactive(\n'
+        "            dict(child, run=owner.key), records\n"
+        "        )\n",
+        "        return False\n",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_a_foreign_excluded_child_does_not_hold_a_standalone_parent",
@@ -10944,8 +12207,8 @@ MUTATIONS = [
     (
         "jira ready uses close admission for an independent prerequisite",
         "trackers/jira.py",
-        "closing_choice_blocker(i, every, calls=calls, check_edges=True, ready=True)",
-        "closing_choice_blocker(i, every, calls=calls, check_edges=True)",
+        "item, every, calls=calls, check_edges=True, ready=True, attachment=attachment",
+        "item, every, calls=calls, check_edges=True, attachment=attachment",
         (
             "test_jira.py",
             "JiraFormulaChoices.test_a_consumer_does_not_remove_an_independent_parent_from_ready",
@@ -10998,7 +12261,7 @@ MUTATIONS = [
         "    if ident in before:",
         (
             "test_dotdiw.py",
-            "BeadsFormulaChoices.test_repeating_close_on_an_ordinary_step_checks_its_native_signoff",
+            "TheBeadsAdapter.test_the_close_fallback_rechecks_signoffs_on_an_already_closed_step",
         ),
     ),
     (
@@ -11074,8 +12337,8 @@ MUTATIONS = [
     (
         "jira requires inactive native children under ordinary parents",
         "trackers/jira.py",
-        "and not excluded(c)",
-        'and not (every.get(key, {}).get("choice") and excluded(c))',
+        '        if c["id"] in out or excluded(c):',
+        '        if c["id"] in out or (every.get(key, {}).get("choice") and excluded(c)):',
         [
             "test_jira.py",
             "JiraFormulaChoices.test_a_foreign_inactive_child_does_not_hold_an_ordinary_run",
@@ -11124,8 +12387,8 @@ MUTATIONS = [
     (
         "jira closes a root in the wake past an open step no lookup reads",
         "trackers/jira.py",
-        '            if root["status"] == "closed" or blockers(\n                checkout,\n                project,\n                root["id"],\n                root,\n                issue,\n                True,\n                choice_run=bool(\n                    ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")\n                ),\n            ):\n',
-        '            if root["status"] == "closed" or any(fetch(blocked) is not None for blocked in blockers(\n                checkout,\n                project,\n                root["id"],\n                root,\n                issue,\n                True,\n                choice_run=bool(\n                    ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")\n                ),\n            )):\n',
+        '                if root["status"] == "closed" or blockers(\n                    checkout,\n                    project,\n                    root["id"],\n                    root,\n                    issue,\n                    True,\n                    choice_run=bool(\n                        ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")\n                    ),\n                ):\n',
+        '                if root["status"] == "closed" or any(fetch(blocked) is not None for blocked in blockers(\n                    checkout,\n                    project,\n                    root["id"],\n                    root,\n                    issue,\n                    True,\n                    choice_run=bool(\n                        ((issue.get("properties") or {}).get(PROPERTY) or {}).get("choicesInRun")\n                    ),\n                )):\n',
         [
             "test_jira.py",
             "AStoppedMoveHoldsWhatItMade.test_a_step_a_search_has_open_and_no_lookup_reads_keeps_its_root_open",
@@ -11313,13 +12576,13 @@ MUTATIONS = [
         ["test_dotdiw.py", "TheTrackerCommands.test_list_use_and_check_under_local"],
     ),
     (
-        "the close of a call's last item closes nothing up, under beads",
+        "the Beads close fallback drops an outstanding caller",
         "dotdiw",
         '        for up, must_be_root in zip(stands_under(item), (True, False, False), strict=True):\n            if up:\n                reached[str(up)] = reached.get(str(up), True) and must_be_root\n        for i, o in (standing or {}).items():\n            if o.get("calls") and ident in (o.get("needs") or []):\n                reached[i] = False\n',
         "        for up, must_be_root in zip(stands_under(item)[:2], (True, False), strict=True):\n            if up:\n                reached[str(up)] = reached.get(str(up), True) and must_be_root\n        for i, o in (standing or {}).items():\n            if False:\n                reached[i] = False\n",
         [
             "test_dotdiw.py",
-            "NestedPoursUnderBeads.test_three_levels_are_one_run_and_close_up_to_the_root",
+            "NestedPoursUnderBeads.test_fallback_close_reports_the_pending_nested_caller",
         ],
     ),
     (
@@ -11345,8 +12608,8 @@ MUTATIONS = [
     (
         "under beads a pour's guard is given no run",
         "dotdiw",
-        '            "--metadata=" + json.dumps({BEADS_KEY: {"kind": "guard", "run": root_id}}),\n',
-        '            "--metadata=" + json.dumps({BEADS_KEY: {"kind": "guard"}}),\n',
+        '        linked_guard = {**roles[guard], "run": root_id}',
+        "        linked_guard = roles[guard]",
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_whole_pour_closes_its_guard_and_shows_it_nowhere",
@@ -11355,8 +12618,8 @@ MUTATIONS = [
     (
         "under beads a whole pour leaves its guard open",
         "dotdiw",
-        '    code, out, err = beads_quiet(["close", guard, "--reason", "poured whole", "--json"], root)\n',
-        '    code, out, err = beads_quiet(["show", guard, "--json"], root)\n',
+        '            "release": guard if not pick_steps else None,\n',
+        '            "release": None,\n',
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_whole_pour_closes_its_guard_and_shows_it_nowhere",
@@ -11379,8 +12642,8 @@ MUTATIONS = [
     (
         "a call moves into a tracker that does not keep calls",
         "dotdiw",
-        '            ).get("nests"):\n                return {\n',
-        '            ).get("nests") and False:\n                return {\n',
+        '        if called and not target_info.get("nests"):\n',
+        "        if False:\n",
         ["test_jira.py", "ACallMoves.test_a_call_moves_into_no_tracker_that_does_not_keep_calls"],
     ),
     (
@@ -11397,7 +12660,7 @@ MUTATIONS = [
         "        if False:\n            out.append(g)\n",
         [
             "test_jira.py",
-            "APourUnderJiraCutShort.test_a_pour_stopped_after_any_write_leaves_nothing_able_to_complete",
+            "APourUnderJiraCutShort.test_a_root_marked_whole_holds_its_run_while_its_guard_stands_open",
         ],
     ),
     (
@@ -11451,7 +12714,7 @@ MUTATIONS = [
         "            if False:\n",
         [
             "test_dotdiw.py",
-            "NestedPoursUnderBeads.test_a_calling_step_whose_need_closes_last_closes",
+            "NestedPoursUnderBeads.test_fallback_close_reports_a_caller_when_its_last_prerequisite_finishes",
         ],
     ),
     (
@@ -11478,7 +12741,7 @@ MUTATIONS = [
         "    held: set[str] = set()\n",
         [
             "test_jira.py",
-            "APourUnderJiraCutShort.test_a_pour_stopped_after_any_write_leaves_nothing_able_to_complete",
+            "APourUnderJiraCutShort.test_a_root_marked_whole_holds_its_run_while_its_guard_stands_open",
         ],
     ),
     (
@@ -11528,7 +12791,7 @@ MUTATIONS = [
         '            and before[guard].get("kind") == "guard"\n',
         [
             "test_dotdiw.py",
-            "APourUnderBeadsCutShort.test_a_pour_stopped_after_any_write_leaves_nothing_able_to_complete",
+            "APourUnderBeadsCutShort.test_a_guard_deleted_outside_dotdiw_still_holds_its_pour",
         ],
     ),
     (
@@ -11662,8 +12925,8 @@ MUTATIONS = [
     (
         "a pour does not mark its root whole",
         "dotdiw",
-        '        "whole": True,\n        **({"choicesInRun": True} if has_choices else {}),',
-        '        "whole": False,\n        **({"choicesInRun": True} if has_choices else {}),',
+        '    publication = {root_id: {**roles[root_id], "whole": not pick_steps}}',
+        '    publication = {root_id: {**roles[root_id], "whole": False}}',
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_whole_pour_closes_its_guard_and_shows_it_nowhere",
@@ -11672,8 +12935,8 @@ MUTATIONS = [
     (
         "the mark of a root whole drops its means",
         "dotdiw",
-        '                {"metadata": {BEADS_KEY: root_own}},\n                list(request.get("verifyUsing") or []),',
-        '                {"metadata": {BEADS_KEY: root_own}},\n                [],',
+        '    publication = {root_id: {**roles[root_id], "whole": not pick_steps}}',
+        '    publication = {root_id: {**roles[root_id], "whole": not pick_steps, "verifyUsing": []}}',
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_whole_pour_closes_its_guard_and_shows_it_nowhere",
@@ -11716,8 +12979,8 @@ MUTATIONS = [
     (
         "a root the tracker no longer lists holds its pour",
         "dotdiw",
-        '        live = [r for r in roots if r in every and every[r].get("whole") is not True]\n        if not live and not (standing and roots):\n            continue\n        unread: str | None = None\n',
-        '        live = [r for r in roots if r not in every or every[r].get("whole") is not True]\n        if not live and not (standing and roots):\n            continue\n        unread: str | None = None\n',
+        '            if root_names_guard and root_role.get("whole") is not True and not released:\n',
+        '            if (root_names_guard or owner not in roles) and root_role.get("whole") is not True and not released:\n',
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_step_of_a_finished_run_reopened_after_housekeeping_closes",
@@ -11748,13 +13011,13 @@ MUTATIONS = [
         ],
     ),
     (
-        "a close through dotdiw holds no pour not known to be whole after it",
+        "a checked Beads close ignores an unfinished pour's guard hold",
         "dotdiw",
-        "    held = closes_held(pours)\n    shut, notes, standing = held_to_the_run(named, shut, before, now, reopen, keep, held)\n",
-        "    held: dict[str, str] = {}\n    shut, notes, standing = held_to_the_run(named, shut, before, now, reopen, keep, held)\n",
+        "                if guarded:\n                    return guarded\n",
+        "                if False:\n                    return guarded\n",
         [
             "test_dotdiw.py",
-            "APourUnderBeadsCutShort.test_a_root_bd_closes_once_its_guard_is_deleted_is_opened_again",
+            "APourUnderBeadsCutShort.test_a_deleted_guard_keeps_an_interrupted_step_and_root_open",
         ],
     ),
     (
@@ -11770,8 +13033,8 @@ MUTATIONS = [
     (
         "beads gives ready what a pour not known to be whole holds",
         "dotdiw",
-        '        and every.get(i["id"], i)["status"] == "open"\n        and i["id"] not in held',
-        '        and every.get(i["id"], i)["status"] == "open"',
+        '        and item["status"] == "open"\n        and key not in held',
+        '        and item["status"] == "open"',
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_edges_to_the_guard_taken_off_outside_dotdiw_give_nothing_ready",
@@ -11824,7 +13087,7 @@ MUTATIONS = [
         '                every[ident].get("status") == "closed" or True\n            ):\n                out.append(',
         [
             "test_dotdiw.py",
-            "APourUnderBeadsCutShort.test_a_pour_stopped_after_any_write_leaves_nothing_able_to_complete",
+            "APourUnderBeadsCutShort.test_the_cli_fallback_can_release_the_original_guard_of_a_whole_pour",
         ],
     ),
     (
@@ -11904,14 +13167,14 @@ MUTATIONS = [
         '        elif rooted["status"] == "completed" and (rooted.get("item") or {}).get("whole") is True:\n',
         "        elif False:\n",
         [
-            "test_dotdiw.py",
-            "APourUnderBeadsCutShort.test_a_pour_stopped_after_any_write_leaves_nothing_able_to_complete",
+            "test_jira.py",
+            "APourUnderJiraCutShort.test_a_guard_whose_root_reads_whole_closes_whatever_a_search_still_shows",
         ],
     ),
     (
         "a guard made alone is said to hold",
         "dotdiw",
-        "        if not root_id:\n            summary = summary.rstrip() + (\n",
+        "        if not root_id and not ids:\n            summary = summary.rstrip() + (\n",
         "        if False:\n            summary = summary.rstrip() + (\n",
         [
             "test_jira.py",
@@ -11981,8 +13244,8 @@ MUTATIONS = [
     (
         "jira closes a guard whose root no lookup reads",
         "trackers/jira.py",
-        '        if fetched is None or record(fetched).get("whole") is not True:\n            return True\n',
-        '        if fetched is not None and record(fetched).get("whole") is not True:\n            return True\n',
+        '            fetched is None\n            or record(fetched).get("whole") is not True\n',
+        '            fetched is not None\n            and record(fetched).get("whole") is not True\n',
         [
             "test_jira.py",
             "APourUnderJiraCutShort.test_a_root_a_search_lists_and_no_lookup_reads_holds_its_pour",
@@ -11995,7 +13258,7 @@ MUTATIONS = [
         '        live = [r for r in roots if r in every and every[r].get("whole") is not True]\n        if not live:\n            continue\n        unread: str | None = None\n',
         [
             "test_dotdiw.py",
-            "APourUnderBeadsCutShort.test_a_pour_cut_at_its_guards_close_moves_once_the_guard_closes",
+            "APourUnderBeadsCutShort.test_the_cli_fallback_can_release_the_original_guard_of_a_whole_pour",
         ],
     ),
     (
@@ -12111,8 +13374,8 @@ MUTATIONS = [
     (
         "a listing that is no ready is held as one while a pour is held",
         "dotdiw",
-        '(named == "list" and options.get("ready") is not True)',
-        '(named == "list" and "ready" not in options)',
+        'named == "list" and ((reading or {}).get("options") or {}).get("ready") is True',
+        'named == "list" and "ready" in ((reading or {}).get("options") or {})',
         [
             "test_dotdiw.py",
             "APourUnderBeadsCutShort.test_a_pour_cut_short_that_bd_still_holds_leaves_its_ready_alone",
@@ -12123,7 +13386,10 @@ MUTATIONS = [
         "dotdiw",
         '        elif named != "q" and reading.get("reason") not in TRACKER_CANNOT_ANSWER:\n',
         "        elif False:\n",
-        ["test_dotdiw.py", "TheClaimCommand.test_under_beads_only_a_pour_makes_a_root"],
+        [
+            "test_dotdiw.py",
+            "TheClaimCommand.test_a_native_write_is_not_forwarded_after_its_admission_read_fails",
+        ],
     ),
 ]
 

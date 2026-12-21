@@ -1480,6 +1480,7 @@ duties:
     primaryJourneyIds:
       - journey.record-what-a-step-found
       - journey.record-the-choice
+      - journey.record-the-pick
     usesRealWorldObjectIds:
       - object.work
       - object.molecule
@@ -1907,6 +1908,7 @@ journeys:
       - step.ready-items
       - step.record-values
       - step.record-choice
+      - step.record-pick
     sliIds: []
     sloIds: []
     goldenTraceIds: []
@@ -2207,6 +2209,49 @@ journeys:
         a hosted one answers over the network.
     networkBoundaryIds:
       - boundary.dotdiw-to-tracker
+    status: active
+    version: 4.3.0
+
+  - journeyId: journey.record-the-pick
+    dutyId: duty.keep-what-a-run-found
+    title: Record a pick for its checked evidence
+    description: The caller evaluates a poured pick and supplies a report. Dotdiw records it on the containing
+      root and gates later work.
+    purpose: Release only work to which the case applies.
+    trigger: A worker reads a reached pick or reports a result for checked evidence.
+    preconditions:
+    - The run declares a pick.
+    primaryFlow:
+    - Read the pick, its applicable prerequisites and its evidence basis.
+    - Evaluate the condition outside Dotdiw. Provide the answer, checked basis and evidence provenance.
+    - Read the report, task settlement and eligibility in the original run.
+    completionCriteria:
+    - A current pass and a closed pick task release eligible work together.
+    - A settled filter-out finishes the run as not-applicable and preserves unperformed work.
+    - Undetermined holds later work and preserves the evidence reference.
+    variants: []
+    failureBoundaries:
+    - An unknown or unreached pick, stale evidence and incompatible reports authorize no work.
+    nonGoals:
+    - "Evaluating the condition or retrieving the caller\u2019s external evidence."
+    inputObjectIds:
+    - object.work
+    outputObjectIds:
+    - object.work
+    invariantIds:
+    - invariant.one-tracker-door
+    stepIds: []
+    sliIds: []
+    sloIds: []
+    goldenTraceIds: []
+    antiGoldenTraceIds: []
+    timing:
+      realWorldLatencyClass: mixed
+      syncExpectation: synchronous
+      causalJustification: One tracker write and the run read back, through the adapter the checkout chose;
+        a hosted one answers over the network.
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
     status: active
     version: 4.3.0
 
@@ -2642,7 +2687,8 @@ steps:
       - Under any tracker, what an item waits on, and a root a close left due, are asked for by the whole ids the tracker itself gave, and an item shown under another id is taken as not found -- a tracker may read an id it holds nothing of as another item's, as bd reads a deleted root's as its only step's -- so that nothing is refused, closed or followed on another item's record.
       - Under a pass-through, an update runs only once each id it names is shown as the tracker reads it, a short one as the full one; where the tracker shows an item whose id runs on past the word -- begins with it, or holds it after a dash, and neither is it nor ends with it -- the word is a whole id the tracker holds nothing of, read as another item's, as bd reads a deleted root's id, full or short, as its only step's, and nothing runs. The command then goes to the tracker as typed, and a deletion between that reading and the tracker's own command, which reads the word again, is the tracker's -- bd reads an id whole only in its batch and its delete -- so under beads an item deleted after that reading may have an update, a close or an edge written to the one item whose id begins with its id, in its place. A command held to the item read is not offered under beads.
       - Under beads, a command that takes off an item the label that marks the items of a run -- an update that removes it, or sets the labels of an item that carries it without it, and a label remove of it -- is refused before it runs, as an update of what dotdiw keeps in an item's metadata is; only dotdiw writes it. Labels given together are read as bd splits them.
-      - A forwarded Beads close checks a completed run member's open sign-offs on retry. A moved, unselected child alone may be bypassed after checking the requested work and its pin state. Its explicit dependents must still wait.
+      - A forwarded Beads close checks a completed run member's open sign-offs on retry. A moved, unselected child alone may be bypassed after checking the requested work and its pin state. Its explicit dependents must still wait. A checked close with read-only suggestions reports only newly unblocked work confirmed by ReadyItems. Continuation verifies the original molecule and its members, including for a close of the molecule itself. Scoped readiness retries a changing native qualification before presenting a queue.
+      - Beads checks ancestry and eligibility together for readiness, including a parent-filtered read. Both command entry points honor explicit true and false list switches. Continuation and suggestions each require exactly one close target, and the suggestion check reads unfinished pours under the close lock. Beads verifies the identities of the required members recorded by the pour, including reparented members. A missing required member holds root completion, and a run whose required membership cannot be established cannot certify completion. Deleting a poured prerequisite holds readiness, start and closure of the work that requires it. With automatic claiming disabled, continuation uses verified readiness to suggest a successor. On a failed readiness read both suggestion modes emit the confirmed close receipt once in JSON, report the failure and exit nonzero. Combining continuation and suggestions retains the closed and unblocked entries in JSON even when the closed task has no molecule.
       - Forwarded preparation reopens and updates advance the same durable revisions and reopen the same affected conditional work as adapter record-based writes. Native close options that select the next item are refused while an open item is held by a choice.
     relatedObjectIds:
       - object.tracker-command
@@ -2666,7 +2712,7 @@ steps:
     when: Before anything is written.
     then: Each ETag's item or run is read again and compared, and the write goes ahead only if every one still matches.
     thenAssertions:
-      - An item's ETag digests its own fields, excluding the ETag and separately collected nativeChildren. Every run ETag, including one for a formula without a choice, signs the native child IDs of its root and poured members. This includes the children of unselected steps. When a sign-off moves across branches, its exact parent determines which member contributes its ID, even if search still names the former parent. A changed child relationship can retire the read token while the selected outcome stays valid. The digest covers the root and every poured item, and, for a choice run, the external records used to calculate its choice and eligibility. Missing prerequisites also participate in that digest.
+      - An item's ETag digests its own fields, excluding the ETag and separately collected nativeChildren. Every run ETag, including one for a formula without a choice, signs the native child IDs of its root and poured members. This includes the children of unselected steps. When a sign-off moves across branches, its exact parent determines which member contributes its ID, even if search still names the former parent. A changed child relationship can retire the read token while the selected outcome stays valid. The digest covers the root, every poured item, and the external records used to calculate choices or the eligibility of run members. Missing prerequisites also participate in that digest.
       - The same record gives the same ETag through show, list and ready, under every adapter, so a write is held to the item as it was read, whichever read it was.
       - An item read again under another id than the whole one its ETag names, or not found, has changed.
       - An ETag not in dotdiw's form is refused as not-an-etag, and nothing is compared.
@@ -2852,7 +2898,8 @@ steps:
     thenAssertions:
       - The record never carries a credential.
       - The capabilities say whether needs are native or kept in a sidecar.
-      - The shipped Beads adapter reports choices=false because bd 1.3.4 counts open unselected native children when closing their parent.
+      - The shipped Beads adapter reports choices=false for choice pours without picks. The picks capability includes combined pick and choice pours.
+      - Third-party adapters must advertise both capabilities before a combined pick and choice pour can allocate work.
       - An adapter that can say who it acts as names them and says whether the tracker checked; never with an email address.
       - An adapter that can say where it keeps the checkout's items names that store (storeId), as two checkouts name it alike only when they reach the same items, so that what a move into one store left unfinished holds nothing in another of the same tracker; and by an id it reads and writes only the items of that store, as Jira's reaches only its project's issues, a value handed in that it puts into a query being that one value and never more of the query, so that an item a move into another store left unfinished, which nothing here holds, nothing here writes either; it makes no item under a parent, or in a run, of another store, which a close there would not see stand open; and what holds a close it reads wherever the tracker keeps it, an open child or need of another store holding it, and a need there closed being closed for ready. Where the tracker's own search may be without a write for a while after it, as Jira's is, what holds a close, what a listing of every item and ready give, the children show gives and what a cycle check follows are not left to the search -- Jira's adapter keeps by key what was written through the dotdiw home within ten minutes, and reads by key each of those that stood under the item or in its run, or that the search lacks, so that a child made a moment ago holds its parent's close, and a step its root's, a child taken from under an item a moment ago neither holds its close nor closes a cycle through it, a need written a moment ago keeps its item out of ready, and a listing, ready and show have each such issue as it stands; and one the search has open under an item that no lookup reads -- deleted, or no longer the token's to see, which Jira's answer does not tell apart -- holds the item's close as the search has it. It takes an issue's key as Jira gives it, which reads one in any case, so that what holds a close is found under the key however it was typed; puts each part of a request's path quoted, as it does each value of a query; and closing an issue that stands closed without the reason it was to keep, as a close cut short once the issue was done leaves it, writes the reason, and closes what that close would have closed in its wake, a root whose last step it was. The reason an issue shows is that of its latest close, written since Jira says it last came to be done, so that an earlier close's is not taken for it. One site is one store however it is spelled, its scheme and host read in any case. The project's record beside the workspace is written whole and put in its place, and only where it changes, so that a reader finds the project at every moment; and the file of what was written of late is written whole beside itself and put in its place under a lock of its own, so that a write cut short loses at most its own entry. A need is refused as a cycle where what it needs waits on the item through its needs, its children or the issues poured in its run, as the local adapter refuses one. A claim's values a make is given are each kept as a write of their own, so that no one property holds more than Jira lets it. A description Jira's own editor wrote reads with its paragraphs apart, its line breaks kept and each item of a list on a line of its own.
     relatedObjectIds:
@@ -2883,11 +2930,16 @@ steps:
       - The description and the means come back from show exactly as given, a description that reads like the means included.
       - The tracker is handed the item's fields alone, and no words typed and no terminal.
       - A create the tracker made and could not read back fails, naming the item it made, in madeId too, so that a move holds the item made and finishes it, and makes it no second time.
-      - A failed Beads revision read after native creation returns the same allocated ID in item and madeId. Migration persists it before returning the failure and resumes that copy on retry.
+      - Beads records the owner and caller identities when creating a member, including before a workspace first uses picks. To bind an unstamped participant it compares the native revision when assigning its identity. The creation timestamp alone cannot confirm a native issue across an import. Before returning success Beads confirms the original parent, owner, caller and allocated issue against the saved relationships. A failed read-back or unverifiable participant returns the original allocation in item and madeId. Migration persists that ID before returning the failure and resumes that copy on retry. Beads preserves the original fields acknowledged by creation. A read of a later revision cannot supply an ETag for the create.
       - Jira checks the allocated child's actual native parent and its project before writing claim data and before certifying creation. A changed or unverifiable parent leaves a partial allocation identified by native ID. Before certifying a created member, Jira also confirms its owning run and calling step in the project. A partial receipt names the allocated native issue by its verified current key or its native ID.
       - A Jira allocation and every verified participant retain their native identities on this site through the write and its confirmation. A retry authenticates all original participants from the allocation receipt before writing. A newly created nested member records its native caller, and subsequent item reads resolve that caller through the Blocks link. The created issue receives its claims, its verified owner receives its membership, and the returned item identifies the allocation. Project membership is confirmed before post-create writes and on read-back. A created member is certified only when its verified owner records its current member role, its own record identifies that run, and its recorded caller agrees with the native Blocks dependency. An unverifiable relationship returns the original partial allocation. An uncertain migration create resumes only against the issue bearing its original token and source identity.
-      - Creating a required native child under a choice prerequisite retires the invalidated vote and reopens its completed work, even when the child has no formula membership. Detaching that child does not restore the retired vote.
+      - Beads requires the checked writer for every scoped creation. It binds the original parent,
+        run and caller in the allocation transaction. The submission identity is durable before
+        dispatch. If acknowledgement is lost, recover madeId and the original fields and parent
+        from the native allocation receipt. Retry resumes that allocation.
+      - Creating a required native child under a choice prerequisite retires the invalidated vote and reopens its completed work, even when the child has no formula membership. Detaching that child does not restore the retired vote. Beads refuses before allocation when the installed writer cannot perform the required choice repair.
       - Jira publishes each added member's key and scope on the run root before activating membership on the new issue. If publication fails after native creation, CreateItem fails with the created issue key in madeId. A consumer holds a required call while its root entry and exact issue disagree, including when the disputed role would exclude the call. A plain recorded step can become a required call. Confirm its role by exact issue read before excluding it from an upstream run, even when its stored digest and search agree. An unreadable plain step holds that decision. A direct call dependency reads its own scope and explicit prerequisites. Discovering whether a sibling or its replaced predecessor has moved onto required work needs only its current parent. Empty optional call names mean an ordinary step. During migration recovery the replacement and the superseded member identities are published together.
+      - Jira CreateItem returns the public item and item ETag that ShowItem would return for the same revision, including any inherited evidence hold.
       - Under beads, an item made in a run carries dotdiw's run label, given in the one create that makes it, so that bd's query for the label -- no listing -- answers it wherever it stands, and nothing is left to write once it is made.
       - A move preserves the calling step an item stands within and the formula a calling step calls. The calling step needs the member created within it. An unknown caller prevents creation.
     relatedObjectIds:
@@ -2941,7 +2993,8 @@ steps:
     then: A root of kind root names the formula and carries its description and its verify-using, and one item of kind task per step exists under it with its needs as edges.
     thenAssertions:
       - The order is enforced by the edges, not hoped for.
-      - Beads refuses a new choice in the root or any called formula with choice-unsupported before creating any native item. Ordinary pours remain available.
+      - For formulas without picks, Beads refuses a new choice in the root or any called formula with choice-unsupported before creating any native item. Formulas that combine picks and choices need the picks capability. Ordinary pours remain available.
+      - Before allocating a pick pour, enforce the tracker title limits on its guard, root and every step. The pinned Beads adapter supports at most 500 UTF-8 bytes. Jira verifies that the project supports Epic and Task issue types before allocating.
       - The step ids come back in the formula's order.
       - The root's description and verify-using come back from show exactly as given, however the adapter
         stores them, a description that reads like the means included.
@@ -2949,9 +3002,19 @@ steps:
         and in the line said.
       - The tracker is handed the formula's data alone -- its title, its description, its means to prove
         and its steps -- and no file, no words typed and no terminal.
-      - Under beads, the root and each step are made with bd create, in the order the needs allow, each
-        title and description handed to bd as a value and never read as a flag, and the step ids come
-        back in the formula's order.
+      - Beads pours through the checked native writer. Each allocation binds its native parent,
+        prerequisites and caller to the identities allocated by that pour. Prerequisites are named
+        by tracker key and the item retains its authored step ID. Titles and descriptions are
+        values. A tracker without the checked writer refuses the pour before allocation.
+      - Beads verifies the exact lifecycle state, issue type, authored fields, complete Dotdiw role
+        and relationships of every participant when publishing or activating a pour. The transaction
+        preserves customer metadata, checks the native workspace write policy and records the actor
+        and owner using native creation rules.
+      - Beads saves the original final publication intent before submitting it. A native commit
+        receipt tied to that intent reconciles a lost reply and keeps retry on the original run.
+      - A missing required member holds the run. A legacy flat run can establish its inventory
+        from the original member and prerequisite IDs. The companion verifies that inventory
+        in one transaction while preserving existing work.
       - A pour that fails after making its root names the root and the steps it made, a step the tracker
         made and could not read back included.
       - A guarded Jira pour confirms the native identities and current keys of its members before releasing the guard and before returning completion. A partial Jira pour reports each allocated root, guard and step under its verified current key, or its native ID if its current key cannot be verified.
@@ -2989,10 +3052,10 @@ steps:
         its fields and the adapter's property -- the guard it is held on among them -- and each need,
         and its calling step's need of it, is a Blocks link written after it, as add-need writes one.
       - Under beads the guard is a bd issue made blocked under no parent, outside the root's children;
-        the root and each calling step are made blocked by it in the create that makes each, an edge the
-        adapter keeps to itself and answers as no need; the guard is given the run, and the run's label,
-        by one update once the root exists; the root is marked whole by one update of its metadata, every
-        key kept; and the guard is closed by the pour. Every item stands under the root, those poured
+        the root and each calling step are made blocked by it in the transaction that makes each, an
+        edge the adapter keeps to itself and answers as no need. The guard is given the run and its
+        label once the original root exists. Publication preserves the root's metadata and verifies
+        the allocated guard's identity before releasing it in the same transaction. Every item stands under the root, those poured
         within a call beside their calling step, which each blocks from the create that makes it, so that
         bd's own ready and close hold the calling step to its call.
       - For a formula with a choice, only currently selected conditional branches are completion obligations.
@@ -3021,6 +3084,12 @@ steps:
     when: A body closes it with a reason.
     then: The item is closed and keeps the reason.
     thenAssertions:
+      - Jira v5 refuses a close governed by unverified pick evidence before submitting a transition. This includes holds inherited through native attachments, verified run membership and prerequisites. After Done and before writing a reason, it checks the issue's current attachment. It checks inherited holds again before certifying closure, including on retries. If Jira saved Done or the reason while evidence was held, the response reports the saved status and any recorded reason, names the known blocker, gives recovery instructions and supplies no closure witness.
+      - In a pick-enabled Beads store, CloseItem checks inherited prerequisites and the recorded pour guard under the native writer gate. An unfinished pour stays held when its guard is missing. A matching live guard still holds when its reverse run field is missing, and a matching guard closed with the pour's release reason proves release when the root's whole marker is missing. A retired guard ID may be reused for independent work. Surviving ordinary callers and leaves can close after housekeeping retires their owners. A missing poured prerequisite still holds unless committed native history verifies that it and the original ordinary run owner were closed before removal. Work governed by a missing pick or choice owner stays held. An established native refusal returns its blocker IDs. An open native gate requiring special resolution is refused before writing. A resolved gate stays closed and reports any live native wait.
+      - Every Beads follow-up close checks the closed member's receipt, relationship and original owner in the same native transaction as the write. A backend without that checked writer leaves the aggregate open and reports how to complete it. If an ownership lookup fails after the first close, the response preserves that closure and identifies the unfinished aggregate. It retries a blocked aggregate when the same request closes its blocker. Retired callers and roots are evaluated independently. An unresolved caller holds the enclosing run as well. Each new managed close records a request-specific receipt. Later reads that observe a different closure or a reopened issue remove its closure witness and report the current status. A failed or uncertain close reads the exact affected issue, reports its observed status, and omits the item ETag if its public revision cannot be verified. The response preserves independently confirmed closures.
+      - An already-closed managed Beads aggregate with outstanding required work is reopened under the native writer gate. A settled filter remains not-applicable on retry, skips its excluded work, and reports current blockers among retained obligations. An ordinary unstamped member needs corroborating native membership before the adapter closes its aggregate.
+      - The checked Beads writer verifies a conditional close's original issue identity and revision inside the transaction. A replacement receives no write and produces no closure receipt. Ordinary checked closes can use current relationships before any pick history is installed. Pick evidence still requires the native history triggers as well as retained journal settings.
+      - Beads resolves an omitted native parent or prerequisite by its exact ID. A relationship that cannot be verified holds dependent work. A native close that selects the next item is refused before closing anything while that selection could take held work.
       - Jira checks the native children of a standalone issue both when closing it and when retrying an already closed issue. An open required child blocks both operations and neither certifies a closure. A submitted or acknowledged native move holds the destination while the child is unreadable, even in a checkout that last saw its former parent, until the move is settled or superseded. An inactive branch can excuse a native receipt only for the same child and the same native run that owns its choice. For readable sign-offs and for recorded moves of hidden sign-offs, the exclusion requires the original native run and matching branch role in both close and downstream choice checks. Before adding a missing reason on repeat close, Jira checks completion and rereads the issue by native ID to confirm its project, closed status and absent reason. A change to the target key or to the closure evidence on that read requires another completion check before the comment. Migration alone requests restoration of a missing source reason on an already closed ordinary copy. On retry the verified ordinary copy's identity, closed status and matching reason settle it, including when both reasons are absent and when Jira lost the response to the close or reason write. A reason already saved on the target remains there if the source later closes with a different reason, and migration reports the retained reason.
       - Jira distinguishes the verified containing run from the current native parent even when they share a historical key. Each eligible root in this project can close once. A local step can finish independently of a verified foreign owner's rename; automatic transitions remain in the checkout project. Resolve each keepOpen reference once at request entry and retain that native identity across internal retries. A key reused by another root protects only the named native issue. After workflow lookup, recheck blocking children on standalone issues as well as active membership and completion evidence on runs before the Done transition. Close and repeat-close return the same public item projection as ShowItem.
       - For a run owner or a member of a run, a repeated close checks active native children and required run members just as the first close does. This includes a selected delivery step. Before a Done transition and on a repeat close, Jira confirms children named by parent search or recent writes against their exact issue records. A child still named by search whose exact issue is unavailable holds closure even if search reports Done. The separately recorded, released guard of a whole run retains its housekeeping exception. An exact issue moved to a different parent releases its former parent unless it still belongs to the work required there.
@@ -3052,7 +3121,7 @@ steps:
         a sibling's whose number runs on from its own -- so an item deleted between the read and bd's
         close may have another closed in its place. That one, read back by the session it carries, is
         named among the ids this close closed, and as closed in the place of the item named, and the close
-        fails. A close held to the item read is not offered under beads.
+        fails. This describes the native pass-through on stores without checked closes.
       - The close of a poured root's last step may close the root too, and the root of the run the step
         was poured in, wherever the step stands, each named in closedIds after the step; or leave them
         to closes of their own, which dotdiw makes after it, so that through dotdiw they close under every
@@ -3145,6 +3214,7 @@ steps:
       - The list is what the index and the handmade notice read; nothing else of the tracker's is read for them.
       - In a run, the list is the items poured in it and no other, whatever parent each stands under now; those poured within a call are among them, and so is a guard the run was given.
       - Every item is listed, those a tracker leaves out of its own lists unless asked included -- under beads one made ephemeral, one of an infrastructure type, a gate -- so that no item of a run stands open where no check sees it; a parent is read as the tracker reads an id.
+      - Beads reconciles omitted native children and other issues against its native query and exact reads. A full listing names any known issue it cannot verify. An internal inventory retains uncertainty separately from native status.
       - A listing is answered whole or not at all, since what it leaves out is taken for not there -- an answer of the tracker's that is no list of items, each with its id, fails it, and so does a parent the tracker could not show; a parent the tracker holds no more has no children.
       - Under beads, a listing of every item that leaves out an item of a run -- which bd's query of every item, no listing, tells three ways at once, by dotdiw's run label, by the run the item's own metadata names, which only dotdiw writes, and by id, every item whose id runs on from that of a root listed or of a run an item names, so that an item whose labels were edited is still found by its metadata, and by its id where bd made it under its root, which bd keeps wherever the item is moved -- or the root of a run, is no listing of every item, and fails, naming it, so that no close is held to a run read short; one bd holds no more is no gap, and a query that cannot be read fails the listing too.
       - Exact issue reads in a Jira project or run listing retain the child's relationship to its parent. A dated older source cannot replace a verified move. Explicit identity evidence from an older response still helps resolve sign-offs already waiting on that spelling.
@@ -3173,6 +3243,11 @@ steps:
     when: A body changes its title, status, priority, parent or claim.
     then: The fields are changed and the record comes back.
     thenAssertions:
+      - Jira v5 checks the proposed parent and dependencies before starting or assigning work, including when one update also changes relationships. The execution write uses relationships already saved and confirmed or applied in that same native request. A refused prerequisite edit prevents the dependent start or assignment. After the last write, Jira rechecks the exact saved graph. A late hold returns the saved Jira fields and names the known blocker and recovery action.
+      - Managed Beads checks starts and assignments, including combined relationship edits, under the native writer gate. Work in an interrupted pour remains held even if its guard was deleted. The proposed relationships and field changes commit together once the new graph permits the work. The writer confirms both the requested issue and the proposed parent's incarnation in the transaction, including when the requested parent already matches. A claim retains native claim admission rather than requesting an ordinary assignment. A refusal preserves the previous state. Beads preflights required choice repair before changing evidence or relationships.
+      - The Beads command path checks every target against one graph with the parsed parent edit applied. Attaching, detaching and claiming use that same proposed graph. A target held by that check prevents the whole command from writing. A native parent update uses the checked writer for one target, with both original endpoints and the affected choice revisions bound to that transaction.
+      - Beads confirmation and choice repair use the issue identity and revision acknowledged by the write. If that issue or revision is superseded before confirmation, the response reports the acknowledged fields and omits an item ETag.
+      - Beads changes status only when its checked writer can verify the original issue and revision in the mutation transaction. When a combined edit needs that writer, it also verifies the original identities of its proposed parent and removed prerequisites before applying any relationship or field change. A build without that capability refuses before writing. A native batch without an acknowledged revision returns its acknowledged relationship fields without an item ETag.
       - A Jira move uses the verified destination's native ID in the edit or workflow transition and confirms the child's parent against that ID. The destination's reservation and receipt identify the child by native ID, so parent listings and closure can find a renamed child while search lags. Earlier receipts containing only a key remain readable.
       - Jira addresses field edits, transitions and their confirmation reads by the native ID obtained at the start of UpdateItem. A successful Jira update returns the same public item and item ETag as ShowItem on that revision, including the current key of the verified run.
       - A status outside the set is refused.
@@ -3188,9 +3263,10 @@ steps:
         whole, and Jira deletes the link. An adapter that keeps the need answers with it still there,
         and a move reading that back stops, saying to take it off by hand.
       - Each need given to take off (dropNeeds) is excluded from admission of the requested parent.
-        Under Jira removals normally follow the transition. If the transition itself requires the parent
-        and an existing need makes that parent unsafe, that need is removed first and the graph checked
-        again. The parent is included in the transition. A later refusal names any removals already saved.
+        Jira removes and confirms dependencies required for admission before starting or assigning
+        the issue. If the transition itself requires the parent and an existing need makes that
+        parent unsafe, that need is removed first and the graph checked again. The parent is included
+        in the transition. A later refusal names any removals already saved.
       - An item taken from under its parent (dropParent) stands under none; local writes no parent, beads
         gives bd's update an empty parent, and Jira writes none and reads the issue back, answering unsupported
         where Jira keeps it under the parent or refuses the write. A parent given with it is refused,
@@ -3202,10 +3278,10 @@ steps:
         the remaining fields in the subsequent edit. An unknown
         assignee has the same refusal reason at either entry point.
         The assignee is written by account ID with the other issue fields. Dependency removals
-        follow the transition except for the edges that make a required transition parent unsafe;
-        only those edges precede it. An optional unsafe parent is deferred with its removals until
-        the transition succeeds. A failed later request identifies acknowledged changes and reads
-        their current state. A priority outside 0 to 4 is refused under every shipped adapter.
+        unrelated to admission follow the transition. If an optional parent is unsafe during the
+        transition, Jira defers it until its conflicting dependencies are removed. A failed later
+        request identifies acknowledged changes and reads their current state. A priority outside
+        0 to 4 is refused under every shipped adapter.
       - An assignee of me is whoever the adapter acts as; any other is the tracker's own id for a person,
         never a name to search for, and a tracker that checks refuses one it does not know.
       - An update that asks the tracker for the type a root has is refused in one line, however the type
@@ -3214,11 +3290,10 @@ steps:
         in its run or those poured within it -- or is the item itself may be refused as cycle; the local
         adapter refuses it under its write lock, so that two writers at once cannot each pass the check.
       - An id the tracker holds no more is not found, nothing written. Under beads every public update
-        reads and checks its target first, including a status given alone, and refuses a guard. A
-        status-only request writes that exact id through bd batch, so deleting it between validation
-        and the write changes no surviving child. Choice-relevant status-only writes require the
-        native issue revision; a build without it refuses that write before changing status.
-        Another update reads the id as bd reads it, a short one as the full one. It is then bd's update
+        reads and checks its target first, including a status given alone, and refuses a guard.
+        A status change requires the checked writer to confirm the target's identity and revision
+        inside the native transaction. A build without that capability refuses before changing status.
+        Another update reads the id as bd reads it, a short one as the full one. A direct field edit uses bd's update
         of the full id, which writes all of it or none and holds bd's own rules -- a parent it holds nothing
         of, or one that would make a cycle, is refused with nothing written -- and a parent given takes
         every parent the item had away in the same write, so that two given at once leave the item under
@@ -3232,9 +3307,9 @@ steps:
         call membership are indexed once rather than rescanning every record per choice owner. Filters
         are applied to hydrated records as well, so an open listing includes no newly closed row and
         a parent's children have that parent in their own records. Limits follow reconciliation; later
-        candidates fill vacancies left by moved or closed items. A relevant
-        status-only update uses the revision committed by the exact-ID batch, without a separate
-        metadata write to a possibly deleted id. Other field writes keep their co-applied receipt.
+        candidates fill vacancies left by moved or closed items. A checked status change reports its
+        acknowledged revision and fields. A native write without an acknowledged revision returns
+        its acknowledged fields without an ETag.
         Forwarding's recovery from a failed close uses a separate exact-ID restoration extra from its
         observed non-guard item record, including a new parent found after the close, never the
         public update-item path. Its read-for-recovery extra can expose closure facts without native
@@ -3344,6 +3419,7 @@ steps:
     when: A body asks what can be worked on.
     then: The open items with no open need come back.
     thenAssertions:
+      - Beads uses native descendant scope for both ready and list --ready with a parent. A candidate qualifies under that parent and remains ready when the scoped read is reconciled.
       - Jira offers a historical run member only when it can verify the owner required by CloseItem. An unavailable owner with a reused key withholds that member from ready work. Ready and Close use the same ownership decision when a local member's owner has moved projects or its renamed parent lacks a corroborating native ID. A verified foreign choice supplies evidence for its local step during close and confirmation.
       - An item whose need was closed is in the set at once. Local checks the active work owned by a task before offering it, including in a store that has never held a choice.
       - No guard comes back, nor a calling step while an item poured within it is open, nor anything of
@@ -3361,6 +3437,9 @@ steps:
         conflicting choice enables no conditional branch and holds its owner open.
       - Pouring a choice elsewhere or adding a consumer of the parent preserves the readiness of an independent native parent with an open child. The child still blocks its close.
       - Jira confirms the versions of a choice and its prerequisite and verification records before offering its branch as ready. The same confirmation covers the candidate’s own dependencies. For apparently independent open Jira tasks, ReadyItems checks current ownership in batches and reads each owner’s inventory. This includes legacy runRoot owners and owners whose added member and ownership metadata are both absent from project search. A change during collection requires a fresh read before the work can be offered.
+      - Jira uses the verified evaluation graph to decide readiness and returns each eligible issue in the same public projection as ShowItem. The item ETag compares against that projection.
+      - Managed Beads uses the native writer inventory for readiness even after the last pick run is pruned, and recovers this dispatch from persisted activated pick records when the local workspace marker is absent. A live pour guard holds readiness, recorded values and completion when its ownership is unresolved. A malformed identity holds only affected work.
+      - Filtered Beads readiness applies the same inherited prerequisite checks as the unfiltered queue.
     relatedObjectIds:
       - object.tracker
       - object.work
@@ -3385,6 +3464,10 @@ steps:
       - When the verified choice owner is in another Jira project, RecordValues reads its evidence by native ID and reopens and confirms the affected work in the checkout project. The foreign project supplies evidence and its issues stay under that project's control.
       - RecordValues repairs the affected choice work under its verified current run after an owner rename. It reopens each affected item and confirms its status by the native issue ID supplied by the evidence for that repair. After workflow discovery and before writing the transition, it verifies that this native issue still belongs to the checkout project. Its returned item carries the same run and item ETag as a subsequent ShowItem on the unchanged revision. Jira addresses every claim property write, including multipart writes, and its read-back by the native ID of the step initially verified. Before each property write it rechecks that issue in the configured project, including between parts of a claim.
       - If Jira saves the values and subsequent run verification fails, the failure identifies the saved write and includes the step when it can be read by its verified native ID.
+      - RecordClaim requires the step to remain open when it calls RecordValues. Local and managed Beads check this in their write transactions. Ordinary Beads guards the metadata update by native status. Jira checks status before each part, then reads back the write and reports any confirmed value if open-step admission fails. Tracker migration can restore values without the open-step condition.
+      - After a lost Jira acknowledgement, identify the exact write group by its generated property names and contents. Report whether that group is visible, and verify a confirmed write before reporting completion.
+      - Beads confirms the acknowledged issue and revision before repairing choices or issuing an item ETag. A replacement or superseding revision yields an unsuccessful response with the values acknowledged on the original issue and no item ETag.
+      - Each Beads choice withdrawal or reopen uses that target's observed identity and native revision. Withdrawing a choice and reopening the same issue can share one guarded update. A follow-up that needs a revision stops if the preceding write did not acknowledge one. A build that cannot repair an affected choice refuses before recording new values. A retry on a capable build can repair previously saved values without rewriting them.
       - Writers recording different labels on one item at once all keep what they recorded; no write replaces
         the values it did not name.
       - A write is applied whole or not at all, so that a write cut short reads as it was and writers
@@ -3520,6 +3603,7 @@ steps:
     when: dotdiw tracker migrate <from> <to> runs.
     then: Open items, then closed ones with their reasons, then the needs are written into the target.
     thenAssertions:
+      - Beads verifies that the destination supports every status change this migration requires before allocating or updating any copy. If restoring an in-progress item requires a copied prerequisite that the source leaves open, the move refuses before allocation and names both items.
       - An onward move, ready query, claim write and close honor unfinished copies by their allocation tokens and opaque native IDs. A migration records dispatch before sending create bytes, retains a known allocation through initialization, and resumes the original issue. When the source is explicitly gone, an authenticated destination receipt settles the copy as it stands. A proven unsent request leaves no copy to settle. A retry resolves an acknowledged pending copy by native ID and authenticates its receipt across renames. When both deletions are explicitly confirmed and the acknowledged native issue is absent, the move forgets the mapping. An inconclusive target read preserves the hold.
       - Migration uses each native allocation immediately and saves its identity with the mapped target key. A move compares actual parent and prerequisite identities when adding, retaining or dropping edges and verifies the resulting graph before settlement. Replacing a renamed and deleted member retains its native ID until the owner retires the predecessor roles. The unfinished-work hold covers both an unacknowledged allocation token and a known native ID across renames. A ready or close check that cannot establish the requested issue’s identity withholds that work. Recovery reuses the original submission and reconciles the copy with the current source. Deletion recovery verifies the replacement and the copies whose identities or relationships it uses. An independent settled copy can remain unreadable. Before resuming target writes that use a copy, it verifies that the key still identifies the allocated issue. Unverified historical mappings cannot authorize writes to a reused key. Writes take relationship endpoints from the source item’s own allocation. On restart or recovery, including an explicitly removed source, conflicting display keys are reconciled by the original native IDs before releasing the allocation hold.
       - A move discovers source ownership even for a task whose target copy is settled. Each exact source read that identifies a run owner adds its members to the migration inventory before target writes. A listed guard is resolved by key. If it is now a task, its own run and claims enter the inventory. A standing guard’s exact state supersedes the earlier project search row. A task owning a run in local storage enforces its active calls. Each item's step, claim and values move with it, and so does its run, as the id the move gave the run's root, and the calling step it stands within, as the id the move gave that step, with the formula a calling step calls; a target that does not say it pours calls is refused such an item before anything is written.
@@ -3544,9 +3628,26 @@ steps:
       - A move reads the source whole -- the project listing, the complete membership of each visible run owner, and each item it makes, shown -- under the lock a write of the source holds, and lets go of it before it writes anything, so that it reads no write half made, a pour's steps without their needs, and records no item settled as the source never held it; a move kept waiting a minute moves nothing, and the next run reads the source afresh. Each item it has anything to write of -- not yet made, made and not finished, or to be made again -- it takes as the source shows it by its id, not as the listing has it, which may be without a write for a while after it, as Jira's search is. What the listing lacks that the move must know of it reads by its id as well -- an item an earlier run made and has not finished, and a need, a parent or the root of the run, not yet made, of an item it writes -- and one the source shows is the listing's omission, so the run writes nothing and what the move made stays held as it was; a need, parent or root of a run it shows none of is outside the source and is left out, the move saying which; an unfinished item it shows none of keeps its copy held, since a tracker answers so of an item its caller may not see. One the run is told the source holds no more (sourceGoneIds) -- deleted there, or archived, which a source may show and never list again -- is taken so unasked, the copy made of it settled as it was made, for good, a need on it or a place under it written to that copy, and, where the move made none, left out, the move saying so; and a refusal for what the source shows and does not list gives the command that tells the run so.
       - A move opens its target under the lock an adoption of the checkout holds, as the adoption opens its tracker, so that the two cannot each find it unopened and record a store of their own, the later over the earlier; an adoption made while a move opens its target finds the store the move made and keeps it, and one kept waiting a minute adopts nothing, as a move kept waiting moves nothing.
       - A move writes the target under the lock a write held to what was read holds there, held from its first write there to its last, as a pour holds it, so that no other write lands between that write's compare and its write, nor between an item the move made and the needs, status and close it writes of it -- no step made is closed before it waits on what it needs; a write of the target waits on the move, one kept waiting a minute writes nothing, and a move kept waiting a minute for the target moves nothing.
-      - A move that stops part way leaves what it made unsettled in its record, and an item so left nothing but the move closes through dotdiw, nor gives as ready, until a run of the move finishes it, so that a step made stays unclosed across the stop though its needs be not yet written; a close of it is refused as blocked by the move, saying to run the move again in the checkout it ran in. Under a tracker loaded from a file the record holds so in every checkout under the home, as the lock does, save one whose tracker keeps its items in another store than the move wrote to, by the store the tracker names. An item the move does not close is settled once its needs and its status are written, and one it closes once it closes, so that a close the target refuses holds only what the move is to close, and a close there of what that waits on lets the next run through. Nor is an item so left listed as ready by another name -- bd's list --ready -- nor claimed or named as the next ready by a close that goes on to one -- bd's --claim-next, --continue, --suggest-next -- which runs not while a move stands unfinished; and of a claim's values recorded on it, the next run writes each label the source holds as the source shows it, and keeps, saying so, each the source does not. Where the record names no checkout, or one it is no longer the record of -- gone, or another workspace's -- what is said names the record, and to move it aside once the checkout it ran in is gone.
+      - A move that stops part way leaves what it made unsettled in its record, and an item so left nothing but the move closes through dotdiw, nor gives as ready, until a run of the move finishes it, so that a step made stays unclosed across the stop though its needs be not yet written; a close of it is refused as blocked by the move, saying to run the move again in the checkout it ran in. Under a tracker loaded from a file the record holds so in every checkout under the home, as the lock does, save one whose tracker keeps its items in another store than the move wrote to, by the store the tracker names. An item the move does not close is settled once its needs and status are written. A copy that must start and depends on work the move must close stays held until the destination confirms the prerequisite closures and the start. With native settlement, a nonclosed copy remains held while it relies on an unfinished copy the move must close. Other nonclosed copies settle before the close pass. Each closed copy settles when its closure is confirmed. Nor is an item so left listed as ready by another name -- bd's list --ready -- nor claimed or named as the next ready by a close that goes on to one -- bd's --claim-next, --continue, --suggest-next -- which runs not while a move stands unfinished; and of a claim's values recorded on it, the next run writes each label the source holds as the source shows it, and keeps, saying so, each the source does not. Where the record names no checkout, or one it is no longer the record of -- gone, or another workspace's -- what is said names the record, and to move it aside once the checkout it ran in is gone.
       - A run whose target keeps the checkout's items in another store than the record says the move wrote to writes nothing, since the record's ids name nothing there, or another item; where the move has not finished, it says to point the target back at that store, and what the move made there stays held until a run finishes it; where it has, it says which record to move aside to move the items there anew. So does a run whose source keeps them in another store than the record says the move read from, since the record's ids are that store's and the source's items of the same ids are other items -- it would skip those and make what needs them wait on what the move made of the others. A record that holds what the move made and names no store on a side where the tracker names one, as an earlier dotdiw's, is held to none -- the run writes nothing and says to name the store the move read from or wrote to, if it is the one the tracker names now (fromStore, toStore), or else to point the tracker back or move the record aside -- and told it, the run goes on as for a record that names it, and the record names it from then on.
       - Each item an earlier run made and has not finished, and each the run is told was deleted in the target (deletedIds), is read back before anything else is written. Not found and not told of, it stays made and the move writes nothing more, since a tracker answers so of an item its caller may not see, and says to run the move again once it can be read, or told it was deleted. Told of and not found, it is made again, finished or not -- what waits on it is written again to wait on the new item, its needs alone, its status and its close left as they stand in the target, where it may have moved on; and what stands under it is put under the new one, each read back first; what stands in its run, which only a make writes, must be deleted and named as well, and the run writes nothing until it is, naming it. Told of and found, it is left as it is, and the move says nothing was made again of it. An item allocated before a create failed stays held. With an authenticated allocation receipt, migration retries initialization on the original issue. For a historical copy without that receipt, migration verifies its create-only fields. Missing create-only fields require the operator to delete the partial copy and confirm its deletion. Each command a refusal gives names all the run was told -- the stores, what was deleted in the target, what is gone from the source -- and what it asks for besides, each id and store one word to a shell, so that the run it gives goes on.
+      - Complete source discovery before applying settled mappings. Each retained relationship
+        must agree with the source allocation recorded for its endpoint. Deletion confirmation
+        is limited to the named endpoint. A relationship verified outside the source is omitted
+        and reported. Unresolved retained identities stop the move before destination writes.
+      - Jira marks an unfinished migration allocation in its native receipt at creation and
+        before repairing a previously settled relationship. Independent checkouts honor the hold
+        on an item and on every required allocation. A migration authorizes only allocations
+        authenticated to its journal for that operation. Settlement verifies the identified
+        copy's status and relationships while it is still held.
+      - Migration journals release intent before transferring ownership to the destination.
+        A retry reconciles the native release receipt before replaying source edits.
+        Acknowledged destination edits survive a lost release reply or journal update.
+        Migrated publication verifies settled siblings by destination identity and role so their
+        later claim edits survive a replacement.
+      - Before a migrated run is published, verify the source-owned values, including their
+        order and any removed labels. Only the migration writer authenticated to the copy may
+        reconcile those values while publication is pending. A failed check leaves the copy held.
       - A move whose source holds what a stopped move into it made writes nothing, and says to finish that move first, in the checkout it ran in, since it would read those items half made and settle them so.
       - Each item is read whole with show-item, and its description and verify-using move with it exactly as given; a root's arrive on the task it becomes, and a second move carries them again.
       - An item the source shows under another id than the one it listed -- deleted since, its id read as another item's -- is not copied from that record; the move fails naming it, and the next run continues.
@@ -3679,6 +3780,7 @@ steps:
       - A pour of it carries nothing about the provider.
       - Its answer is held to its shape before anything is taken from it -- a description that is text, steps that are a list, each with an id and a title once and needs that are step ids, and means to prove each one line in a form check reads -- and a formula outside it is refused in one line naming the provider. Only the means to prove and a step's needs may be left out, and nothing given is replaced by a default.
       - A step's claim in the answer is held to its shape too -- a statement, and its slots' labels in lowercase kebab-case, each once, every placeholder naming one -- and may be left out; a claim outside it refuses the formula in the same line.
+      - Each inline pick is a sole-field entry in its authored order. A provider must declare pick support before the runner takes such a formula. A provider serves picks only to runners that expose the pick capability. The directory provider uses the protected pick formula suffixes.
       - Nothing is written for it; a pour hands the tracker the steps it answered, and formula show prints it in the form a .formula.json file takes.
       - It is asked when a formula is shown or poured, and never while the project is indexed.
     relatedObjectIds:
@@ -3751,6 +3853,7 @@ steps:
       - Each label given is lowercase kebab-case, or nothing is recorded and the label is named.
       - An item that has no claim, or is closed, records nothing, and says why in one line; so does an item whose tracker declines a claim's values as unsupported.
       - Each label given gets its value, replacing any earlier one; a label given empty is removed; every other label stays.
+      - Managed Beads checks pour completion under the native writer gate before storing values. An interrupted pour keeps its items held even when the guard was deleted.
       - The id is read as the tracker reads it, a short one as the full one, and the values are recorded on the item so shown, by its full id; where the tracker shows an item whose id runs on past the one given -- bd reads a deleted root's id, full or short, as its only step's -- the id names no item, and nothing is recorded.
     relatedObjectIds:
       - object.work
@@ -3855,7 +3958,10 @@ steps:
         and the choice stays open.
       - The map format, map execution, AI judgment, human identity verification and execution of verify-using
         are outside dotdiw. The chooser field declares who supplies the outcome.
-      - Prerequisite and verification-input write revisions are bound before the first outcome. Equal timestamps or returning to earlier values do not restore a previously read basis.
+      - Prerequisite and verification-input write revisions are bound before the first outcome. Equal timestamps or returning to earlier values do not restore a previously read basis. The checked Beads writer verifies both endpoints, enforces a single parent on attachment and commits parent-child dependency edits, including update with a parent change, with affected choice revisions. It records the requested actor and may adopt an unstamped endpoint with a conditional native revision write. Help, read-only commands, rejected edits and unchanged dependency edits preserve approval revisions. A sign-off creation commits its approval revision with the child allocation. An issue with conflicting native parents holds each affected prerequisite and leaves independent work available. Quick capture checks whether choice repair is available before revising the prerequisite or allocating the child. Native updates that leave effective values unchanged preserve a current decision and can retry outstanding repair.
+      - A choice basis retains the revision of its authorizing relationships after the last pick requirement is removed. Pick-capable adapters also bind the current bases of required picks. Removing or replacing a required link, or passing a pick on revised evidence, requires a fresh choice basis. Adding an existing link leaves the basis unchanged. The adapter's declared capability governs the same proof on read and write under any registered name.
+      - Read and write withhold an inner choice until its enclosing branch is authorized. The inner choice basis covers that authorization, so a token read while the enclosing branch is held cannot authorize a later vote.
+      - Jira v5 uses the verified choice inputs and their attachments when checking pick holds for selection and selected work. Ready can reuse a confirmed choice scope for candidates in the same listing. Retirement of a staged vote must be confirmed in Jira. If it cannot be confirmed, the response names the blocker and identifies whether Jira has admitted the vote or another client could still publish it after the hold clears.
       - Reads and writes use the same ordinary dependency closure, including prerequisite tasks outside the run. A requested Jira choice reads its recorded members and dependencies without hydrating unrelated runs.
       - Invalidation may reopen an enclosing aggregate, but never descends through that aggregate into independent siblings. Only conditional work, explicitly reopened preparation and actual downstream consumers are redone.
       - Removing an already absent dependency changes neither updatedAt nor revision. A retry can
@@ -3922,6 +4028,58 @@ steps:
     status: active
     networkBoundaryIds:
       - boundary.dotdiw-to-tracker
+
+  - stepId: step.record-pick
+    journeyId: journey.answer-through-the-tracker
+    sequence: 13
+    title: Record a report for an exact poured pick
+    given: A poured pick, its checked basis, the reported result and its evidence reference.
+    when: An authorized caller reports what it found.
+    then: The adapter validates current evidence before publishing the report on the containing root.
+    thenAssertions:
+    - The result and the task are separate facts. Later work requires a current durable pass and a closed
+      pick.
+    - The first terminal report for one basis is durable. A matching retry is idempotent. An incompatible
+      report cannot change it.
+    - The basis includes the choice that admits or excludes a conditional call or prerequisite.
+      Reopening and reselecting that choice requires a fresh pick report for work still held by it.
+    - A later tracker evidence revision requires a fresh basis for work still held by the pick,
+      even when the original values or dependency graph are restored. Settling the exact pick's
+      task preserves the accepted report on those unchanged inputs.
+      Required native child relationships contribute to that revision.
+    - Opposing terminal reports for one basis are inconsistent evidence. Keep the history visible and
+      withhold downstream eligibility.
+    - A filter-out remains pending until closure of the exact pick task and its containing root is confirmed.
+      The settled run is not-applicable and leaves skipped work unperformed. An ordinary status update
+      cannot reopen the settled run or the pick that ended it.
+      Work attached beneath a held step inherits the hold even if it was poured in another run.
+    - Replaying an identical earlier undetermined observation preserves later observations and their order.
+    - The Local adapter accepts and settles a report in one SQLite transaction. Unsupported adapters refuse
+      before allocation.
+    - An adapter without pick support can expose the recorded history of an existing run. It withholds
+      reporting and work held by those picks, including work reached through native parentage or prerequisites.
+    - Jira can pour and read picks and record undetermined observations. Jira search can omit an
+      undiscovered sign-off that has already detached. The shipped adapter holds pass and filter-out
+      before reservation when it cannot verify complete relationship history. It directs the operator
+      to obtain fresh manual approval through the team's existing process. Prior terminal receipts
+      remain visible as unverified history and hold dependent work.
+    - If Jira loses the reply to a transition, read the exact native issue. Report any confirmed
+      native status and known blocker with recovery guidance. Withhold a closure witness whenever
+      completion cannot be certified.
+    relatedObjectIds:
+    - object.tracker
+    - object.work
+    - object.molecule
+    relatedInteractionIds:
+    - interaction.answer-through-adapter
+    relatedInvariantIds:
+    - invariant.one-door
+    - invariant.one-tracker-door
+    expectedUserVisibleOutcome: A current report and truthful eligibility, with prior reports and effects
+      preserved.
+    status: active
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
 
 experience:
   slis:
@@ -4657,6 +4815,177 @@ traces:
       status: active
 
 operationContracts:
+  - operationId: operation.record-the-pick
+    kind: orchestration
+    visibility: external-facing
+    idempotency: &id001
+      idempotencyClass: naturally-idempotent
+      explanation: A repeated report for the same settled basis cannot publish a second terminal result
+        or repeat settlement.
+    requestFields:
+    - &id002
+      name: root
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - &id003
+      name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - &id004
+      name: id
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    - name: result
+      valueType: &id005
+        kind: scalar
+        scalar: string
+      required: false
+    - name: basis
+      valueType: &id006
+        kind: scalar
+        scalar: string
+      required: false
+    - &id007
+      name: evidence
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - &id008
+      name: evidenceVersion
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - &id009
+      name: observedAt
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: json
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: false
+    responseFields:
+    - name: run
+      valueType:
+        kind: type-ref
+        typeId: type.claim-run
+      required: false
+    - name: pick
+      valueType:
+        kind: type-ref
+        typeId: type.run-pick
+      required: false
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values: &id010
+        - tracker-unknown
+        - adapter-failed
+        - item-not-found
+        - not-installed
+        - no-workspace
+        - unsupported
+        - no-pick
+        - bad-pick
+        - pick-waiting
+        - changed-since-read
+        - pick-filled
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    calls:
+    - operationId: operation.show-item
+      callPurpose: Resolve the supplied address to its verified item.
+      required: true
+      failurePropagation: propagate
+    - operationId: operation.record-pick
+      callPurpose: Conditionally publish and settle the externally evaluated report.
+      required: false
+      failurePropagation: propagate
+    - operationId: operation.read-run
+      callPurpose: Read the run and the current result, evidence and eligibility.
+      required: true
+      failurePropagation: propagate
+    externalCalls:
+    - &id011
+      dependencyId: dependency.git
+      operationRef: product.git::config --local --get dotdiw.workspace
+      callPurpose: The key this checkout's store sits under, read once per process by the adapter that answers.
+      failurePropagation: propagate
+    - dependencyId: dependency.git
+      operationRef: product.git::rev-parse --show-toplevel
+      callPurpose: The checkout, when the request carries no root, to read the workspace's adapter from.
+      failurePropagation: propagate
+  - operationId: operation.record-pick
+    kind: command
+    visibility: internal-only
+    idempotency: *id001
+    requestFields:
+    - *id002
+    - *id003
+    - *id004
+    - name: result
+      valueType: *id005
+      required: true
+    - name: basis
+      valueType: *id006
+      required: true
+    - *id007
+    - *id008
+    - *id009
+    responseFields:
+    - name: item
+      valueType:
+        kind: type-ref
+        typeId: type.tracker-item
+      required: false
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values: *id010
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    calls: []
+    externalCalls:
+    - *id011
+    - dependencyId: dependency.beads
+      operationRef: product.beads::show
+      callPurpose: Verify the exact pick and its unpublished run when the companion cannot read the settlement evidence.
+      failurePropagation: translate
+    - dependencyId: dependency.beads
+      operationRef: product.beads::dotdiw-beads-picks
+      callPurpose: >-
+        For a complete existing Beads pick run, evaluate the exact native inventory while
+        the installed settlement companion holds the embedded writer gates. Record the
+        report and settle only through that companion. A missing companion refuses the
+        report and a pending settlement retains its accepted report for retry.
+      failurePropagation: propagate
+    - dependencyId: dependency.git
+      operationRef: product.git::config user.name
+      callPurpose: The actor Beads records when the environment does not supply one. Use the system user if the checkout has no name.
+      failurePropagation: translate
   - operationId: operation.record-the-choice
     kind: orchestration
     visibility: external-facing
@@ -4849,6 +5178,14 @@ operationContracts:
       - dependencyId: dependency.beads
         operationRef: product.beads::batch
         callPurpose: Reopen exact branch item IDs when the choice is reopened or a revised basis is selected.
+        failurePropagation: propagate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks work
+        callPurpose: Compare pick evidence, reset affected work and publish the choice in one embedded transaction.
+        failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: product.git::config user.name
+        callPurpose: Resolve the actor of the embedded writer when no override is configured.
         failurePropagation: propagate
       - dependencyId: dependency.beads
         operationRef: product.beads::query
@@ -5481,6 +5818,7 @@ operationContracts:
             - provider-formula-unserved
             - provider-failed
             - bad-choice
+            - bad-pick
             - choice-unsupported
         required: false
         summary: "The declared failure propagated from show or resolve."
@@ -5647,6 +5985,10 @@ operationContracts:
 
       - operationId: operation.record-choice
         callPurpose: Record or reopen a choice through the optional choice-capable tracker interface.
+        required: true
+        failurePropagation: propagate
+      - operationId: operation.record-pick
+        callPurpose: Exercise the optional checked-report operation of the tracker interface.
         required: true
         failurePropagation: propagate
   - operationId: operation.choose-a-tracker
@@ -6536,7 +6878,9 @@ operationContracts:
             - call-with-claim
             - call-unsupported
             - bad-choice
+            - bad-pick
             - choice-unsupported
+            - pick-unsupported
         required: false
         summary: "Why the pour failed, when the adapter said, or why a call was refused."
       - name: tracker
@@ -6582,6 +6926,32 @@ operationContracts:
           kind: type-ref
           typeId: type.formula-choice
         required: false
+      - name: pickRefs
+        valueType:
+          kind: list
+          itemType:
+            kind: scalar
+            scalar: string
+        required: false
+        cardinality: many
+        summary: The exact reported pick task IDs in formula order.
+      - name: stepRefsByKey
+        valueType:
+          kind: map
+          keyType:
+            kind: scalar
+            scalar: string
+          valueType:
+            kind: scalar
+            scalar: string
+        required: false
+        summary: The verified allocation references by authored step key in a partial pour.
+      - name: lastKnownAllocations
+        valueType:
+          kind: type-ref
+          typeId: type.pour-allocation-refs
+        required: false
+        summary: Historical allocation addresses whose current identity could not be confirmed.
     kind: command
     visibility: supporting
     idempotency:
@@ -6722,6 +7092,12 @@ operationContracts:
           the children and needs of the work already done.
         required: true
         failurePropagation: propagate
+      - operationId: operation.show-item
+        callPurpose: >-
+          Verify the explicit source of a capture by its identity, including
+          when the project's listing has not yet discovered that work.
+        required: false
+        failurePropagation: propagate
     externalCalls:
       - dependencyId: dependency.git
         operationRef: "product.git::config --local --get dotdiw.tracker"
@@ -6816,6 +7192,7 @@ operationContracts:
             - unwritable
             - not-installed
             - choice-unsupported
+            - pick-unsupported
         required: false
         summary: "Why nothing was written, when nothing was."
       - name: exitCode
@@ -7546,14 +7923,21 @@ operationContracts:
           this body's behalf: whatever command was given and not refused,
           unchanged, with the worker's terminal, a close under a session of
           its own, and bd show after it for what closed under that session;
-          the tracker's exit code is the worker's. Through its read extra,
+          the tracker's exit code is the worker's. Adapters that advertise
+          picks use the structured tracker operations for worker commands
+          and refuse native execution options such as auto-claim. Through its read extra,
           bd's own help: the command a word names, and how bd reads each
-          option of it. Through restore-status, restore a non-guard item that
+          option of it. The checked Beads close follows the parsed command,
+          including after global flags. It verifies reasons before any close,
+          applies them to their respective targets, and lets an explicitly
+          named later target keep its own reason. Through restore-status, restore a non-guard item that
           closed over open work, identified by the controller's observed snapshot, by an exact-ID batch
           even when the close receipt cannot be read. Public updates use the
           ordinary guard and revision checks; this recovery path is not a
           public update-item bypass. Through read-for-recovery, read closure facts when revision
           receipts are unreadable; that fallback can repair state but cannot authorize a successful close.
+          Through verify-close-membership, reconcile disputed membership by native ID before
+          forwarding a close.
         failurePropagation: propagate
       - dependencyId: dependency.git
         operationRef: "product.git::config --local --get dotdiw.tracker"
@@ -7657,8 +8041,9 @@ operationContracts:
             scalar: string
         required: false
         summary: >-
-          The command-line arguments as typed, forwarded to the tracker
-          unchanged.
+          The command-line arguments as typed. A pick-capable adapter answers
+          supported worker commands through structured operations. Its native
+          execution options are refused before forwarding any command.
         cardinality: many
       - name: tracker
         valueType:
@@ -8060,6 +8445,7 @@ operationContracts:
             - provider-formula-unserved
             - provider-failed
             - bad-choice
+            - bad-pick
             - choice-unsupported
         required: false
         summary: >-
@@ -8141,6 +8527,7 @@ operationContracts:
             - provider-formula-unserved
             - provider-failed
             - bad-choice
+            - bad-pick
             - choice-unsupported
         required: false
         summary: >-
@@ -8289,6 +8676,10 @@ operationContracts:
           Under the beads adapter: bd's own version, reported on the tracker
           line of --version.
         failurePropagation: propagate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks probe
+        callPurpose: Verify that the pinned companion can hold both writer gates and check work in the selected embedded store before advertising picks.
+        failurePropagation: translate
       - dependencyId: dependency.git
         operationRef: "product.git::config --local --get dotdiw.workspace"
         callPurpose: >-
@@ -8381,16 +8772,24 @@ operationContracts:
     visibility: internal-only
     externalCalls:
       - dependencyId: dependency.beads
-        operationRef: "product.beads::update"
-        callPurpose: Record the withdrawal of a selection invalidated by the new run member.
+        operationRef: product.beads::--version
+        callPurpose: Confirm that the native tracker matches the checked allocation writer.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks probe
+        callPurpose: Check that the embedded writer can allocate a sign-off and revise its prerequisite together.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks work
+        callPurpose: Allocate a sign-off and revise its prerequisite in one transaction, or read verified pick evidence before repairing choices affected by creation.
         failurePropagation: propagate
       - dependencyId: dependency.beads
-        operationRef: "product.beads::batch --json -f"
-        callPurpose: Reopen the affected work by exact issue ID after an added member invalidates its choice.
+        operationRef: "product.beads::update"
+        callPurpose: Check revision guard support, then withdraw invalidated choices and reopen affected work by guarded issue revision.
         failurePropagation: propagate
       - dependencyId: dependency.beads
         operationRef: product.beads::show
-        callPurpose: Read a created choice-relevant item's durable native revision when the create response omits it.
+        callPurpose: Confirm the allocated issue by exact ID and verify the receipt before returning a comparable item.
         failurePropagation: propagate
       - dependencyId: dependency.beads
         operationRef: product.beads::query
@@ -8407,6 +8806,10 @@ operationContracts:
           item's fields, each handed to bd as a value, and bd's JSON answer
           read as the record.
         failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: product.git::config user.name
+        callPurpose: Resolve the native author of the checked allocation when the environment does not supply one.
+        failurePropagation: translate
       - dependencyId: dependency.git
         operationRef: "product.git::config --local --get dotdiw.workspace"
         callPurpose: >-
@@ -8559,7 +8962,14 @@ operationContracts:
           kind: scalar
           scalar: boolean
         required: false
-        summary: "Resolve the previous submission with this token. Wait while its allocation cannot be verified. No new issue is allocated on this path."
+        summary: >-
+          Resolve the original submission with this token. An acknowledged ID must be read back.
+          A checked writer may submit with the same token when its authoritative allocation journal
+          confirms absence and atomically records a unique allocation. Otherwise the result remains pending.
+      - name: publicationPending
+        valueType: {kind: scalar, scalar: boolean}
+        required: false
+        summary: A migrated run root must be held in the native store from its allocation until the verified inventory is published.
     responseFields:
       - name: item
         valueType:
@@ -8620,6 +9030,22 @@ operationContracts:
   - operationId: operation.add-need
     visibility: internal-only
     externalCalls:
+      - dependencyId: dependency.beads
+        operationRef: product.beads::--version
+        callPurpose: Verify the target supports the checked migration relationship writer.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks probe
+        callPurpose: Verify the companion before writing a dependency between verified allocations.
+        failurePropagation: translate
+      - dependencyId: dependency.git
+        operationRef: product.git::config user.name
+        callPurpose: Identify the native actor for choice repair after the dependency changes.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks work
+        callPurpose: Read verified pick evidence before repairing choices affected by the new dependency.
+        failurePropagation: propagate
       - dependencyId: dependency.beads
         operationRef: "product.beads::list --json"
         callPurpose: "Read actual run membership and virtual choice prerequisites before adding an edge."
@@ -8720,23 +9146,20 @@ operationContracts:
     visibility: internal-only
     externalCalls:
       - dependencyId: dependency.beads
-        operationRef: product.beads::create
-        callPurpose: 'Under the beads adapter: the root, with the formula''s description and the means
-          to prove its run in its metadata, then one issue per step in the order the needs allow, each
-          blocked by the steps it needs; for a pour of a call, the guard first, and the root and each
-          calling step blocked by it.'
+        operationRef: product.beads::--version
+        callPurpose: Verify that the Beads CLI matches the embedded pick companion's supported version before any allocation.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks probe
+        callPurpose: Verify native checked work on the selected embedded store before allocating any run items.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::config set
+        callPurpose: Enable retained native relationship history before allocating an inline pick run.
         failurePropagation: propagate
       - dependencyId: dependency.beads
-        operationRef: product.beads::update
-        callPurpose: 'Under the beads adapter, for a pour of a call: the guard given the root''s run,
-          and the run''s label, once the root exists; and the root marked whole, its metadata otherwise
-          kept, once every item and need is made.'
-        failurePropagation: propagate
-      - dependencyId: dependency.beads
-        operationRef: product.beads::close
-        callPurpose: 'Under the beads adapter, for a pour of a call: the guard closed, once every item
-          and need of the pour is made and the root marked whole; and a guard dotdiw closes, where its
-          pour is known to be whole.'
+        operationRef: product.beads::dotdiw-beads-picks work
+        callPurpose: Allocate each issue against the original run, caller and prerequisites, reconcile interrupted allocation, and publish the verified inventory and ordinary guard release.
         failurePropagation: propagate
       - dependencyId: dependency.git
         operationRef: product.git::config --local --get dotdiw.workspace
@@ -8745,9 +9168,16 @@ operationContracts:
         failurePropagation: propagate
       - dependencyId: dependency.beads
         operationRef: product.beads::show
-        callPurpose: Read each choice owner before binding its exact prerequisite item IDs, while the
-          pour guard still holds.
+        callPurpose: Confirm which issue IDs still identify the original allocations when a partial pour is reported.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks activate
+        callPurpose: Verify the exact staged run and make the complete inventory and its guard release durable in one native transaction.
         failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: product.git::config user.name
+        callPurpose: Read the Beads actor for guarded activation when the environment does not supply one.
+        failurePropagation: translate
     requestFields:
       - name: tracker
         valueType:
@@ -8842,6 +9272,8 @@ operationContracts:
             - duplicate-step
             - bad-choice
             - choice-unsupported
+            - pick-unsupported
+            - bad-pick
         required: false
         summary: "Why the operation failed, when it did."
       - name: exitCode
@@ -8865,6 +9297,23 @@ operationContracts:
         summary: >-
           The guard a pour that failed part of the way left open, which holds
           the root and every calling step it made.
+      - name: stepIdsByKey
+        valueType:
+          kind: map
+          keyType:
+            kind: scalar
+            scalar: string
+          valueType:
+            kind: scalar
+            scalar: string
+        required: false
+        summary: Allocations keyed by the supplied step key, or the authored ID when no key was supplied. This preserves a partial receipt when an earlier allocation cannot be verified.
+      - name: lastKnownAllocations
+        valueType:
+          kind: type-ref
+          typeId: type.pour-allocation-refs
+        required: false
+        summary: Historical allocation addresses whose current identity could not be confirmed.
     kind: command
     idempotency:
       idempotencyClass: naturally-idempotent
@@ -8874,6 +9323,22 @@ operationContracts:
   - operationId: operation.close-item
     visibility: internal-only
     externalCalls:
+      - dependencyId: dependency.beads
+        operationRef: product.beads::--version
+        callPurpose: Verify that the Beads CLI matches the supported checked writer before selecting the close path.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks probe
+        callPurpose: Verify that the pinned companion can check closure under the native writer gates of this store.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks work
+        callPurpose: Check current pick evidence from the embedded inventory and submit one exact native checked close while the writer gates are held.
+        failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: product.git::config user.name
+        callPurpose: Resolve the Beads actor for the embedded companion when the environment does not supply one.
+        failurePropagation: translate
       - dependencyId: dependency.beads
         operationRef: "product.beads::blocked --json"
         callPurpose: >-
@@ -8886,6 +9351,10 @@ operationContracts:
           Advance the durable receipt before an eligible choice-relevant item
           closes, even before the first outcome exists. Already closed items
           and pour guards keep their original close behavior.
+        failurePropagation: propagate
+      - dependencyId: dependency.beads
+        operationRef: "product.beads::update --help"
+        callPurpose: Check native revision guard support before repairing a choice target.
         failurePropagation: propagate
       - dependencyId: dependency.beads
         operationRef: "product.beads::close"
@@ -9056,8 +9525,16 @@ operationContracts:
     visibility: internal-only
     externalCalls:
       - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks work
+        callPurpose: Resolve a checked native allocation receipt before reading the issue by ID.
+        failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: product.git::config user.name
+        callPurpose: Identify the actor when reading a native allocation receipt.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
         operationRef: product.beads::query
-        callPurpose: Validate available run metadata used by the shared revision projection for the requested item and its children.
+        callPurpose: Find omitted run evidence before issuing item ETags for the requested item and its children. Confirm the omitted record by ID or hold only the affected membership.
         failurePropagation: propagate
       - dependencyId: dependency.beads
         operationRef: "product.beads::show"
@@ -9116,6 +9593,11 @@ operationContracts:
           scalar: boolean
         required: false
         summary: Request the native identities of the parent and blocking prerequisites on the exact issue, used to reconcile migration relationships.
+      - name: sourceGoneIds
+        valueType: {kind: list, itemType: {kind: scalar, scalar: string}}
+        required: false
+        cardinality: many
+        summary: Confirmed retired source addresses. Only the named endpoint may be omitted if its native identity cannot be read.
     responseFields:
       - name: item
         valueType:
@@ -9135,6 +9617,17 @@ operationContracts:
           scalar: string
         required: false
         summary: Verified native identity of the parent. Absent for a detached issue when nativeNeedIds is present.
+      - name: nativeRunId
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+        summary: Verified native identity of the original run owner, independent of the item's current parent or the owner's display key.
+      - name: outsideRelationshipIds
+        valueType: {kind: list, itemType: {kind: scalar, scalar: string}}
+        required: false
+        cardinality: many
+        summary: Previously requested relationship addresses verified to belong to another project.
       - name: nativeNeedIds
         valueType:
           kind: list
@@ -9143,7 +9636,9 @@ operationContracts:
             scalar: string
         cardinality: many
         required: false
-        summary: Verified native prerequisite identities in the order of item.needs. An empty list confirms that the issue has no blocking prerequisites.
+        summary: >-
+          Native prerequisite identities in the order of item.needs. An empty entry represents
+          a confirmed omission during migration. An empty list confirms there are no blocking prerequisites.
       - name: allocationToken
         valueType:
           kind: scalar
@@ -9192,6 +9687,14 @@ operationContracts:
     kind: query
     visibility: internal-only
     externalCalls:
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks work
+        callPurpose: Confirm the complete pick run, evidence and eligible members together in the embedded inventory.
+        failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: product.git::config user.name
+        callPurpose: Resolve the Beads actor for the embedded companion when the environment does not supply one.
+        failurePropagation: translate
       - dependencyId: dependency.beads
         operationRef: "product.beads::list --json"
         callPurpose: >-
@@ -9304,9 +9807,60 @@ operationContracts:
         required: false
         cardinality: many
         summary: >-
-          On an unfiltered whole-run listing, the external records used to evaluate that
-          run's choices and required work. When supplied this covers the relevant foreign
-          calls and verification inputs. These records are separate from the run's members.
+          On an unfiltered whole-run listing, the evidence used to evaluate that run's
+          choices and required work. When supplied this covers the relevant foreign
+          calls and verification inputs. Scoped pick evidence may also include a member's
+          evaluation record. These records carry no item ETags. ReadRun covers the required
+          evidence with its run ETag. Public members in items carry comparable item ETags.
+      - name: eligibleIds
+        valueType:
+          kind: list
+          itemType:
+            kind: scalar
+            scalar: string
+        required: false
+        cardinality: many
+        summary: The eligible members of this full run, checked with the returned inventory and evidence in one native snapshot.
+      - name: pickEvidenceRevisions
+        valueType:
+          kind: map
+          keyType:
+            kind: scalar
+            scalar: string
+          valueType:
+            kind: scalar
+            scalar: string
+        required: false
+        summary: >-
+          Opaque native evidence revisions keyed by exact tracker item ID in this whole-run
+          listing. They cover prerequisites and decisions consulted for eligibility, including
+          in ordinary runs. ReadRun includes them in the run ETag and uses the relevant
+          revisions when evaluating picks.
+      - name: publishedStepIds
+        valueType:
+          kind: list
+          itemType:
+            kind: scalar
+            scalar: string
+        required: false
+        cardinality: many
+        summary: >-
+          On a whole-run listing with a verified publication inventory, the exact
+          tracker item IDs that may supply values for the formula's verification
+          templates and identify its published callers. Required for complete
+          listings of fresh pours from adapters advertising publishesRunInventory.
+          In these listings, runRoot and every published member carry the same
+          allocationIdentity as their exact item records.
+          With no verified publication inventory, ReadRun leaves slots unresolved and omits
+          formula calls. Later attachments remain in the listing and its
+          completion checks. ReadRun includes the binding in its run ETag.
+      - name: omittedPublishedStepIds
+        valueType: {kind: list, itemType: {kind: scalar, scalar: string}}
+        required: false
+        cardinality: many
+        summary: >-
+          In a complete migration inventory, unavailable ordinary members explicitly named
+          by the migration coordinator from its allocation journal. Ordinary reads never omit them.
       - name: runRoot
         valueType:
           kind: type-ref
@@ -9315,6 +9869,7 @@ operationContracts:
         summary: >-
           On an unfiltered whole-run listing, the requested root as read with its
           members and evidence. ReadRun uses this record when its ID matches the run.
+          This scoped record carries no item ETag. ReadRun covers it with the run ETag.
           Jira collects the requested members and the external evidence used by a choice,
           then confirms their versions and the root. A changed version triggers one retry.
           A missing root or repeated change fails the read. Both ordinary and choice runs confirm membership, including steps attached after pouring. The order of labels and native dependency links has no effect.
@@ -9350,8 +9905,20 @@ operationContracts:
     visibility: internal-only
     externalCalls:
       - dependencyId: dependency.beads
+        operationRef: product.beads::--version
+        callPurpose: Identify whether the native tracker supports the checked writer.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks probe
+        callPurpose: Verify the companion protocol and native store before selecting the checked writer.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks work
+        callPurpose: Bind changes to the issue and revision within the native transaction. Verify readiness when entering execution and apply any related graph edits together.
+        failurePropagation: propagate
+      - dependencyId: dependency.beads
         operationRef: product.beads::batch --json -f
-        callPurpose: 'Under the beads adapter: write status-only changes by exact ID with the native issue revision, or remove requested dependency edges before a parent change; rollback restores only edges actually removed.'
+        callPurpose: 'Under the beads adapter: apply supported dependency and parent changes. A batch without a native revision cannot provide an item ETag.'
         failurePropagation: propagate
       - dependencyId: dependency.beads
         operationRef: product.beads::update
@@ -9376,11 +9943,6 @@ operationContracts:
         operationRef: product.beads::list
         callPurpose: Read the complete choice run after a prerequisite changes, so the old choice cannot
           complete the revised work.
-        failurePropagation: propagate
-      - dependencyId: dependency.beads
-        operationRef: product.beads::batch
-        callPurpose: Reopen the invalidated choice owners, conditional work and downstream dependants
-          by exact IDs, in one native batch.
         failurePropagation: propagate
       - dependencyId: dependency.beads
         operationRef: product.beads::query
@@ -9426,7 +9988,9 @@ operationContracts:
         required: false
         summary: >-
           The status asked for. closed is refused as close-through-update:
-          close is the one way to close.
+          close is the one way to close. On a pick-capable tracker, a combined
+          start or assignment and relationship edit must satisfy the pick
+          holds of the resulting work. Refuse the entire update if held.
       - name: priority
         valueType:
           kind: scalar
@@ -9527,6 +10091,14 @@ operationContracts:
     visibility: internal-only
     externalCalls:
       - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks work
+        callPurpose: Read native ready items and their whole pick evidence from the same fenced embedded inventory.
+        failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: product.git::config user.name
+        callPurpose: Resolve the Beads actor for the embedded companion when the environment does not supply one.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
         operationRef: "product.beads::ready"
         callPurpose: >-
           Under the beads adapter: bd ready, without the steps of a cooked
@@ -9625,6 +10197,22 @@ operationContracts:
     visibility: internal-only
     externalCalls:
       - dependencyId: dependency.beads
+        operationRef: product.beads::--version
+        callPurpose: Identify whether the native tracker supports the checked writer.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks probe
+        callPurpose: Verify the companion protocol and native store before selecting the checked writer.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks work
+        callPurpose: Check and merge the claim under the embedded writer gates, then use verified pick evidence to repair affected choices.
+        failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: product.git::config user.name
+        callPurpose: Resolve the Beads actor for the guarded claim when the environment does not supply one.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
         operationRef: product.beads::show
         callPurpose: 'Under the beads adapter: the item read first, by the id given held whole, and after,
           the item as bd holds it.'
@@ -9633,7 +10221,8 @@ operationContracts:
         operationRef: product.beads::update
         callPurpose: 'Under the beads adapter: each label given set or unset under a metadata key of its
           own, all of it or none; bd names the item it wrote, and one other than the one read is not this
-          write''s.'
+          write''s. Choice repair checks revision guard support and guards each target against its
+          observed native revision before withdrawing or reopening it.'
         failurePropagation: propagate
       - dependencyId: dependency.git
         operationRef: product.git::config --local --get dotdiw.workspace
@@ -9646,14 +10235,13 @@ operationContracts:
           complete the revised work.
         failurePropagation: propagate
       - dependencyId: dependency.beads
-        operationRef: product.beads::batch
-        callPurpose: Reopen the invalidated choice owners, conditional work and downstream dependants
-          by exact IDs, in one native batch.
-        failurePropagation: propagate
-      - dependencyId: dependency.beads
         operationRef: product.beads::query
         callPurpose: Check the completeness of the native item listing before interpreting choice prerequisites,
           including items the ordinary listing may omit.
+        failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: product.git::config --local --get dotdiw.tracker
+        callPurpose: Resolve the tracker for the workspace holding unfinished migration allocations.
         failurePropagation: propagate
     requestFields:
       - name: tracker
@@ -9678,6 +10266,12 @@ operationContracts:
           scalar: string
         required: true
         summary: "The item whose claim the values are for."
+      - name: requireOpen
+        valueType:
+          kind: scalar
+          scalar: boolean
+        required: false
+        summary: Check that the step is not closed when publishing the values. RecordClaim requires this check.
       - name: values
         valueType:
           kind: list
@@ -9707,6 +10301,7 @@ operationContracts:
             - not-installed
             - no-workspace
             - unsupported
+            - step-closed
         required: false
         summary: "Why the operation failed, when it did."
       - name: exitCode
@@ -9949,6 +10544,10 @@ operationContracts:
         callPurpose: Record or reopen a choice through the optional choice-capable tracker interface.
         required: true
         failurePropagation: propagate
+      - operationId: operation.record-pick
+        callPurpose: Exercise the optional checked-report operation of the tracker interface.
+        required: true
+        failurePropagation: propagate
     externalCalls:
       - dependencyId: dependency.git
         operationRef: "product.git::rev-parse --local-env-vars"
@@ -9961,6 +10560,14 @@ operationContracts:
         callPurpose: >-
           A scratch repository for the check, keyed to a scratch workspace
           under the home, removed after the run; never live work.
+        failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: "product.git::config --local user.name"
+        callPurpose: Set the actor name for native writes in the scratch repository.
+        failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: "product.git::config --local user.email"
+        callPurpose: Set the actor email for native writes in the scratch repository.
         failurePropagation: propagate
       - dependencyId: dependency.git
         operationRef: "product.git::config --local dotdiw.workspace"
@@ -10057,8 +10664,9 @@ operationContracts:
           Each item not yet made read whole, under that lock with the
           listing and before anything is written into the target, its
           description and its means with it, since list-items need not carry
-          them; and of the target, an item an earlier run made and could not
-          read back, before anything more is written.
+          them. An item with unverified source membership stops the move
+          before any destination allocation. Also read an item an earlier
+          run made and could not read back, before anything more is written.
         required: true
         failurePropagation: propagate
       - operationId: operation.open-tracker
@@ -10107,6 +10715,18 @@ operationContracts:
         required: true
         failurePropagation: propagate
     externalCalls:
+      - dependencyId: dependency.beads
+        operationRef: product.beads::--version
+        callPurpose: Identify the destination's checked status writer before allocating copies.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks probe
+        callPurpose: Verify the compatible companion before restoring statuses or published roles.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks publish-migrated-run
+        callPurpose: Verify mapped issue identities and preserve the original formula roles before settlement.
+        failurePropagation: propagate
       - dependencyId: dependency.git
         operationRef: "product.git::config --local --get dotdiw.workspace"
         callPurpose: >-
@@ -10131,6 +10751,10 @@ operationContracts:
           The checkout, when the request carries no root, for the tracker
           door to read the workspace's adapter from.
         failurePropagation: propagate
+      - dependencyId: dependency.git
+        operationRef: product.git::config user.name
+        callPurpose: Select the native actor when publishing migrated roles on the destination.
+        failurePropagation: translate
     requestFields:
       - name: root
         valueType:
@@ -10242,6 +10866,7 @@ operationContracts:
             - same-tracker
             - item-refused
             - choice-unsupported
+            - pick-unsupported
         required: false
         summary: "Why the operation failed, when it did."
       - name: exitCode
@@ -11339,6 +11964,113 @@ operationContractTypes:
           kind: type-ref
           typeId: type.run-choice
         required: false
+  - typeId: type.pick-report
+    name: PickReport
+    kind: record
+    description: A durable report on the root, bound to one exact pick and basis.
+    fields:
+    - name: item
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    - name: basis
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    - name: result
+      valueType:
+        kind: enum-inline
+        values:
+        - pass
+        - filter-out
+        - undetermined
+      required: true
+    - name: evidence
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: evidenceVersion
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: observedAt
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+  - typeId: type.run-pick
+    name: RunPick
+    kind: record
+    description: The checked state of one poured pick in its run.
+    fields:
+    - name: item
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    - name: within
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: condition
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    - name: basis
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    - name: state
+      valueType:
+        kind: enum-inline
+        values:
+        - unevaluated
+        - waiting
+        - undetermined
+        - passed
+        - filtered
+        - pending
+        - stale
+        - inconsistent
+      required: true
+    - name: eligible
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: true
+    - name: reportable
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: true
+    - name: context
+      valueType:
+        kind: list
+        itemType:
+          kind: scalar
+          scalar: string
+      required: false
+      cardinality: many
+    - name: report
+      valueType:
+        kind: type-ref
+        typeId: type.pick-report
+      required: false
+    - name: history
+      valueType:
+        kind: list
+        itemType:
+          kind: type-ref
+          typeId: type.pick-report
+      required: false
+      cardinality: many
   - typeId: type.tracker-item
     name: TrackerItem
     kind: record
@@ -11484,9 +12216,11 @@ operationContractTypes:
         required: false
         summary: >-
           The item's ETag, as AIP-154 has it: a digest of its own fields, excluding
-          the ETag and the run's nativeChildren context, in the form "item/<id>/<digest>", quoted. The
-          tracker door stamps it on every record an adapter answers; an
-          adapter never gives it, and one given is replaced. A write given it
+          the ETag and the run's nativeChildren context, in the form "item/<id>/<digest>", quoted.
+          The tracker door stamps public item records and replaces any ETag supplied by an adapter.
+          Scoped runRoot and choiceContext records, scoped members whose retired call removed
+          their evidence, and recovery records with an unavailable revision carry no item ETag.
+          A write given an item ETag
           takes effect only while the item is as it was read.
       - name: within
         valueType:
@@ -11588,7 +12322,7 @@ operationContractTypes:
           kind: scalar
           scalar: boolean
         required: false
-        summary: The tracker cannot establish the required membership of this aggregate. It cannot satisfy an explicit prerequisite until its required work is known.
+        summary: The tracker cannot verify a step's run or caller, or an aggregate's required membership. The item cannot satisfy an explicit prerequisite until its membership is verified.
 
       - name: choiceEvidenceRevision
         valueType:
@@ -11617,6 +12351,87 @@ operationContractTypes:
           scalar: string
         required: false
         summary: The stable identity of the choice owner within its tracker store, used to bind the choice basis.
+      - name: pick
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+      - name: pickAfter
+        valueType:
+          kind: list
+          itemType:
+            kind: scalar
+            scalar: string
+        required: false
+        cardinality: many
+      - name: pickGates
+        valueType:
+          kind: list
+          itemType:
+            kind: scalar
+            scalar: string
+        required: false
+        cardinality: many
+      - name: pickIdentity
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+      - name: pickInventory
+        valueType:
+          kind: list
+          itemType:
+            kind: scalar
+            scalar: string
+        required: false
+        cardinality: many
+      - name: pickReports
+        valueType:
+          kind: list
+          itemType:
+            kind: type-ref
+            typeId: type.pick-report
+        required: false
+        cardinality: many
+      - name: filteredBy
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+      - name: parentRevision
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+        summary: The scoped revision of the native attachment, including prior moves that restored the original parent.
+      - name: dependencyRevision
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+        summary: The scoped revision of the native prerequisite list, including edits that restored its original contents.
+      - name: childRevision
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+        summary: The scoped revision of the native child collection, including additions and removals that restored the original membership.
+      - name: pickHistoryUnverified
+        valueType:
+          kind: scalar
+          scalar: boolean
+        required: false
+        summary: The tracker retains terminal pick receipts as history pending verification. They cannot authorize work or certify a disposition.
+
+
+      - name: allocationIdentity
+        valueType: {kind: scalar, scalar: string}
+        required: false
+        summary: An opaque allocation incarnation used to distinguish a reused address in exact, listed and acknowledged records.
+      - name: migrationPending
+        valueType: {kind: scalar, scalar: boolean}
+        required: false
+        summary: This native issue is an unfinished migration allocation and cannot authorize execution or onward migration.
   - typeId: type.run-step
     name: RunStep
     kind: record
@@ -11715,6 +12530,25 @@ operationContractTypes:
         summary: For a run with choices, every poured step, including unclaimed steps, with its current
           eligibility.
         cardinality: many
+      - name: picks
+        valueType:
+          kind: list
+          itemType:
+            kind: type-ref
+            typeId: type.run-pick
+        required: false
+        cardinality: many
+      - name: disposition
+        valueType:
+          kind: enum-inline
+          values:
+          - not-applicable
+        required: false
+      - name: filteredBy
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
   - typeId: type.tracker-edge
     name: TrackerEdge
     kind: record
@@ -11818,6 +12652,26 @@ operationContractTypes:
         required: false
         summary: The outcome required of the choice belonging to this step's own formula instance; its
           ordinary needs still apply.
+      - name: pick
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+        summary: The exact condition to evaluate. The poured item is an ordinary task.
+      - name: pickAfter
+        valueType:
+          kind: list
+          itemType:
+            kind: scalar
+            scalar: string
+        required: false
+        summary: Keys of earlier steps in this pick's stage. Require completion only from applicable steps.
+        cardinality: many
+      - name: pickOrdinal
+        valueType:
+          kind: scalar
+          scalar: integer
+        required: false
   - typeId: type.formula-step
     name: FormulaStep
     kind: record
@@ -11879,6 +12733,37 @@ operationContractTypes:
         required: false
         summary: The outcome required of the choice belonging to this step's own formula instance; its
           ordinary needs still apply.
+      - name: pick
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+        summary: The condition of an inline pick. Its task title is the same text. The reader assigns the pick an ID within this authored formula.
+  - typeId: type.pour-allocation-refs
+    name: PourAllocationRefs
+    kind: record
+    description: Addresses recorded for a pour attempt whose current occupants have not been verified as its allocations.
+    fields:
+      - name: rootId
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+      - name: guardId
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+      - name: stepIdsByKey
+        valueType:
+          kind: map
+          keyType:
+            kind: scalar
+            scalar: string
+          valueType:
+            kind: scalar
+            scalar: string
+        required: false
   - typeId: type.poured-call
     name: PouredCall
     kind: record
@@ -12064,7 +12949,7 @@ operationContractTypes:
           kind: scalar
           scalar: boolean
         required: false
-        summary: True when new choice pours support conditional eligibility, completion of the selected path and reopening in the same run. False or absent refuses new choice pours. An existing Beads choice can still be read, selected or reopened.
+        summary: True when new choice pours without picks support conditional eligibility, completion of the selected path and reopening in the same run. An existing Beads choice can still be read, selected or reopened.
       - name: replacesDeletedMembers
         valueType:
           kind: scalar
@@ -12077,6 +12962,25 @@ operationContractTypes:
           scalar: boolean
         required: false
         summary: "A migration records its original submission before dispatch. A proven unsent create can be sent, while an uncertain submission waits for its authenticated allocation. The recovered copy is reconciled with the current source before settlement."
+      - name: picks
+        valueType:
+          kind: scalar
+          scalar: boolean
+        required: false
+        summary: True when public pours can activate inline picks, including formulas that combine picks with a choice, and managed work checks accepted reports and exact task completion.
+      - name: publishesRunInventory
+        valueType: {kind: scalar, scalar: boolean}
+        required: false
+        summary: >-
+          A successful fresh pour supplies publishedStepIds and runRoot on a
+          complete whole-run listing. The root and every published member carry
+          verified allocation identities. Other inventories may omit these fields.
+      - name: nativeRelationshipIds
+        valueType: {kind: scalar, scalar: boolean}
+        required: false
+        summary: >-
+          Exact migration reads return native parent and prerequisite IDs in the same identity
+          space as allocationIdentity. Missing evidence for a retained relationship blocks the move.
   - typeId: type.tracker-actor
     name: TrackerActor
     kind: record
@@ -12163,6 +13067,11 @@ externalProductDependencies:
       - update
       - ready
       - "--version"
+      - dotdiw-beads-picks
+      - "dotdiw-beads-picks activate"
+      - "dotdiw-beads-picks probe"
+      - "dotdiw-beads-picks publish-migrated-run"
+      - "dotdiw-beads-picks work"
       - "every command dotdiw does not own, forwarded unchanged"
   - dependencyId: dependency.git
     productId: product.git

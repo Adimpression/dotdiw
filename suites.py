@@ -183,6 +183,26 @@ class TheMarks(unittest.TestCase):
             for d in node.decorator_list
         )
 
+    def test_each_workflow_invariant_runs_in_each_tracker_suite(self) -> None:
+        dotdiw_tests = load("test_dotdiw.py")
+        jira_tests = load("test_jira.py")
+        loader = unittest.TestLoader()
+        methods = set(loader.getTestCaseNames(dotdiw_tests.WorkflowInvariants))
+        self.assertTrue(methods)
+        for fixture, expected in (
+            (dotdiw_tests.LocalInlinePickReview, "fast"),
+            (dotdiw_tests.BeadsUnmanagedWorkflowInvariants, "bd"),
+            (dotdiw_tests.BeadsInlinePickReview, "bd"),
+            (jira_tests.JiraInlinePickReview, "fast"),
+        ):
+            with self.subTest(fixture=fixture.__name__, suite=expected):
+                discovered = {
+                    test._testMethodName
+                    for test in flatten(loader.loadTestsFromTestCase(fixture))
+                    if suite_of(test) == expected
+                }
+                self.assertLessEqual(methods, discovered)
+
     def test_a_test_that_skips_without_bd_says_it_runs_bd(self) -> None:
         for name in FILES:
             with open(os.path.join(HERE, name), encoding="utf-8") as fh:
