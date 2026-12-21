@@ -3,8 +3,9 @@
 
 The scenario that defines an adapter lives in dotdiw, as the helper of
 check-tracker that `dotdiw tracker check <name>` runs: open, describe,
-create, need, show, list, ready, the blocked close, the close, update and a
-composed pour, one result per operation. These tests run it through the
+create, need, show, list, ready, the blocked close, the close, update,
+a composed pour, claims, choices and picks, one result per operation.
+These tests run it through the
 door against every adapter present on this machine -- local always, beads
 when bd is on PATH, jira against the stub in test_jira.py -- and then move a
 workspace between each ordered pair of them and back, holding titles,
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DOTDIW = os.path.join(HERE, "dotdiw")
@@ -61,9 +63,9 @@ class Present:
     """A home with every adapter present installed, a stub Jira up, and a
     repository keyed to a workspace under that home; dotdiw loaded once."""
 
-    def __init__(self):
+    def __init__(self, jira_stub=None):
         self.home = tempfile.mkdtemp(prefix="dotdiw-tracker-home-")
-        self.site = test_jira.Site()
+        self.site = test_jira.Site(jira_stub)
         os.makedirs(os.path.join(self.home, ".dotdiw", "trackers"))
         shutil.copy(test_jira.ADAPTER, os.path.join(self.home, ".dotdiw", "trackers", "jira.py"))
         self.before = {
@@ -128,17 +130,108 @@ class EveryAdapterPresent(unittest.TestCase):
     """The scenario, through the door, against each adapter here."""
 
     present: Present
+    stub: test_jira.StubPropertyTasks
 
     @classmethod
     def setUpClass(cls):
-        cls.present = Present()
+        cls.stub = test_jira.StubPropertyTasks(auto_settle=True)
+        cls.present = Present(cls.stub)
 
     @classmethod
     def tearDownClass(cls):
         cls.present.close()
 
+    def test_conformance_rejects_an_adapter_that_ignores_the_claim_guard(self):
+        m = self.present.m
+        operations = m.TRACKERS["local"]["operations"]
+        record_values = operations["operation.record-values"]
+
+        def ignores_guard(request):
+            return record_values({k: v for k, v in request.items() if k != "requireOpen"})
+
+        with mock.patch.dict(operations, {"operation.record-values": ignores_guard}):
+            report = m.invoke(
+                "operation.check-tracker", {"root": self.present.repo, "name": "local"}
+            )
+        failed = [r for r in report["results"] if r["status"] == "fail"]
+        self.assertEqual([r["operation"] for r in failed], ["operation.record-values"], failed)
+        self.assertIn("requireOpen", failed[0]["detail"])
+
+    def test_conformance_rejects_a_later_task_as_published_evidence(self):
+        m = self.present.m
+        operations = m.TRACKERS["local"]["operations"]
+        list_items = operations["operation.list-items"]
+
+        def includes_later_items(request):
+            answer = list_items(request)
+            if answer.get("publishedStepIds"):
+                answer["publishedStepIds"] = [item["id"] for item in answer["items"]]
+            return answer
+
+        with mock.patch.dict(operations, {"operation.list-items": includes_later_items}):
+            report = m.invoke(
+                "operation.check-tracker", {"root": self.present.repo, "name": "local"}
+            )
+        failed = [r for r in report["results"] if r["status"] == "fail"]
+        self.assertEqual([r["operation"] for r in failed], ["operation.list-items"], failed)
+        self.assertIn("publishedStepIds", failed[0]["detail"])
+
+    def test_conformance_requires_the_allocation_of_each_published_role(self):
+        m = self.present.m
+        operations = m.TRACKERS["local"]["operations"]
+        list_items = operations["operation.list-items"]
+
+        def loses_allocation(request):
+            answer = list_items(request)
+            if published := answer.get("publishedStepIds"):
+                for item in answer["items"]:
+                    if item["id"] == published[0]:
+                        item.pop("allocationIdentity")
+            return answer
+
+        with mock.patch.dict(operations, {"operation.list-items": loses_allocation}):
+            report = m.invoke(
+                "operation.check-tracker", {"root": self.present.repo, "name": "local"}
+            )
+        failed = [r for r in report["results"] if r["status"] == "fail"]
+        self.assertEqual([r["operation"] for r in failed], ["operation.list-items"], failed)
+        self.assertIn("same allocation as its exact read", failed[0]["detail"])
+
+    def test_publication_preflight_must_match_the_advertised_capability(self):
+        m = self.present.m
+        local = m.TRACKERS["local"]
+        operations = local["operations"]
+        describe = operations["operation.describe-tracker"]
+        request = {"root": self.present.repo, "name": "local"}
+
+        def unsupported(fields):
+            answer = describe(fields)
+            answer["info"]["extras"] = ["upgrade"]
+            return answer
+
+        with mock.patch.dict(local, {"extras": {"upgrade": local["extras"]["upgrade"]}}):
+            report = m.invoke("operation.check-tracker", request)
+            failures = {
+                row["operation"]: row.get("detail")
+                for row in report["results"]
+                if row["status"] == "fail"
+            }
+            self.assertIn("publish-migrated-run", failures["operation.describe-tracker"])
+            with mock.patch.dict(operations, {"operation.describe-tracker": unsupported}):
+                report = m.invoke("operation.check-tracker", request)
+                self.assertEqual(report["status"], "completed", report)
+
     def test_the_scenario_passes_on_every_adapter(self):
         m = self.present.m
+        projects: set[str] = set()
+        handle = self.stub.handle
+
+        def observe_allocations(method, path, query, body):
+            if method == "POST" and path == "/rest/api/3/issue":
+                projects.add(body["fields"]["project"]["key"])
+            return handle(method, path, query, body)
+
+        self.enterContext(mock.patch.object(self.stub, "handle", observe_allocations))
         for name in self.present.names:
             with self.subTest(adapter=name):
                 out = m.invoke("operation.check-tracker", {"root": self.present.repo, "name": name})
@@ -160,6 +253,7 @@ class EveryAdapterPresent(unittest.TestCase):
                             "operation.pour-steps",
                             "operation.record-values",
                             "operation.record-choice",
+                            "operation.record-pick",
                         ].index(op),
                     ),
                 )
@@ -167,8 +261,12 @@ class EveryAdapterPresent(unittest.TestCase):
                     with self.subTest(adapter=name, operation=r["operation"]):
                         self.assertEqual(r["status"], "pass", r.get("detail"))
         # Jira's check filled its declared project and nothing else.
-        self.assertEqual(
-            {f["project"]["key"] for f in self.present.site.stub.issues.values()}, {"CHK"}
+        self.assertEqual(projects, {"CHK"})
+        self.assertFalse(
+            any(
+                job["name"].startswith("dotdiw.pick-terminal.") for job in self.stub.tasks.values()
+            ),
+            "Jira v5 conformance must leave unsupported picks unwritten",
         )
 
     def test_the_scenario_says_what_fails(self):
@@ -188,6 +286,11 @@ class EveryAdapterPresent(unittest.TestCase):
             "store": m.TRACKERS["local"]["store"],
         }
         real_close = lax["operations"]["operation.close-item"]
+        real_describe = lax["operations"]["operation.describe-tracker"]
+
+        def describes_supported_operations(request):
+            out = real_describe(request)
+            return dict(out, info=dict(out["info"], extras=[]))
 
         def closes_anything(request):
             out = real_close(request)
@@ -201,12 +304,13 @@ class EveryAdapterPresent(unittest.TestCase):
             return out
 
         lax["operations"]["operation.close-item"] = closes_anything
+        lax["operations"]["operation.describe-tracker"] = describes_supported_operations
         m.register_tracker("lax", lax)
         self.addCleanup(m.TRACKERS.pop, "lax", None)
         out = m.invoke("operation.check-tracker", {"root": self.present.repo, "name": "lax"})
         self.assertEqual(out["status"], "failed")
         failed = [r["operation"] for r in out["results"] if r["status"] != "pass"]
-        self.assertIn("operation.close-item", failed)
+        self.assertEqual(failed[0], "operation.close-item", out)
         self.assertIn("refused while an open need exists", out["summary"])
 
 
@@ -724,6 +828,13 @@ class MovingBetweenAdapters(unittest.TestCase):
                             len(before),
                             "a second run moves nothing",
                         )
+                        if dst == "jira":
+                            rows = {item["title"]: item["id"] for item in after}
+                            ready = present.ask(dst, "ready-items")
+                            self.assertIn(rows["Step Y"], {item["id"] for item in ready["items"]})
+                            closed = present.ask(dst, "close-item", id=rows["Step Y"])
+                            self.assertEqual(closed["status"], "completed", closed)
+                            self.assertIn(rows["mol-mv"], closed["closedIds"])
                     finally:
                         os.environ["HOME"] = present.home
                         m.forget_workspace(present.repo)

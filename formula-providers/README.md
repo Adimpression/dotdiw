@@ -91,6 +91,20 @@ called formula retains its own choice and uses its own step IDs. The provider
 stores declarations and placeholders; run values and choices live in the tracker.
 Dotdiw does not execute checks, AI selection or result maps.
 
+## Inline picks
+
+A pick is a step containing only `{"pick": "Condition to check"}`. Keep its
+position in the ordered `steps` list, including when the same condition appears
+twice. The directory provider reads picks from `.formula-picks.toml` and
+`.formula-picks.json`.
+
+A module serving inline picks declares `"picks": True` in `PROVIDER["info"]`.
+The runner supplies `dotdiw_formula_capabilities` before loading the module.
+Older runners omit it. Publish and serve formulas with picks only when
+`"picks" in globals().get("dotdiw_formula_capabilities", ())`. Apply the check
+to both `list` and `show` so a direct lookup on an older runner also refuses
+the formula. Ordinary formulas can still be served on older runners.
+
 ## How dotdiw holds a provider
 
 **Found, the home first.** `~/.dotdiw/formula-providers/<module>.py`, looked

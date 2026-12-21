@@ -54,6 +54,7 @@ INTERFACE = {
     "ReadyItems": "operation.ready-items",
     "RecordValues": "operation.record-values",
     "RecordChoice": "operation.record-choice",
+    "RecordPick": "operation.record-pick",
 }
 ADAPTERS = ("beads", "local")
 
@@ -115,6 +116,8 @@ BINDINGS = (
     "RecordWhatAStepFound",
     "RecordTheChoice",
     "RecordChoice",
+    "RecordThePick",
+    "RecordPick",
     "RecordClaim",
     "ReadRun",
     "CompareWhatWasRead",
@@ -230,6 +233,11 @@ def RecordWhatAStepFound(request: Any) -> Any:
 @journey("journey.record-the-choice")
 def RecordTheChoice(request: Any) -> Any:
     return load_dotdiw().invoke("operation.record-the-choice", request)
+
+
+@journey("journey.record-the-pick")
+def RecordThePick(request: Any) -> Any:
+    return load_dotdiw().invoke("operation.record-the-pick", request)
 
 
 @journey("journey.start-named-work")
@@ -570,6 +578,21 @@ def BeadsRecordChoice(request: Any) -> Any:
 @journey("journey.answer-through-the-tracker")
 def LocalRecordChoice(request: Any) -> Any:
     return load_dotdiw().invoke_adapter("local", "operation.record-choice", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def RecordPick(request: Any) -> Any:
+    return load_dotdiw().invoke_tracker("operation.record-pick", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def BeadsRecordPick(request: Any) -> Any:
+    return load_dotdiw().invoke_adapter("beads", "operation.record-pick", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def LocalRecordPick(request: Any) -> Any:
+    return load_dotdiw().invoke_adapter("local", "operation.record-pick", request)
 # <<< end bindings
 # fmt: on
 
