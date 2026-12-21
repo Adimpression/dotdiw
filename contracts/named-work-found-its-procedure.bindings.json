@@ -21,7 +21,8 @@
         "operationIds": [
           "operation.name-the-work",
           "operation.match-formulas",
-          "operation.pour-procedure"
+          "operation.pour-procedure",
+          "operation.record-the-pick"
         ],
         "invariantIds": [
           "invariant.work-starts-named"
@@ -216,6 +217,32 @@
         "observedAt"
       ],
       "source": "beadsIssues"
+    },
+    {
+      "bindingId": "binding.obs.pick-report-read-back",
+      "operationId": "operation.record-the-pick",
+      "eventClassId": "event.pick-report-read-back",
+      "observedLabels": [
+        "pick_report_read_back"
+      ],
+      "requiredFields": [
+        "moleculeId",
+        "pickId",
+        "result",
+        "settled",
+        "occurredAt",
+        "observedAt"
+      ],
+      "objectPassage": {
+        "observes": [
+          {
+            "objectId": "object.molecule",
+            "state": "poured",
+            "keyField": "moleculeId"
+          }
+        ]
+      },
+      "source": "dotdiwInvocations"
     }
   ],
   "reportBindings": [

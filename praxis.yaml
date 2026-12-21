@@ -192,6 +192,10 @@ minimumReview:
         Its run read shows the prerequisite basis and current eligibility;
         unselected steps remain open and a revision withdraws the old outcome.
   betrayal:
+    - riskId: risk.closed-pick-without-current-report
+      statement: >
+        A pick task is closed while the run has no current accepted pass.
+        Task status alone cannot authorize drafting or witness work as performed.
     - riskId: risk.work-begun-by-editing
       statement: >
         The first act is an edit. `dotdiw create` never runs, and it looks as

@@ -59,7 +59,7 @@ The table does not say which of the three an adapter is.
 
 **1. Start from the file dotdiw writes.** `dotdiw tracker new <name>` writes
 `<name>.py` in the current directory, or in the one given with `--at`. It holds
-the eleven required operations and an optional `record_choice` stub, each
+the eleven required operations and optional `record_choice` and `record_pick` stubs, each
 raising until you fill it, each docstring saying what
 it takes and answers, and the table at the end. Keep that shape: one function
 per operation, the table at the end, nothing printed anywhere. `jira.py` is a
@@ -107,8 +107,8 @@ refuses to run. `extras` names what the adapter offers beyond the interface;
 a simple adapter offers nothing.
 
 `operations` holds the eleven required operations by their ids, and may also
-hold `operation.record-choice`, each a callable of exactly one parameter named
-`request`.
+hold `operation.record-choice` and `operation.record-pick`. Each operation is
+a callable of exactly one parameter named `request`.
 `extras` holds callables of one `request` by name for what the interface does
 not cover. dotdiw calls these by name: `forward`, with every command it does
 not own and does not refuse, and, for a close, a `mark` and the ids it is
@@ -144,13 +144,18 @@ supplies the item whose closure constraints require restoration, including an
 ordinary task aggregating open work; the extra rejects guards and closed target
 statuses. Beads restores through its exact-ID batch without needing the
 failed close receipt to become readable first. An adapter without the extra
-uses `update-item` for recovery. Public Beads updates, including status-only
-updates, read and reject guards and write a relevant revision with their
-fields in the same native update, except status-only writes. Those use the
-exact-ID batch and its native issue revision, so deleting the target never
-redirects its status to a child. A choice-relevant status-only write is refused
-before changing anything if that Beads build exposes no native issue revision.
-Other updates retain the native ID-resolution limitation described below.
+uses `update-item` for recovery. The structured Beads API uses the pinned
+companion for status changes and for compound edits that require a checked
+transaction. Status changes fail before writing if the checked writer is
+unavailable. A write returns its acknowledged fields and supplies an ETag only
+when it can verify the acknowledged revision.
+
+Beads 1.3.4 refuses evidence changes that require withdrawing an existing
+choice. If an earlier version already saved the value, upgrade to Beads
+1.4.0-rc.4 with the matching Dotdiw companion, run `bd migrate schema` for
+the Beads store, and retry the identical claim. Dotdiw uses the saved value to repair the affected choice and reopen its
+completed work.
+
 List, show, children and ready read consistent native revision tokens for choice
 members and actual prerequisites, combined with the existing metadata receipts.
 They derive that relevance from metadata and avoid detailed hydration of unrelated
@@ -532,7 +537,7 @@ and print nothing. `jira.py` reads `JIRA_SITE`, `JIRA_EMAIL` and
 the file where it sits, one result per operation, without installing it and with
 nothing written beside it. The scenario fills the check target: under `scratch`,
 a workspace made for the run and removed afterwards, never live work. Fix each
-failing operation until twelve of twelve pass. Once the file is installed,
+failing operation until thirteen of thirteen pass. Once the file is installed,
 `dotdiw tracker list` shows its path and `dotdiw tracker check <name>` runs the
 same scenario. A tracker over a network is checked against a stub of its API, as
 `../test_jira.py` does for Jira, or against the one project or board it declares
@@ -552,11 +557,14 @@ formulas remain compatible. The starter leaves the capability off. Its optional
 stub can remain unimplemented until enabled. Add it with
 `operations["operation.record-choice"] = record_choice`.
 
-The shipped Beads adapter declares `choices=false`. Neither a top-level
-choice nor one inside a called formula can create items on Beads. Existing
+The shipped Beads adapter declares `choices=false` for formulas without picks.
+This applies to choices in the root and in called formulas. Its `picks`
+capability covers formulas that combine picks and choices. Existing
 choice owners continue to expose their records and accept checked decisions
 and explicit reopens. A missing owner or an ordinary issue cannot acquire
 a choice through this recovery path.
+Third-party adapters need both `picks=true` and `choices=true` to pour a
+combined formula. The choice write requires the same choice capability.
 
 A choice pour keeps the root's `choice` and each calling step's own choice;
 each `whenChoice` stays on its actual step. Bind `choiceNeeds` to the exact
@@ -727,11 +735,34 @@ Its unfiltered whole-run listing returns the root in `runRoot`, including on
 runs without choices. Jira confirms the collected versions of the members and
 their choice evidence, and reads the root again. If a version changes, dotdiw
 retries the listing once. A missing root or a second change fails the read.
-A Jira pour records the original step keys on its root. A fresh checkout can
-read the steps and their claims by key while Jira search catches up. The flat
-root records its original step count when created. Until every original key is
-published, a complete listing reports the unfinished pour. A complete
-listing checks that the issue named as guard is a guard belonging to that run.
+A Jira pour records each original role and its native issue ID on the root.
+The root also stores a publication receipt containing the member count and a
+digest of those IDs. A complete listing verifies that receipt and resolves the
+members by native ID while Jira search catches up. An unfinished publication
+holds completion. A listing of a guarded pour also verifies that the guard
+belongs to that run. Migration maps verified publication roles to the
+destination issue IDs before settling the copies.
+
+A tracker that can publish migrated runs lists `publish-migrated-run` in
+DescribeTracker's extras. `checkOnly: true` checks writer availability
+without allocating work. CreateItem gives the root `publicationPending: true`.
+The publication request names that root and each original member by its
+verified native address and, where required, its allocation token. Each
+member names its authored step and caller. A confirmed deletion can provide
+`replaces` with its predecessor's address and token. A successful publication
+releases the hold. An identical retry preserves the receipt.
+
+Older Local receipts identify members by creation timestamps. Use the original
+formula or a saved pour record to confirm which issue held each authored role.
+Pass a JSON object keyed by member ID to
+`dotdiw --tracker local recover-publication RUN --confirm-original ROLES_JSON`.
+Each value has the fields `step`, `within` (caller ID) and `calls` (formula ID).
+Use JSON `null` where a field did not apply. Restore any missing original
+member or changed role before recovery.
+
+For an earlier Beads adoption, rerun `adopt-inventory` with the original
+receipt. The adapter checks each authored role at creation and publication.
+An older receipt stays held until those checks pass.
 A migrated root retains its native task type and owns the calls added to it.
 A step that also owns a run uses its own issue key for those calls. An open required call holds that step in ReadRun, ReadyItems and CloseItem even while search omits the call. When an
 issue requires a particular calling step, independent sibling calls stay
@@ -758,16 +789,57 @@ A recent edit in the original checkout cannot put the retired key back into the 
 
 Migration compares the native IDs of the destination parent and Blocks prerequisites when deciding which edges to add, keep or remove. It reads the resulting relationships again before settling the copy. A resumed Jira allocation uses the parent, owner and caller identified on its original receipt. Both CreateItem and formula pour record the nested member's caller by native ID. ShowItem resolves its current key from the Blocks link after a rename.
 
+Migration records the source allocation beside each destination mapping. When
+Jira reassigns a source key, migration follows the original allocation and
+updates saved relationship addresses before reusing any copy. A historical
+mapping without source allocation evidence cannot authorize reuse.
+
 When the operator confirms deletion of a member, migration supplies its saved native ID with the last reported key. Jira matches the earlier membership role by that ID and records which allocation replaced it. A full listing resolves each generation by native ID and returns each live member once under its current key. The run ETag covers them all, including when one acquires another member's former key.
 
 Restoration can leave multiple members with the same step ID in one call. Each retains its own claim. If their recorded values for a verification slot disagree, the placeholder stays open. Equal recorded values can fill the slot. Closing a member leaves its value in this comparison.
 
 An exact source issue read can reveal run ownership that Jira search omitted, even after the move settled the target copy. Newly discovered work moves with its claims while the settled copy keeps its target edits.
 Migration reads each visible run owner's complete inventory before writing
-to the destination. A recorded member omitted by project search is copied
-with its claim. An unfinished inventory stops the move before any copy.
+to the destination. A published inventory names the root and the native
+allocation identities of the root and its published members. Migration checks
+these against the item records it copies. A recorded member omitted by project
+search is copied with its claim. An unfinished inventory stops the move before
+any copy.
 A resumed move can omit an unavailable ordinary member whose target copy it
 already recorded and whose removal the operator confirmed with `--source-gone`.
+The exception applies to a full migration inventory. Ordinary run reads still
+require every original member. Where an original allocation already transferred
+to the destination, replacement publication preserves its destination claims.
+
+Jira records unfinished allocations and relationship repairs on the native issue.
+The hold applies when that issue authorizes other work through a prerequisite,
+a required child, a caller, or a run owner. The migration journal records
+release intent before Jira transfers ownership. Retrying a confirmed release
+preserves later destination edits, including a closure. Adapter registration
+names have no effect on capability selection.
+
+### Orphaned Jira migration holds
+
+Resume the original migration with its journal whenever that record is available.
+Moving a journal aside leaves Jira's hold in place. Restore the journal to recover
+a formula member or run.
+
+For a standalone Jira copy whose journal cannot be recovered, a release manager
+can use the team's recovery process to confirm the original allocation and agree
+on its intended destination state. Save that audit evidence as a JSON object with
+`site`, `nativeId`, `allocationToken`, `sourceId`, `status`, `parent`, `needs`,
+and `values`. Use the configured Jira site URL, the numeric issue ID as a string,
+and the token and source from the original `dotdiw.migration-allocation` receipt.
+Use `null` for an absent parent, an array of native ID strings for prerequisites,
+and an array of `{"label": "...", "text": "..."}` objects for claim values in
+the agreed order. Obtain the receipt from a trusted record of the allocation.
+
+From the configured checkout, run
+`python3 /path/to/installed/jira.py recover-migration-hold /path/to/evidence.json`.
+The adapter verifies the issue, project, allocation receipt, and destination
+state. A closed or in-progress copy must satisfy the checks for that state.
+A failed check leaves the copy held.
+
 A completed pour can migrate after its released guard has been removed.
 Migration resolves a listed guard by key. A guard repurposed as a task moves with its own members and their claims. The actual guard state takes precedence over the search row. An open guard still holds the move. Local storage derives task ownership from
 recorded run membership, including for roots copied as ordinary tasks.
@@ -908,10 +980,11 @@ Jira submits an assignee with the other editable fields. A workflow transition
 receives the explicitly requested fields its screen accepts, including supplied
 values that already match the issue. Remaining fields go in the following
 edit. A required parent travels in the transition even when the request also
-removes dependencies. An edge that makes this parent unsafe is removed first,
-and the graph is checked again. A later failure identifies those saved removals.
-When the transition's parent is optional, an unsafe parent and all dependency
-removals wait until the transition succeeds. Unrelated removals always follow it. Both paths report an unknown assignee
+removes dependencies. Jira saves any removal needed to make that parent safe
+or to admit the start or assignment, then checks the graph again. A later
+failure identifies those saved removals. An unsafe optional parent waits for
+its conflicting dependencies to be removed. Removals unrelated to admission
+wait for transition acknowledgement. Both paths report an unknown assignee
 as `assignee-not-found`. If Jira
 keeps a required parent after accepting a revision, stale choices reopen.
 If a later write fails, the response identifies the
@@ -946,8 +1019,142 @@ choice runs. An ordinary edit does not fetch an unreadable ordinary dependent
 just to find out whether it has a choice. If a confirmed edit is followed by a
 failure invalidating required choice work, the failure names the saved issue
 and includes its confirmed record.
-The shared conformance scenario now has twelve checks: the twelfth exercises
-choices, or verifies that an adapter without the capability refuses the operation.
+The shared conformance scenario checks choices and picks separately. Each
+check verifies that an adapter without the capability refuses the operation.
+
+### Optional picks (interface 4)
+
+Advertise `picks=true` only when the adapter implements
+`operation.record-pick` and every managed work operation enforces the
+current accepted report and the exact pick task's completion. Persist the
+report on the run root before closing the pick task, or commit both in one
+write. An accepted report with an open pick task still holds later work.
+Retry the same terminal result against the same basis without replacing the
+original evidence reference or adding a second report.
+Keep a filter report pending until the exact pick task and the containing
+root are confirmed closed. Leave skipped work open and retain native
+blockers on required work during settlement.
+The `picks` capability includes formulas that combine picks and a choice.
+The `choices` capability governs formulas with choices alone.
+
+### Beads setup
+
+Build the Beads CLI from the `v1.4.0-rc.4` source release and put that
+`bd` first on `PATH`. Initialize the workspace in embedded mode and build
+the companion against a clean checkout of the same release.
+
+```sh
+(cd /path/to/beads-1.4.0-rc.4 && CGO_ENABLED=1 go build -tags=gms_pure_go -o /absolute/pinned/bin/bd ./cmd/bd)
+trackers/beads-picks/build.sh /path/to/beads-1.4.0-rc.4 /absolute/pinned/bin/dotdiw-beads-picks
+export PATH=/absolute/pinned/bin:$PATH
+export DOTDIW_BEADS_PICK_BRIDGE=/absolute/pinned/bin/dotdiw-beads-picks
+python -m unittest test_promise
+```
+
+Beads verifies the pinned 1.4.0-rc.4 CLI, embedded store and matching companion
+before advertising picks or starting a public pour. Build the companion with
+`trackers/beads-picks/build.sh` against the clean Beads source for that version.
+Put the executable on `PATH` as `dotdiw-beads-picks` or set
+`DOTDIW_BEADS_PICK_BRIDGE` to its absolute path. Activation checks the complete
+inventory and releases the pour guard in one native transaction. Flat and
+guarded pours bind each parent, prerequisite and caller to the issue allocated
+for that role. The companion is required before allocation. A legacy run with
+an incomplete required inventory stays held until its membership can be
+verified. Embedded storage records revisions for each issue's parent and dependency changes,
+including writes from a native process with event journaling disabled.
+Activated workspaces keep structured terminal routing even if the companion
+is removed.
+
+For a reopened member, prune completed run roots and released guards by ID.
+Keep the member's recorded prerequisites, including nested steps of a caller.
+An unavailable prerequisite keeps the reopened work held.
+
+#### Recover a legacy Beads inventory
+
+Use the original pour receipt and formula to supply **every original native
+member ID** and the original in-run prerequisites of each member. Use an empty
+array for a step with none. An inventory reconstructed from the current listing
+can miss a deleted step. The command checks the supplied inventory against
+native items and edges in one transaction and keeps existing work and claims.
+
+```sh
+dotdiw-beads-picks adopt-inventory /absolute/workspace/.beads tracker-actor <<'JSON'
+{"root":"work-abc","members":{"work-abc.1":[],"work-abc.2":["work-abc.1"]}}
+JSON
+```
+
+This recovery command supports legacy runs without picks. For a nested call,
+include the caller and its original nested steps in `members`. The command
+verifies the in-run dependencies and caller links against the original guard release in Dolt
+history. Flat legacy recovery also requires the workspace's original
+`witness.jsonl` entry for the completed pour. Supply `publicationCommit` from
+the Dolt commit that created its final witnessed member. Without that
+witness, the run stays held. List later authored attachments in `later`.
+The verifier checks whether they belonged to the run at publication, even
+when the issue was created independently.
+Once verified, the original member and prerequisite inventory is fixed. Only
+those original members can fill the formula's verification slots or appear as
+formula calls. Changes to an original member's step ID or caller withhold run
+verification.
+Restore any missing original member or prerequisite before retrying recovery.
+
+Reuse the same `correlationId` on `PourProcedure` or `PourSteps` retries to
+recover the original root, guard and steps. A published receipt can be replayed
+in a read-only workspace. A partial receipt puts addresses awaiting identity
+verification in `lastKnownAllocations`. Its ordinary root, guard, steps and
+calls identify verified allocations. A failed CLI pour prints its attempt ID. If the attempt
+is damaged, run `dotdiw-beads-picks retire-pour /absolute/workspace/.beads <attempt>`
+before pouring again. Retirement recovers the native allocation IDs and
+archives the partial receipt. For a published run, it also records the
+original root and any missing or replaced allocation, including the guard. Native issues remain
+available for inspection.
+
+Resuming a Beads migration that still needs to write to a mapped copy
+requires the original allocation receipt. A mapped key alone cannot verify
+which issue received the original migration. A confirmed rename updates the
+mapping. Deletion recovery checks the committed removal of the original
+allocation in Dolt history, following native renames and metadata edits.
+Deletions committed in a batch use the same check. A reverted deletion keeps
+the mapping held while the original copy survives.
+If the issue's identity can no longer be traced, migration leaves
+the mapping in place and refuses to create a replacement.
+
+### Jira picks
+
+The Jira adapter can pour and read picks and record undetermined observations
+in projects with Epic and Task issue types. The Jira REST API supplies current
+children and changelogs for known issue IDs. Search can omit a detached sign-off
+before it has been discovered. The shipped adapter holds pass and filter-out
+before any write because it cannot attest to that history. Prior terminal
+receipts remain visible as unverified history and cannot authorize work.
+Teams use their existing release exception process for fresh manual approval.
+When Jira applies a transition and its reply is lost, an exact read can confirm
+the native status and identify a known blocker. The response withholds a
+closure witness until evidence has been verified.
+
+Before pouring an inline pick run, Beads enables its embedded store's native
+event journal and disables automatic pruning. The companion versions each
+issue's own parent and child relationships from that history. A close uses the
+native coordination fence while leaving the accepted evidence revision intact.
+
+Work inherits holds through its native parent, verified caller, and the
+attachments of its run root. This includes cancelled branches and explicit
+pick requirements. Reports retain attachment revisions even if a run returns
+to its previous parent. A Jira child with an unreadable declared parent stays
+held until the parent can be verified.
+
+In Jira, an external approval linked directly to the owning run root is a
+condition for closing that root. To prevent a poured member from being assigned
+or started until the approval clears, make the member or its enclosing caller
+depend on the approval. The run ETag covers the root's settlement evidence as
+well as the members' eligibility.
+
+The comparison must cover the revisions of the evidence used to authorize
+the decision. A conditional write confined to the root can arbitrate
+competing reports while still accepting one against a changed prerequisite.
+Adapters with picks use structured tracker operations for managed commands,
+including ready and close. Native execution options such as `--claim-next`
+are refused on that path.
 
 ## Shipping it
 
@@ -962,7 +1169,7 @@ A tracker ships as a package.
 - **The place.** A package installs the file under `share/dotdiw/trackers/`.
   A copy in your home directory overrides it while you try a change, and
   copying the file to `~/.dotdiw/trackers/` works with no package at all.
-- **The proof.** Compatible means `dotdiw tracker check` passes twelve of twelve.
+- **The proof.** Compatible means `dotdiw tracker check` passes thirteen of thirteen.
   There is no central list of trackers to join. Run the check by path in your
   CI.
 - **The interface.** `info.interface` in the table holds the number of the

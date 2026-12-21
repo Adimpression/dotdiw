@@ -843,6 +843,60 @@
         ],
         "explanation": "The command line projects the operation; it decides nothing about what the operation means."
       }
+    },
+    {
+      "bindingId": "binding.cli-pick",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.record-the-pick",
+      "affordance": {
+        "label": "dotdiw pick",
+        "shape": "Read or report an inline pick for its checked basis.",
+        "command": "dotdiw pick <id> [<result> --basis <basis>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "<result>",
+            "to": "result"
+          },
+          {
+            "from": "--basis <basis>",
+            "to": "basis"
+          },
+          {
+            "from": "--evidence <ref>",
+            "to": "evidence"
+          },
+          {
+            "from": "--evidence-version <version>",
+            "to": "evidenceVersion"
+          },
+          {
+            "from": "--observed-at <time>",
+            "to": "observedAt"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.keep-what-a-run-found"
+        ],
+        "journeyIds": [
+          "journey.record-the-pick"
+        ],
+        "stepIds": [
+          "step.record-pick"
+        ],
+        "explanation": "This CLI command projects the pick operation."
+      }
     }
   ]
 }

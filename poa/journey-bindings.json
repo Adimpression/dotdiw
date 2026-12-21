@@ -83,6 +83,13 @@
       "implementationUnit": "trackers/jira.py::jira_record_choice",
       "implementationMode": "external-product-call-only",
       "privateHelpersUsed": false
+    },
+    {
+      "bindingId": "impl.jira-record-pick",
+      "operationId": "operation.record-pick",
+      "implementationUnit": "trackers/jira.py::jira_record_pick",
+      "implementationMode": "external-product-call-only",
+      "privateHelpersUsed": false
     }
   ]
 }
