@@ -5671,6 +5671,7 @@ def pour_steps(request: Request, *, stage_picks: bool, activate_picks: bool = Fa
             {
                 "root": root,
                 "title": s["title"],
+                "description": s.get("description"),
                 "parent": root_id,
                 "step": s["id"],
                 "claim": s.get("claim"),
@@ -5895,11 +5896,9 @@ def pour_guarded(
             if s.get("calls"):
                 own["calls"] = s["calls"]
                 own["guard"] = guard
-                described = keep_verify_using(
-                    s.get("description"), list(s.get("verifyUsing") or [])
-                )
-                if described:
-                    more["description"] = adf(described)
+            described = keep_verify_using(s.get("description"), list(s.get("verifyUsing") or []))
+            if described:
+                more["description"] = adf(described)
             if s.get("within"):
                 caller = targets[str(s["within"])]
                 own["within"] = caller.read()["key"]

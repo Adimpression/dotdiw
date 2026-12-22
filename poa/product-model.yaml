@@ -12630,7 +12630,7 @@ operationContractTypes:
           kind: scalar
           scalar: string
         required: false
-        summary: "On a calling step, the description of the formula it calls."
+        summary: "The authored step description, followed by the called formula's description when present."
       - name: verifyUsing
         valueType:
           kind: list

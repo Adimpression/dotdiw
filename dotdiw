@@ -2090,7 +2090,7 @@ PROG = "dotdiw"
 # Its own, not the version of the tool it wraps. `--version` used to forward to
 # bd, whose answer then had bd's name rewritten to this one -- so the tool
 # reported another tool's version as its own.
-VERSION = "5.1.0"
+VERSION = "6.0.0"
 
 TOP_N = 3
 
@@ -2761,6 +2761,8 @@ def load_formula(root: str, rel: str) -> dict[str, Any] | None:
                 "title": str(s.get("title") or s["id"]),
                 "needs": [str(n) for n in (s.get("needs") or [])],
             }
+            if isinstance(s.get("description"), str):
+                step["description"] = s["description"]
             if "when-choice" in s:
                 step["whenChoice"] = s["when-choice"]
             if "claim" in s:
@@ -2853,6 +2855,8 @@ def tracker_step(step: FormulaStep) -> TrackerStep:
         "title": step["title"],
         "needs": list(step.get("needs") or []),
     }
+    if step.get("description") is not None:
+        out["description"] = step["description"]
     if step.get("claim"):
         out["claim"] = step["claim"]
     if step.get("whenChoice") is not None:
@@ -6500,6 +6504,8 @@ def formula_body(said: Any) -> FormulaBody:
         if any(h["id"] == ident for h in held):
             raise ValueError("it has the step %s twice" % ident)
         step: FormulaStep = {"id": ident, "title": title, "needs": list(needs)}
+        if s.get("description") is not None:
+            step["description"] = s["description"]
         if "whenChoice" in s or "whenChoice" in told:
             step["whenChoice"] = s.get("whenChoice", told.get("whenChoice"))
         claim = s.get("claim", told.get("claim"))
@@ -12083,15 +12089,11 @@ def planned_steps(steps: list[Any], calls: list[dict[str, Any]]) -> list[Tracker
             needs = [step_key(path + [n]) for n in s.get("needs") or []]
             if within is not None and not needs:
                 needs = list(gate)
-            out: TrackerStep = {"key": key, "id": s["id"], "title": s["title"], "needs": needs}
+            out: TrackerStep = {"key": key, **tracker_step(s), "needs": needs}
             if "pick" in s:
                 out["pick"] = s["pick"]
                 out["pickAfter"] = [step_key(path + [n]) for n in s["pickAfter"]]
                 out["pickOrdinal"] = ordinal[key]
-            if s.get("claim"):
-                out["claim"] = s["claim"]
-            if s.get("whenChoice") is not None:
-                out["whenChoice"] = s["whenChoice"]
             if within is not None:
                 out["within"] = within
             call = called.get(s["id"])
@@ -12100,7 +12102,9 @@ def planned_steps(steps: list[Any], calls: list[dict[str, Any]]) -> list[Tracker
                 if call.get("choice"):
                     out["choice"] = call["choice"]
                 if call["desc"]:
-                    out["description"] = call["desc"]
+                    out["description"] = "\n\n".join(
+                        filter(None, (out.get("description"), call["desc"]))
+                    )
                 if call["verifyUsing"]:
                     out["verifyUsing"] = list(call["verifyUsing"])
             plan.append(out)
@@ -29550,8 +29554,8 @@ def local_pour(request: PourStepsRequest) -> PourStepsResponse:
                 ident = local_new_id(conn)
                 conn.execute(
                     "INSERT INTO items (id, title, kind, status, priority, parent, step, claim, "
-                    "run, created_at, updated_at) "
-                    "VALUES (?, ?, 'task', 'open', 2, ?, ?, ?, ?, ?, ?)",
+                    "run, description, created_at, updated_at) "
+                    "VALUES (?, ?, 'task', 'open', 2, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         ident,
                         s["title"],
@@ -29559,6 +29563,7 @@ def local_pour(request: PourStepsRequest) -> PourStepsResponse:
                         s["id"],
                         json.dumps(s["claim"]) if s.get("claim") else None,
                         root_id,
+                        s.get("description"),
                         now,
                         now,
                     ),
@@ -29571,12 +29576,11 @@ def local_pour(request: PourStepsRequest) -> PourStepsResponse:
                 if s.get("within") or s.get("calls"):
                     called = list(s.get("verifyUsing") or [])
                     conn.execute(
-                        "UPDATE items SET within_item = ?, calls = ?, description = ?, "
+                        "UPDATE items SET within_item = ?, calls = ?, "
                         "verify_using = ? WHERE id = ?",
                         (
                             ids[str(s["within"])] if s.get("within") else None,
                             s.get("calls") or None,
-                            s.get("description") or None,
                             json.dumps(called) if called else None,
                             ident,
                         ),
