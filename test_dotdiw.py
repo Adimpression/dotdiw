@@ -1222,7 +1222,9 @@ class Version(unittest.TestCase):
             [sys.executable, "-I", DOTDIW, "--version"], capture_output=True, text=True
         )
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertTrue(p.stdout.startswith("dotdiw "), p.stdout)
+        with open(os.path.join(HERE, "pyproject.toml"), "rb") as manifest:
+            version = tomllib.load(manifest)["project"]["version"]
+        self.assertEqual(p.stdout.splitlines()[0], "dotdiw %s" % version, p.stdout)
 
 
 @uses("bd")
@@ -1246,7 +1248,7 @@ class TheName(unittest.TestCase):
         lines = p.stdout.strip().split("\n")
         self.assertEqual(len(lines), 2, p.stdout)
         self.assertRegex(lines[1], r"^  tracker beads \d+(\.\d+)+$")
-        self.assertNotIn("5.0.0", lines[1], "the tracker underneath, not this tool")
+        self.assertNotIn(lines[0].removeprefix("dotdiw "), lines[1])
 
     def test_without_the_tracker_the_message_is_the_install_command(self):
         """Nothing on PATH but the system: one line, the command for the tracker
@@ -4951,7 +4953,8 @@ title = "The first step"
         self.assertIn("this repository is adopted; its tracker is", out)
 
         code, out = self.dotdiw("--version")
-        self.assertEqual(out.strip().split("\n")[1], "  tracker local 5.0.0", out)
+        tool, tracker = out.splitlines()
+        self.assertEqual(tracker, "  tracker local " + tool.removeprefix("dotdiw "), out)
 
         code, out = self.dotdiw("create", "Release v0.3.0 through the tap")
         self.assertEqual(code, 0, out)
@@ -6075,12 +6078,15 @@ class TheTrackerCommands(unittest.TestCase):
         env = dict(self.repo.env, PATH="/usr/bin:/bin")
         code, out = self.repo.dotdiw("init", "--prefix", "w", env=env)
         self.assertEqual(code, 0, out)
+        code, version = self.repo.dotdiw("--version", env=env)
+        self.assertEqual(code, 0, version)
+        local_version = re.escape(version.splitlines()[0].removeprefix("dotdiw "))
         code, out = self.repo.dotdiw("tracker", "list", env=env)
         self.assertEqual(code, 0, out)
         lines = [line for line in out.splitlines() if line.strip()]
         self.assertEqual(len(lines), 2, out)
         self.assertRegex(lines[0], r"^  beads\s+not installed\s+shipped$")
-        self.assertRegex(lines[1], r"^  local\s+5\.0\.0\s+shipped\s+\(this checkout\)$")
+        self.assertRegex(lines[1], rf"^  local\s+{local_version}\s+shipped\s+\(this checkout\)$")
         code, out = self.repo.dotdiw("tracker", "check", "local", env=env)
         self.assertEqual(code, 0, out)
         self.assertEqual(out.count("  pass  operation."), 13, out)
@@ -6170,9 +6176,10 @@ class TheTrackerCommands(unittest.TestCase):
         self.assertEqual(moved[steps["Install cleanly from the tap"]]["parent"], root)
         # A root moves as a task until question.how-migrate-copies-a-root is settled.
         self.assertEqual(moved[root]["kind"], "task")
-        self.assertEqual(
-            repo.dotdiw("--version")[1].strip().split("\n")[1], "  tracker local 5.0.0"
-        )
+        code, out = repo.dotdiw("--version")
+        self.assertEqual(code, 0, out)
+        tool, tracker = out.splitlines()
+        self.assertEqual(tracker, "  tracker local " + tool.removeprefix("dotdiw "), out)
 
         code, out = repo.dotdiw("tracker", "migrate", "beads", "local")
         self.assertEqual(code, 0, out)
