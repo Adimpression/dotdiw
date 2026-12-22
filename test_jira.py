@@ -6147,13 +6147,16 @@ class TheHostedAdapter(unittest.TestCase):
         self.assertEqual(len(self.site.stub.requests), before, "nothing reached the site")
 
     def test_it_is_listed_from_the_home_and_passes_the_check(self):
+        code, version = self.home.dotdiw("--version")
+        self.assertEqual(code, 0, version)
+        local_version = re.escape(version.splitlines()[0].removeprefix("dotdiw "))
         code, out = self.home.dotdiw("tracker", "list")
         self.assertEqual(code, 0, out)
         self.assertRegex(
             out,
             r"(?m)^  jira\s+0\.1, site 1001\.0\.0-stub\s+loaded, from .*/\.dotdiw/trackers/jira\.py$",
         )
-        self.assertRegex(out, r"(?m)^  local\s+5\.0\.0\s+shipped\s+\(this checkout\)$")
+        self.assertRegex(out, rf"(?m)^  local\s+{local_version}\s+shipped\s+\(this checkout\)$")
         code, out = self.home.dotdiw("tracker", "check", "jira")
         self.assertEqual(code, 0, out)
         self.assertEqual(out.count("  pass  operation."), 13, out)
