@@ -105,6 +105,7 @@ class StubJira:
         self.link_ids = {}  # (prerequisite, waiter) -> the Jira link ID
         self.comments = {}  # key -> [text]
         self.comment_at = {}  # key -> [the moment each comment was written]
+        self.comment_records = {}  # immutable issue ID -> native comments by position
         self.ticks = 0  # the moments the stub writes, one apart
         self.changelog = {}  # key -> native field and relationship changes, oldest first
         self.history_window = 100
@@ -130,6 +131,29 @@ class StubJira:
         # yet, or with the fields a search still shows of it -- its
         # properties among them under _properties.
         self.lagging = {}
+
+    def discussion(self, key):
+        native = self.issues[key].get("_nativeId", key)
+        saved = self.comment_records.get(native, {})
+        times = self.comment_at.get(key, [])
+        return [
+            saved.get(n)
+            or {
+                "id": f"legacy-{native}-{n}",
+                "author": MYSELF,
+                "body": {
+                    "type": "doc",
+                    "version": 1,
+                    "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}],
+                },
+                **(
+                    {"created": self.at(times[n])}
+                    if n < len(times) and times[n] is not None
+                    else {}
+                ),
+            }
+            for n, text in enumerate(self.comments.get(key, []))
+        ]
 
     def issue(self, key, wanted="", props="", stale=None):
         fields = self.issues.get(key)
@@ -164,7 +188,6 @@ class StubJira:
                         },
                     }
                 )
-        times = self.comment_at.get(key, [])
         shown = dict(
             fields,
             issuelinks=fields.get("issuelinks", links),  # a search's, where it lags
@@ -173,25 +196,11 @@ class StubJira:
                 "name": fields["_status"],
                 "statusCategory": {"key": STATUSES[fields["_status"]]},
             },
+            # Issue-field projection can omit the native comment properties.
             comment={
                 "comments": [
-                    dict(
-                        {
-                            "body": {
-                                "type": "doc",
-                                "version": 1,
-                                "content": [
-                                    {"type": "paragraph", "content": [{"type": "text", "text": t}]}
-                                ],
-                            }
-                        },
-                        **(
-                            {"created": self.at(times[n])}
-                            if n < len(times) and times[n] is not None
-                            else {}
-                        ),
-                    )
-                    for n, t in enumerate(self.comments.get(key, []))
+                    {k: v for k, v in row.items() if k != "properties"}
+                    for row in self.discussion(key)
                 ]
             },
         )
@@ -251,7 +260,13 @@ class StubJira:
         return when.strftime("%Y-%m-%dT%H:%M:%S.000+0000")
 
     def reassign_key(self, old, renamed, replacement=None):
-        for records in (self.issues, self.properties, self.comments, self.changelog):
+        for records in (
+            self.issues,
+            self.properties,
+            self.comments,
+            self.comment_at,
+            self.changelog,
+        ):
             if old in records:
                 records[renamed] = records.pop(old)
             if replacement in records:
@@ -658,21 +673,46 @@ class StubJira:
                             self.properties.setdefault(key, {})[prop["key"]] = prop["value"]
                         return 204, None
                 return 400, {"errorMessages": ["no such transition"]}
-        if rest[:1] == ["issue"] and len(rest) == 3 and rest[2] == "comment" and method == "POST":
+        if rest[:1] == ["issue"] and 3 <= len(rest) <= 4 and rest[2] == "comment":
             key = rest[1]
             if key not in self.issues:
                 return 404, {"errorMessages": ["Issue does not exist"]}
+            if method == "GET":
+                rows = self.discussion(key)
+                if len(rest) == 4:
+                    row = next((row for row in rows if row["id"] == rest[3]), None)
+                    return (200, row) if row else (404, {"errorMessages": ["No visible comment"]})
+                start = int(query.get("startAt", ["0"])[0])
+                limit = min(self.page_size, int(query.get("maxResults", ["50"])[0]))
+                return 200, {
+                    "startAt": start,
+                    "total": len(rows),
+                    "comments": rows[start : start + limit],
+                }
+            if method != "POST" or len(rest) != 3:
+                return 405, {}
             doc = (body or {}).get("body") or {}
-            text = "".join(
-                leaf.get("text", "")
-                for node in doc.get("content") or []
-                for leaf in node.get("content") or []
-            )
+
+            def read_text(node):
+                if node.get("type") == "hardBreak":
+                    return "\n"
+                return node.get("text", "") + "".join(map(read_text, node.get("content") or []))
+
+            text = read_text(doc)
             self.comments.setdefault(key, []).append(text)
             times = self.comment_at.setdefault(key, [])
             times.extend([None] * (len(self.comments[key]) - 1 - len(times)))
             times.append(self.tick())
-            return 201, {"id": str(len(self.comments[key]))}
+            comment = {
+                "id": str(times[-1]),
+                "author": MYSELF,
+                "created": self.at(times[-1]),
+                "body": doc,
+                "properties": (body or {}).get("properties") or [],
+            }
+            native = self.issues[key].get("_nativeId", key)
+            self.comment_records.setdefault(native, {})[len(self.comments[key]) - 1] = comment
+            return 201, comment
         if rest == ["issueLink"] and method == "POST":
             prerequisite = ((body or {}).get("inwardIssue") or {}).get("key")
             waiter = ((body or {}).get("outwardIssue") or {}).get("key")
@@ -1866,8 +1906,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
     def test_guarded_writer_stages_exact_pick_properties_before_any_release(self):
         home = Home(self.site)
         self.addCleanup(home.close)
-        code, reply = home.dotdiw("init", "--tracker", "jira", "--prefix", "CHK")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, home.dotdiw, "init", "--tracker", "jira", "--prefix", "CHK")
         choice = {"options": ["send", "hold"], "needs": ["draft"], "chooser": "human"}
         steps: list[dict[str, Any]] = [
             {"id": "assess", "title": "Assess the request", "calls": "assess"},
@@ -1950,8 +1989,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
                 for method, path in self.stub.requests[start:]
             )
         )
-        code, reply = home.dotdiw("pick", root, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, home.dotdiw, "pick", root, "--json")
         run = json.loads(reply)
         self.assertEqual(
             [(row["item"], row["within"]) for row in run["picks"]], [(renewal, caller)]
@@ -2005,8 +2043,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
             self.stub.settle(task.task.path.rsplit("/", 1)[1])
             self.assertEqual(task.confirm(), task.value)
             self.confirm_evidence(slot)
-        code, reply = home.dotdiw("pick", root, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, home.dotdiw, "pick", root, "--json")
         verified = json.loads(reply)
         self.assertEqual(
             verified["picks"][0]["history"],
@@ -2036,8 +2073,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
         self.assertEqual(len(interrupted["stepIds"]), len(steps), interrupted)
         self.assertIn(interrupted["stepIds"][2], interrupted["summary"])
         self.assertEqual(self.stub.issues[interrupted["guardId"]]["_status"], "To Do")
-        code, reply = home.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, home.dotdiw, "ready", "--json")
         ready = {row["id"] for row in json.loads(reply)}
         self.assertTrue({interrupted["rootId"], *interrupted["stepIds"]}.isdisjoint(ready), ready)
 
@@ -2052,8 +2088,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
         self.addCleanup(home.close)
 
         def run(*args):
-            code, reply = home.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, home.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         run("init", "--tracker", "jira", "--prefix", "CHK")
@@ -2243,8 +2278,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
     def test_failed_guard_receipt_leaves_the_activated_inventory_held(self):
         home = Home(self.site)
         self.addCleanup(home.close)
-        code, reply = home.dotdiw("init", "--tracker", "jira", "--prefix", "CHK")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, home.dotdiw, "init", "--tracker", "jira", "--prefix", "CHK")
         dispatch = self.stub.dispatch
 
         def refuse_receipt(method, path, query, body):
@@ -2277,8 +2311,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
         root, guard = interrupted["rootId"], interrupted["guardId"]
         self.assertEqual(self.stub.issues[guard]["_status"], "Done")
         self.assertNotIn(self.jira.PICK_ACTIVATION, self.stub.properties[guard])
-        code, reply = home.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, home.dotdiw, "ready", "--json")
         visible = {item["id"] for item in json.loads(reply)}
         self.assertTrue(visible.isdisjoint([root, *interrupted["stepIds"]]))
         code, reply = home.dotdiw("pick", root, "--json")
@@ -2301,8 +2334,7 @@ class JiraPickPropertyArbitration(unittest.TestCase):
                 adapter.write(f'\nTRACKER["info"]["picks"] = {enabled!r}\n')
 
         def run(home, *args):
-            code, reply = home.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, home.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         for home in (writer, reader):
@@ -2455,8 +2487,7 @@ title = "Dispatch the report"
             adapter.write('\nTRACKER["info"]["picks"] = True\n')
 
         def run(*args):
-            code, reply = home.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, home.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         run("init", "--tracker", "jira", "--prefix", "CHK")
@@ -2518,8 +2549,7 @@ when-choice = "hold"
                 adapter.write('\nTRACKER["info"]["picks"] = True\n')
 
             def downstream(*args):
-                code, reply = remote.dotdiw(*args)
-                self.assertEqual(code, 0, reply)
+                code, reply = ok_command(self, remote.dotdiw, *args)
                 return json.loads(reply) if "--json" in args else reply
 
             downstream("init", "--tracker", "jira", "--prefix", "OTH")
@@ -2808,8 +2838,7 @@ title = "Record dispatch"
         self.addCleanup(home.close)
 
         def run(*args):
-            code, reply = home.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, home.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         def put(issue, name, value):
@@ -3026,8 +3055,7 @@ class JiraPickV5Refusal(unittest.TestCase):
         self.where = {"root": self.home.path}
 
     def run_ok(self, home, *args):
-        code, reply = home.dotdiw(*args)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, home.dotdiw, *args)
         return json.loads(reply) if "--json" in args else reply
 
     def write_formula(self, home):
@@ -3063,13 +3091,7 @@ title = "Deliver"
     def offered(self):
         return {row["id"] for row in self.run_ok(self.home, "ready", "--json")}
 
-    def test_excluding_a_native_signoff_requires_a_current_decision(self):
-        self.check_excluded_signoff(False)
-
-    def test_reapproval_does_not_revive_a_vote_that_excluded_a_signoff(self):
-        self.check_excluded_signoff(True)
-
-    def check_excluded_signoff(self, accepted):
+    def test_excluded_native_signoffs_require_a_current_decision(self):
         def choice(owner):
             return self.run_ok(self.home, "choice", owner, "--json")["choice"]
 
@@ -3081,39 +3103,53 @@ title = "Deliver"
         definition = '[choice]\noptions = ["send", "hold"]\nneeds = %s\nchooser = "human"\n'
         authority = self.pour(
             "authority",
-            definition % "[]" + '[[steps]]\nid = "alternative"\nwhen-choice = "send"\n',
+            definition % "[]"
+            + "".join(
+                f'[[steps]]\nid = "alternative-{n}"\nwhen-choice = "send"\n' for n in range(2)
+            ),
         )
-        parent, (signoff,) = authority["rootId"], authority["stepIds"]
-        release = self.pour(
-            "release",
-            definition % '["assessment"]'
-            + '[[steps]]\nid = "assessment"\n[[steps]]\nid = "delivery"\nwhen-choice = "send"\n',
-        )
-        root, (assessment, delivery) = release["rootId"], release["stepIds"]
-        self.run_ok(self.home, "close", assessment)
+        parent = authority["rootId"]
         vote(parent, "hold")
-        self.run_ok(self.home, "update", signoff, "--parent", assessment)
-        before = choice(root)
-        self.assertTrue(before["prerequisitesMet"], before)
-        if accepted:
-            vote(root, "send", before["basis"])
-            self.assertIn(delivery, self.offered())
+        observed = dotdiw_tests().TrackerObservations()
+        releases = []
+        for accepted, signoff in zip((False, True), authority["stepIds"], strict=True):
+            release = self.pour(
+                f"release-{signoff.lower()}",
+                definition % '["assessment"]'
+                + '[[steps]]\nid = "assessment"\n[[steps]]\nid = "delivery"\nwhen-choice = "send"\n',
+            )
+            root, (assessment, delivery) = release["rootId"], release["stepIds"]
+            self.run_ok(self.home, "close", assessment)
+            self.run_ok(self.home, "update", signoff, "--parent", assessment)
+            before = choice(root)
+            self.assertTrue(before["prerequisitesMet"], before)
+            history = observed.basis_history("authority-decision")
+            original = history.read("issued", before["basis"])
+            if accepted:
+                vote(root, "send", original)
+                history.submit("issued", "completed")
+                self.assertIn(delivery, self.offered())
+            releases.append((accepted, root, delivery, original, history))
 
-        # Keep the consumer unread throughout the reopen and reselection.
+        # Both consumers stay unread while their shared authority is reopened.
         self.run_ok(self.home, "choice", parent, "--reopen", "--basis", choice(parent)["basis"])
         vote(parent, "hold")
-        code, reply = self.home.dotdiw("choice", root, "send", "--basis", before["basis"])
-        self.assertNotEqual(code, 0, reply)
-        current = choice(root)
-        self.assertNotEqual(before["basis"], current["basis"])
-        self.assertTrue(current["prerequisitesMet"], current)
-        self.assertNotIn(delivery, self.offered())
-        self.assert_pick_holds_execution(delivery, root)
-
-        vote(root, "send", current["basis"])
-        self.assertIn(delivery, self.offered())
-        self.run_ok(self.home, "close", delivery)
-        self.assertEqual(self.stub.issues[delivery]["_status"], "Done")
+        for accepted, root, delivery, original, history in releases:
+            with self.subTest(previously_selected=accepted):
+                history.edit("authority-decision")
+                history.edit("authority-decision")
+                code, _ = self.home.dotdiw("choice", root, "send", "--basis", original)
+                history.submit("issued", "failed" if code else "completed")
+                current = choice(root)
+                self.assertTrue(current["prerequisitesMet"], current)
+                fresh = history.read("current", current["basis"])
+                self.assert_pick_holds_execution(delivery, root)
+                vote(root, "send", fresh)
+                history.submit("current", "completed")
+                self.assertIn(delivery, self.offered())
+                self.run_ok(self.home, "close", delivery)
+                self.assertEqual(self.stub.issues[delivery]["_status"], "Done")
+        observed.verify(self)
 
     def test_reapproval_of_an_inherited_signoff_requires_a_fresh_release_vote(self):
         def choice(owner):
@@ -3227,8 +3263,7 @@ title = "Deliver"
             self.assertNotEqual(vote(root, before["basis"])[0], 0)
             releases.append((root, before["basis"]))
 
-        code, reply = vote(owner)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, vote, owner)
         prior = []
         for root, old in releases:
             fresh = choice(root)
@@ -3238,17 +3273,14 @@ title = "Deliver"
             prior.append((root, fresh["basis"]))
 
         reopen(owner)
-        code, reply = vote(owner)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, vote, owner)
         for root, old in prior:
             self.assertNotEqual(vote(root, old)[0], 0)
-            code, reply = vote(root)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, vote, root)
         self.assertTrue(set(deliveries) <= self.offered())
 
         reopen(owner)
-        code, reply = vote(owner, outcome="stop")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, vote, owner, outcome="stop")
         self.assertTrue(set(deliveries).isdisjoint(self.offered()))
         for ship in deliveries:
             self.assert_pick_holds_execution(ship, owner)
@@ -3442,21 +3474,15 @@ when-choice = "send"
             self.run_ok(peer, "choice", root, "send", "--basis", basis)
         self.assertIn(ship, {item["id"] for item in self.run_ok(peer, "ready", "--json")})
 
-    def test_temporary_pick_need_retires_the_original_basis(self):
-        self.check_temporary_pick_need_retires_the_original_basis()
-
-    def test_temporary_pick_need_on_a_required_signoff_retires_the_original_basis(self):
-        self.check_temporary_pick_need_retires_the_original_basis(transitive=True)
-
-    def test_temporary_pick_need_on_a_required_native_child_retires_the_original_basis(self):
-        self.check_temporary_pick_need_retires_the_original_basis(
-            transitive=True, native_child=True
-        )
-
-    def check_temporary_pick_need_retires_the_original_basis(
-        self, *, transitive=False, native_child=False
-    ):
+    def test_temporary_pick_needs_retire_the_original_approval_bases(self):
         _, pick, _, _ = self.existing_pick_run(None)
+        observed = dotdiw_tests().TrackerObservations()
+        for route in ("coordinator", "signoff", "native-child"):
+            with self.subTest(route=route):
+                self.observe_temporary_pick_needs(observed, pick, route)
+        observed.verify(self)
+
+    def observe_temporary_pick_needs(self, observed, pick, route):
         run = self.pour(
             "dispatch",
             """[choice]
@@ -3478,10 +3504,10 @@ when-choice = "send"
             "id": self.stub.issues[parent]["_nativeId"],
         }
         waiter = parent
-        if transitive:
+        if route != "coordinator":
             signoff = self.run_ok(self.home, "create", "Release sign-off", "--json")["id"]
             waiter = signoff
-            if native_child:
+            if route == "native-child":
                 waiter = self.run_ok(
                     self.home, "create", "Sign-off evidence", "--parent", signoff, "--json"
                 )["id"]
@@ -3492,28 +3518,36 @@ when-choice = "send"
         def read():
             return self.run_ok(self.home, "choice", root, "--json")["choice"]
 
+        history = observed.basis_history("approval-need")
         for native in (False, True):
             with self.subTest(native=native):
                 before = read()
+                issued = f"issued-{native}"
+                history.read(issued, before["basis"])
                 self.assertTrue(before["prerequisitesMet"], before)
                 if native:
                     self.stub.links.append((pick, waiter))
                 else:
                     self.run_ok(self.home, "dep", "add", waiter, pick)
+                history.edit("approval-need")
                 self.assertTrue(read()["evidencePending"])
                 if native:
                     self.stub.links.remove((pick, waiter))
                 else:
                     self.run_ok(self.home, "dep", "remove", waiter, pick)
+                history.edit("approval-need")
                 fresh = read()
                 self.assertTrue(fresh["prerequisitesMet"], fresh)
-                self.assertNotEqual(before["basis"], fresh["basis"])
+                history.read(f"restored-{native}", fresh["basis"])
                 refused = self.jira.jira_record_choice(
                     dict(self.where, id=root, outcome="send", basis=before["basis"])
                 )
+                history.submit(issued, refused["status"])
                 self.assertEqual(refused.get("reason"), "changed-since-read", refused)
                 self.assertNotIn(delivery, self.offered())
-        self.run_ok(self.home, "choice", root, "send", "--basis", read()["basis"])
+        basis = history.read("selected", read()["basis"])
+        self.run_ok(self.home, "choice", root, "send", "--basis", basis)
+        history.submit("selected", "completed")
         self.assertIn(delivery, self.offered())
 
     def assert_ready_shares_choice_scope(self, size):
@@ -3824,48 +3858,37 @@ when-choice = "send"
         self.stub.links.append((assessment, consumer))
         return assessment, pick, delivery["rootId"], consumer
 
-    def test_unavailable_pick_evidence_cannot_certify_a_clean_item_etag(self):
+    def test_item_and_run_etags_follow_verified_hold_evidence(self):
         model = in_process(self, self.home.env, "dotdiw_jira_hold_comparison")
-        assessment, pick, _, consumer = self.assessment_consumer()
-        clean = self.run_ok(self.home, "show", consumer, "--json")["etag"]
-        self.stub.links.append((pick, assessment))
-        held = self.run_ok(self.home, "show", consumer, "--json")
-        self.assertTrue(held["evidencePending"], held)
-        self.assertNotEqual(held["etag"], clean)
-        self.stub.unread.add(pick)
-        for etag in (clean, held["etag"]):
-            compared = model.invoke(
-                "operation.compare-what-was-read", dict(self.where, tracker="jira", etags=[etag])
-            )
-            self.assertEqual(compared.get("reason"), "adapter-failed", compared)
-            self.assertIn("503", compared["summary"])
-
-    def test_ordinary_run_and_item_etags_include_verified_pick_holds(self):
-        model = in_process(self, self.home.env, "dotdiw_jira_ordinary_run_hold")
         assessment, pick, root, consumer = self.assessment_consumer()
         where = dict(self.where, tracker="jira")
 
-        def compare(etag):
-            return model.invoke("operation.compare-what-was-read", dict(where, etags=[etag]))
+        def compare(**request):
+            return model.invoke("operation.compare-what-was-read", dict(where, **request))
 
-        clean = model.invoke("operation.read-run", dict(where, id=root))["run"]["etag"]
+        before = model.invoke("operation.read-run", dict(where, id=root))["run"]["etag"]
+        clean = self.run_ok(self.home, "show", consumer, "--json")["etag"]
         self.assertIn(consumer, self.offered())
         self.stub.links.append((pick, assessment))
         self.assertNotIn(consumer, self.offered())
         current = model.invoke("operation.read-run", dict(where, id=root))["run"]["etag"]
-        self.assertNotEqual(current, clean)
-        self.assertEqual(compare(clean).get("changed"), [clean])
-        self.assertEqual(compare(current).get("changed"), [])
-        shown = self.run_ok(self.home, "show", consumer, "--json")
-        for filters in ({}, {"run": root}, {"parent": root}):
-            with self.subTest(filters=filters):
-                rows = model.invoke_tracker(
-                    "operation.list-items", dict(where, scope="all", **filters)
-                )
-                row = next(item for item in rows["items"] if item["id"] == consumer)
-                self.assertTrue(row["evidencePending"], row)
-                self.assertEqual(row["etag"], shown["etag"])
-                self.assertEqual(compare(row["etag"]).get("changed"), [])
+        self.assertCountEqual(compare(etags=[before, clean, current])["changed"], [before, clean])
+
+        views = {"show": self.run_ok(self.home, "show", consumer, "--json")}
+        for name, filters in (("all", {}), ("run", {"run": root}), ("parent", {"parent": root})):
+            rows = model.invoke_tracker("operation.list-items", dict(where, scope="all", **filters))
+            views[name] = next(item for item in rows["items"] if item["id"] == consumer)
+        observed = dotdiw_tests().TrackerObservations()
+        frame = observed.projections()
+        frame.item(consumer, views, pending=True)
+        frame.compare(compare)
+        observed.verify(self)
+
+        self.stub.unread.add(pick)
+        for etag in (clean, views["show"]["etag"]):
+            compared = compare(etags=[etag])
+            self.assertEqual(compared.get("reason"), "adapter-failed", compared)
+            self.assertIn("503", compared["summary"])
 
     def test_refuses_a_new_pick_pour_before_allocating_and_keeps_ordinary_runs(self):
         self.assertFalse(self.jira.jira_describe(self.where)["info"]["picks"])
@@ -4013,8 +4036,7 @@ class JiraPublicPickSafety(unittest.TestCase):
         return home
 
     def run_ok(self, home, *args):
-        code, output = home.dotdiw(*args)
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, home.dotdiw, *args)
         return json.loads(output) if "--json" in args else output
 
     def pour(self, home):
@@ -4028,6 +4050,59 @@ class JiraPublicPickSafety(unittest.TestCase):
 
     def ready_ids(self):
         return {i["id"] for i in self.run_ok(self.home, "ready", "--json")}
+
+    def observe_jira_order(self, graph, actions, *, watch=None, blocker=None):
+        contracts = dotdiw_tests()
+        observed = contracts.TrackerObservations()
+        model = in_process(self, self.home.env, "jira_order_contracts")
+        where = dict(root=self.home.path, tracker="jira")
+        statuses = {"To Do": "open", "In Progress": "in_progress", "Done": "closed"}
+
+        def native_state():
+            return {item: statuses[self.stub.issues[item]["_status"]] for item in graph["tasks"]}
+
+        def assigned(item):
+            return (self.stub.issues[item].get("assignee") or {}).get("accountId")
+
+        events = observed.trace(graph, native_state())
+        diagnostics = []
+        for item, operation in actions:
+            observed.ready(graph, native_state(), self.ready_ids(), watch=watch)
+            prior = len(self.stub.requests)
+            assignee = assigned(item)
+            if operation == "close":
+                reply = model.invoke_tracker("operation.close-item", dict(where, id=item))
+            else:
+                fields = (
+                    {"status": "in_progress"}
+                    if operation == "start"
+                    else {"assignee": MYSELF["accountId"]}
+                )
+                reply = model.invoke_tracker(
+                    "operation.update-item", dict(where, id=item, **fields)
+                )
+            diagnostics.append(reply["summary"])
+            assignment = (
+                {"requested": MYSELF["accountId"], "before": assignee, "saved": assigned(item)}
+                if operation == "assign"
+                else None
+            )
+            expects = (blocker or {}).get(item)
+            evidence = {}
+            if expects:
+                evidence["refusal"] = {
+                    "blockers": [expects] if isinstance(expects, str) else expects,
+                    "transitions": [
+                        path
+                        for verb, path in self.stub.requests[prior:]
+                        if verb == "POST" and path.endswith("/transitions")
+                    ],
+                }
+            contracts.observe_tracker_work(
+                events, item, operation, reply, native_state(), assignment=assignment, **evidence
+            )
+        observed.ready(graph, native_state(), self.ready_ids(), watch=watch)
+        observed.verify(self, diagnostics)
 
     def assert_child_held(self, child, blocker):
         offered = self.ready_ids()
@@ -4160,18 +4235,30 @@ class JiraPublicPickSafety(unittest.TestCase):
         root, (leaf,) = run["rootId"], run["stepIds"]
         self.run_ok(self.home, "update", root, "--parent", coordinator)
         self.run_ok(self.home, "dep", "add", coordinator, signoff)
-        self.assert_child_held(leaf, signoff)
-        code, refused = self.home.dotdiw("update", leaf, "--assignee", "me")
-        self.assertNotEqual(code, 0, refused)
-        self.assertIn(signoff, refused)
-        self.assertIsNone(self.stub.issues[leaf].get("assignee"))
-        self.assertEqual(self.stub.issues[root]["_status"], "To Do")
-        self.run_ok(self.home, "close", signoff)
-        self.assertIn(leaf, self.ready_ids())
-        self.run_ok(self.home, "update", leaf, "--assignee", "me", "--status", "in_progress")
-        self.run_ok(self.home, "close", leaf)
-        self.assertEqual(self.stub.issues[leaf]["_status"], "Done")
-        self.assertEqual(self.stub.issues[root]["_status"], "Done")
+        graph = dotdiw_tests().tracker_graph(
+            coordinator,
+            root,
+            leaf,
+            signoff,
+            needs={coordinator: [signoff]},
+            members={root: [leaf]},
+            automatic=[root],
+            scopes={leaf: {"run": root}, root: {"parent": coordinator}},
+        )
+        self.observe_jira_order(
+            graph,
+            [
+                (leaf, "start"),
+                (leaf, "assign"),
+                (leaf, "close"),
+                (signoff, "close"),
+                (leaf, "assign"),
+                (leaf, "start"),
+                (leaf, "close"),
+            ],
+            watch=[leaf],
+            blocker={leaf: signoff},
+        )
 
     def test_members_can_complete_the_aggregate_their_coordinator_requires(self):
         for name, content in (
@@ -4194,15 +4281,33 @@ class JiraPublicPickSafety(unittest.TestCase):
                     required, leaf = root, step
                 self.run_ok(self.home, "update", required, "--parent", coordinator)
                 self.run_ok(self.home, "dep", "add", coordinator, required)
-                self.assert_child_held(sibling, (required, leaf))
-                self.assertIn(leaf, self.ready_ids())
-                self.run_ok(
-                    self.home, "update", leaf, "--assignee", "me", "--status", "in_progress"
+                members = {required: [leaf]}
+                if required != root:
+                    members[root] = [required]
+                graph = dotdiw_tests().tracker_graph(
+                    *dict.fromkeys((coordinator, sibling, root, required, leaf)),
+                    needs={coordinator: [required]},
+                    members=members,
+                    automatic=members,
+                    scopes={
+                        sibling: {"parent": coordinator},
+                        required: {"parent": coordinator},
+                        leaf: {"run": root, **({"caller": required} if required != root else {})},
+                    },
                 )
-                self.run_ok(self.home, "close", leaf)
-                self.assertEqual(self.stub.issues[leaf]["_status"], "Done")
-                self.assertEqual(self.stub.issues[required]["_status"], "Done")
-                self.assertIn(sibling, self.ready_ids())
+                self.observe_jira_order(
+                    graph,
+                    [
+                        (sibling, "assign"),
+                        (sibling, "start"),
+                        (sibling, "close"),
+                        (leaf, "assign"),
+                        (leaf, "start"),
+                        (leaf, "close"),
+                    ],
+                    watch=[sibling, leaf],
+                    blocker={sibling: (required, leaf)},
+                )
 
     def test_called_step_waits_for_open_external_signoff(self):
         approval = self.approval_run()
@@ -4224,18 +4329,33 @@ class JiraPublicPickSafety(unittest.TestCase):
                 (caller,) = made["stepIds"]
                 leaf = made["calls"][0]["stepIds"][0]
                 self.stub.links.append((signoff, caller))
-                self.assert_child_held(leaf, signoff)
-                code, refused = self.home.dotdiw("update", leaf, "--assignee", "me")
-                self.assertNotEqual(code, 0, refused)
-                self.assertIn(signoff, refused)
-                self.assertIsNone(self.stub.issues[leaf].get("assignee"))
-                self.run_ok(self.home, "close", signoff)
-                self.assertIn(leaf, self.ready_ids())
-                self.run_ok(
-                    self.home, "update", leaf, "--assignee", "me", "--status", "in_progress"
+                root = made["rootId"]
+                members = {owner: [signoff], caller: made["calls"][0]["stepIds"], root: [caller]}
+                graph = dotdiw_tests().tracker_graph(
+                    owner,
+                    signoff,
+                    root,
+                    caller,
+                    *members[caller],
+                    needs={caller: [signoff]},
+                    members=members,
+                    automatic=[owner] if with_pick else [owner, caller, root],
+                    scopes={leaf: {"caller": caller, "run": root}},
                 )
-                self.run_ok(self.home, "close", leaf)
-                self.assertEqual(self.stub.issues[leaf]["_status"], "Done")
+                self.observe_jira_order(
+                    graph,
+                    [
+                        (leaf, "start"),
+                        (leaf, "assign"),
+                        (leaf, "close"),
+                        (signoff, "close"),
+                        (leaf, "assign"),
+                        (leaf, "start"),
+                        (leaf, "close"),
+                    ],
+                    watch=[leaf],
+                    blocker={leaf: signoff},
+                )
 
     def test_inline_pick_run_can_satisfy_its_coordinators_prerequisite(self):
         coordinator = self.run_ok(self.home, "create", "Coordinate", "--json")["id"]
@@ -4280,8 +4400,7 @@ class JiraPublicPickSafety(unittest.TestCase):
         self.run_ok(self.home, "dep", "add", held, branch)
         model = in_process(self, self.home.env, "jira_root_approval_scope")
         where = dict(root=self.home.path, tracker="jira")
-        read = model.invoke("operation.read-run", dict(where, id=root))
-        self.assertEqual(read["status"], "completed", read)
+        read = ok_reply(self, model.invoke, "operation.read-run", dict(where, id=root))
         choose("--reopen")
         choose("hold")
         compared = model.invoke(
@@ -4319,12 +4438,10 @@ class JiraPublicPickSafety(unittest.TestCase):
                     self.pour(self.home)
                 ship = self.run_ok(self.home, "create", "Deliver", "--json")["id"]
                 self.stub.links.append((handoff, ship))
-                self.assertIn(ship, self.ready_ids())
-                self.run_ok(self.home, "update", ship, "--assignee", "me")
-                self.run_ok(self.home, "update", ship, "--status", "in_progress")
-                self.run_ok(self.home, "close", ship)
-                self.assertEqual(self.stub.issues[ship]["_status"], "Done")
-                self.assertEqual(self.stub.issues[earlier]["_status"], "To Do")
+                graph = dotdiw_tests().tracker_graph(
+                    earlier, handoff, ship, needs={handoff: [earlier], ship: [handoff]}
+                )
+                self.observe_jira_order(graph, [(ship, "assign"), (ship, "start"), (ship, "close")])
 
     def test_scoped_nested_leaf_inherits_the_callers_revoked_approval(self):
         authority = self.approval_run()
@@ -4534,8 +4651,7 @@ class JiraPublicPickSafety(unittest.TestCase):
         where = dict(root=self.home.path, tracker="jira")
 
         def read(root):
-            reply = model.invoke("operation.read-run", dict(where, id=root))
-            self.assertEqual(reply["status"], "completed", reply)
+            reply = ok_reply(self, model.invoke, "operation.read-run", dict(where, id=root))
             return reply["run"]
 
         releases = []
@@ -4602,8 +4718,6 @@ class JiraPublicPickSafety(unittest.TestCase):
                     self.assertEqual(compared["status"], wanted, compared)
 
     def test_open_direct_prerequisites_hold_start_and_assignment_with_or_without_picks(self):
-        model = in_process(self, self.home.env, "jira_uniform_start_prerequisites")
-        where = dict(root=self.home.path, tracker="jira")
         for pick in (False, True):
             with self.subTest(pick=pick):
                 with open(os.path.join(self.home.path, "release.formula.toml"), "w") as f:
@@ -4614,19 +4728,12 @@ class JiraPublicPickSafety(unittest.TestCase):
                     )
                 run = self.run_ok(self.home, "formula", "pour", "release", "--json")
                 inspect, ship = run["stepIds"][:2]
-                self.assertNotIn(ship, self.ready_ids())
-                for fields in ({"status": "in_progress"}, {"assignee": MYSELF["accountId"]}):
-                    reply = model.invoke_tracker(
-                        "operation.update-item", dict(where, id=ship, **fields)
-                    )
-                    self.assertEqual(reply["status"], "failed", reply)
-                    self.assertIn(inspect, reply["summary"])
-                    self.assertEqual(self.stub.issues[ship]["_status"], "To Do")
-                    self.assertIsNone(self.stub.issues[ship].get("assignee"))
-                self.run_ok(self.home, "close", inspect)
-                self.assertIn(ship, self.ready_ids())
-                self.run_ok(self.home, "update", ship, "--status", "in_progress")
-                self.assertEqual(self.stub.issues[ship]["_status"], "In Progress")
+                graph = dotdiw_tests().tracker_graph(inspect, ship, needs={ship: [inspect]})
+                self.observe_jira_order(
+                    graph,
+                    [(ship, "start"), (ship, "assign"), (inspect, "close"), (ship, "start")],
+                    blocker={ship: inspect},
+                )
 
     def test_unreadable_direct_prerequisite_still_holds_managed_start(self):
         _, _, pick, delivery = self.pour(self.home)
@@ -4795,8 +4902,8 @@ class JiraPublicPickSafety(unittest.TestCase):
                 self.assertEqual(self.stub.issues[task]["_status"], "In Progress")
                 self.assertNotIn((unrelated, task), self.stub.links)
 
-    def test_create_update_and_ready_return_comparable_public_items(self):
-        _, audit, pick, delivery = self.pour(self.home)
+    def test_public_item_projections_and_comparison_share_evidence(self):
+        root, audit, pick, delivery = self.pour(self.home)
         parent = self.run_ok(self.home, "create", "Coordinate", "--json")["id"]
         self.stub.links.append((delivery, parent))
         model = in_process(self, self.home.env, "jira_public_operation_etags")
@@ -4807,43 +4914,70 @@ class JiraPublicPickSafety(unittest.TestCase):
             self.assertEqual(answer["status"], "completed", answer)
             return answer
 
-        def check(item):
-            shown = ask("show-item", id=item["id"])["item"]
-            self.assertEqual(item["etag"], shown["etag"], (item, shown))
-            current = model.invoke(
-                "operation.compare-what-was-read", dict(where, etags=[item["etag"]])
-            )
-            self.assertEqual(
-                (current["status"], current.get("changed")), ("completed", []), current
-            )
-            self.stub.dispatch(
-                "PUT", f"/rest/api/3/issue/{item['id']}", {}, {"fields": {"summary": "Revised"}}
-            )
-            changed = model.invoke(
-                "operation.compare-what-was-read", dict(where, etags=[item["etag"]])
-            )
-            self.assertEqual(changed.get("changed"), [item["etag"]], changed)
+        def compare(**request):
+            return model.invoke("operation.compare-what-was-read", dict(where, **request))
 
-        for mutation in ("create", "update"):
-            with self.subTest(mutation=mutation):
-                item = (
-                    ask("create-item", title="Task", parent=parent)["item"]
-                    if mutation == "create"
-                    else ask(
-                        "update-item",
-                        id=ask("create-item", title="Task")["item"]["id"],
-                        parent=parent,
-                    )["item"]
-                )
-                check(item)
-                self.assertTrue(item["evidencePending"])
-        for key in (audit, pick):
-            with self.subTest(ready=key):
-                queue = {item["id"]: item for item in ask("ready-items")["items"]}
-                self.assertIn(key, queue)
-                check(queue[key])
+        def revise(key):
+            status, reply = self.stub.dispatch(
+                "PUT", f"/rest/api/3/issue/{key}", {}, {"fields": {"summary": "Revised"}}
+            )
+            self.assertEqual(status, 204, reply)
+
+        created = ask("create-item", title="Created under hold", parent=parent)["item"]
+        moved = ask(
+            "update-item",
+            id=ask("create-item", title="Moved under hold")["item"]["id"],
+            parent=parent,
+        )["item"]
+        direct_parent = ask("create-item", title="Ancestor of a directly held child")["item"]["id"]
+        child = ask("create-item", title="Directly held", parent=direct_parent)["item"]["id"]
+        self.stub.links.append((pick, child))
+        control = ask("create-item", title="Unrelated comparison control")["item"]["id"]
+        scope = ask("list-items", scope="all", run=root)
+        nested = ask("show-item", id=direct_parent)["children"]
+        listed = ask("list-items", parent=direct_parent)["items"]
+        self.assertEqual([row["id"] for row in nested], [child])
+        self.assertEqual([row["id"] for row in listed], [child])
+        self.assertLessEqual({audit, pick, delivery}, {row["id"] for row in scope["choiceContext"]})
+        queue = {item["id"]: item for item in ask("ready-items")["items"]}
+        observed = dotdiw_tests().TrackerObservations()
+        frame = observed.projections([scope["runRoot"], *scope["choiceContext"]])
+        frame.item(control, {"show": ask("show-item", id=control)["item"]}, pending=False)
+        for name, receipt in (("create", created), ("update", moved)):
+            ident = receipt["id"]
+            frame.item(
+                ident, {name: receipt, "show": ask("show-item", id=ident)["item"]}, pending=True
+            )
+        frame.item(
+            child,
+            {
+                "show": ask("show-item", id=child)["item"],
+                "child": nested[0],
+                "parent-list": listed[0],
+            },
+            pending=True,
+        )
+        rows = {row["id"]: row for row in scope["items"]}
+        self.assertLessEqual({audit, pick, delivery}, rows.keys())
+        for key, row in rows.items():
+            views = {"show": ask("show-item", id=key)["item"], "run-list": row}
             if key == audit:
-                ask("close-item", id=audit)
+                views["ready"] = queue[key]
+            frame.item(key, views, pending=True if key in (audit, pick, delivery) else None)
+        frame.compare(compare)
+        edited = [created["id"], moved["id"], audit]
+        for key in edited:
+            revise(key)
+        frame.compare(compare, items=[*edited, control], revised=edited)
+
+        ask("close-item", id=audit)
+        queue = {item["id"]: item for item in ask("ready-items")["items"]}
+        later = observed.projections()
+        later.item(pick, {"show": ask("show-item", id=pick)["item"], "ready": queue[pick]})
+        later.compare(compare)
+        revise(pick)
+        later.compare(compare, revised=[pick])
+        observed.verify(self)
 
     def test_close_withholds_reason_and_witness_when_a_parent_hold_arrives(self):
         _, _, pick, _ = self.pour(self.home)
@@ -4875,8 +5009,7 @@ class JiraPublicPickSafety(unittest.TestCase):
         self.assertEqual(self.stub.issues[child]["_status"], "Done")
         self.assertFalse(self.stub.comments.get(child))
         self.stub.links.remove((pick, parent))
-        recovered = model.invoke_tracker("operation.close-item", request)
-        self.assertEqual(recovered["status"], "completed", recovered)
+        recovered = ok_reply(self, model.invoke_tracker, "operation.close-item", request)
         self.assertEqual(recovered["item"]["reason"], "All clear")
 
     def test_close_rechecks_the_parent_that_jira_saved_during_done(self):
@@ -4931,8 +5064,7 @@ class JiraPublicPickSafety(unittest.TestCase):
                 )["id"]
                 request = dict(root=self.home.path, tracker="jira", id=signoff)
                 if already_done:
-                    done = model.invoke_tracker("operation.close-item", request)
-                    self.assertEqual(done["status"], "completed", done)
+                    ok_reply(self, model.invoke_tracker, "operation.close-item", request)
                 request["closeReason"] = "Signed off"
 
                 def hold_on_reason(method, path, query, body, signoff=signoff, parent=parent):
@@ -5042,26 +5174,6 @@ class JiraPublicPickSafety(unittest.TestCase):
         )
         self.assertEqual(compared.get("changed"), [before["etag"]], compared)
 
-    def test_scoped_pick_inventory_keeps_public_member_etags_comparable(self):
-        root, audit, pick, delivery = self.pour(self.home)
-        model = in_process(self, self.home.env, "jira_pick_member_etags")
-        where = dict(root=self.home.path, tracker="jira")
-        scope = model.invoke_tracker("operation.list-items", dict(where, scope="all", run=root))
-        rows = {row["id"]: row for row in scope["items"]}
-        for key in (audit, pick, delivery):
-            with self.subTest(key=key):
-                shown = model.invoke_tracker("operation.show-item", dict(where, id=key))["item"]
-                self.assertTrue(shown["evidencePending"])
-                self.assertTrue(rows[key]["evidencePending"], rows[key])
-                self.assertEqual(rows[key]["etag"], shown["etag"])
-        self.assertTrue({audit, pick, delivery} <= {row["id"] for row in scope["choiceContext"]})
-        etags = [row["etag"] for row in rows.values()]
-        scoped = [scope["runRoot"], *scope["choiceContext"]]
-        etags.extend(row["etag"] for row in scoped if "etag" in row)
-        compared = model.invoke("operation.compare-what-was-read", dict(where, etags=etags))
-        self.assertEqual((compared["status"], compared.get("changed")), ("completed", []), compared)
-        self.assertFalse([row["id"] for row in scoped if "etag" in row])
-
     def test_show_shares_verified_parent_evidence_across_siblings(self):
         _, _, pick, _ = self.pour(self.home)
         parent = self.run_ok(self.home, "create", "Coordinate", "--json")["id"]
@@ -5093,29 +5205,6 @@ class JiraPublicPickSafety(unittest.TestCase):
             [key for key, row in fresh.items() if row.get("evidencePending")], children[:1]
         )
         self.assertEqual(fresh[children[-1]]["etag"], show(children[-1])["item"]["etag"])
-
-    def test_show_children_and_parent_listing_share_the_held_child_etag(self):
-        _, _, pick, _ = self.pour(self.home)
-        parent = self.run_ok(self.home, "create", "Coordinate", "--json")["id"]
-        child = self.run_ok(self.home, "create", "Deliver", "--parent", parent, "--json")["id"]
-        self.stub.links.append((pick, child))
-        model = in_process(self, self.home.env, "dotdiw_jira_nested_held_child_etag")
-        where = dict(root=self.home.path, tracker="jira")
-        direct = model.invoke_tracker("operation.show-item", dict(where, id=child))["item"]
-        nested = model.invoke_tracker("operation.show-item", dict(where, id=parent))["children"]
-        listed = model.invoke_tracker("operation.list-items", dict(where, parent=parent))["items"]
-        self.assertEqual(len(nested), 1, nested)
-        self.assertEqual(len(listed), 1, listed)
-        for row in (direct, listed[0], nested[0]):
-            self.assertEqual(row["id"], child)
-            self.assertTrue(row.get("evidencePending"), row)
-            self.assertEqual(row["etag"], direct["etag"])
-            compared = model.invoke(
-                "operation.compare-what-was-read", dict(where, etags=[row["etag"]])
-            )
-            self.assertEqual(
-                (compared["status"], compared.get("changed")), ("completed", []), compared
-            )
 
     def test_unindexed_relationship_history_holds_both_terminal_reports(self):
         root, audit, pick, ship = self.pour(self.home)
@@ -5397,11 +5486,9 @@ class JiraPickReleaseRestart(unittest.TestCase):
             os.path.join(writer.path, "renewal.formula-picks.toml"), "w", encoding="utf-8"
         ) as spec:
             spec.write(renewal_pick_formula("renewal"))
-        code, reply = writer.dotdiw("formula", "pour", "renewal", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, writer.dotdiw, "formula", "pour", "renewal", "--json")
         age, _, topic, *_ = json.loads(reply)["stepIds"]
-        code, reply = writer.dotdiw("pick", age, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, writer.dotdiw, "pick", age, "--json")
         code, reply = writer.dotdiw("pick", age, "pass", "--basis", json.loads(reply)["basis"])
         self.assertEqual(code, 0, reply)
         stub.lagging[topic] = None
@@ -5441,8 +5528,7 @@ class JiraPickReleaseRestart(unittest.TestCase):
         self.addCleanup(home.close)
 
         def run(*args):
-            code, reply = home.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, home.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         run("init", "--tracker", "jira", "--prefix", "CHK")
@@ -5525,8 +5611,7 @@ class JiraPickReleaseRestart(unittest.TestCase):
         cleanup.callback(remove_allocations)
 
         def run(home, *args):
-            code, reply = home.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, home.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         def install(home):
@@ -6132,7 +6217,7 @@ class TheHostedAdapter(unittest.TestCase):
         self.assertRegex(out, r"(?m)^  jira\s+.*loaded, from %s$" % re.escape(path))
         code, out = self.run_tool(tool, "tracker", "check", "jira")
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 jira passed 13 of 13.", out)
+        self.assertIn("\u2713 jira passed 15 of 15.", out)
 
     def test_it_is_listed_with_no_credentials_and_no_network(self):
         """What a package's test block sees under `brew test`."""
@@ -6159,8 +6244,8 @@ class TheHostedAdapter(unittest.TestCase):
         self.assertRegex(out, rf"(?m)^  local\s+{local_version}\s+shipped\s+\(this checkout\)$")
         code, out = self.home.dotdiw("tracker", "check", "jira")
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.count("  pass  operation."), 13, out)
-        self.assertIn("✓ jira passed 13 of 13.", out)
+        self.assertEqual(out.count("  pass  operation."), 15, out)
+        self.assertIn("✓ jira passed 15 of 15.", out)
         projects = {f["project"]["key"] for f in self.site.stub.issues.values()}
         self.assertEqual(projects, {"CHK"}, "the check fills its declared project and nothing else")
         self.assertNotIn(TOKEN, out)
@@ -8325,8 +8410,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         stub.reassign_key(old, restored)
 
         def check_reports():
-            read = self.m.invoke("operation.read-run", dict(where, id=owner))
-            self.assertEqual(read["status"], "completed", read)
+            read = ok_reply(self, self.m.invoke, "operation.read-run", dict(where, id=owner))
             run = read["run"]
             self.assertCountEqual(
                 [(s["item"], s["claim"]) for s in run["steps"]],
@@ -8349,8 +8433,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         Publish read afresh is blocked by Build, and Build is ready."""
         root = self.home.path
         build, publish = self.stopped()
-        ready = self.forward(root, "jira", "ready")
-        self.assertEqual(ready["status"], "completed", ready)
+        ready = ok_reply(self, self.forward, root, "jira", "ready")
         self.assertFalse({build, publish} & {i["id"] for i in ready["items"]}, ready)
         etag = self.show(publish)["etag"]
         closed = self.forward(root, "jira", "close", publish, etags=[etag])
@@ -8359,8 +8442,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             ("failed", [], self.unfinished(publish)),
         )
         self.assertEqual((self.show(publish)["status"], self.show(publish)["needs"]), ("open", []))
-        again = self.move()
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move)
         stale = self.forward(root, "jira", "close", publish, etags=[etag])
         self.assertEqual((stale["status"], stale["reason"]), ("failed", "changed-since-read"))
         shown = self.show(publish)
@@ -8380,8 +8462,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         build, publish = self.stopped()
         other = self.checkout()
         self.assertEqual(self.show(publish, other)["status"], "open")
-        ready = self.forward(other, "jira", "ready")
-        self.assertEqual(ready["status"], "completed", ready)
+        ready = ok_reply(self, self.forward, other, "jira", "ready")
         self.assertNotIn(publish, [i["id"] for i in ready["items"]])
         closed = self.forward(other, "jira", "close", publish)
         self.assertEqual(
@@ -8450,8 +8531,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertNotIn(made[0], [i["id"] for i in ready["items"]], ready)
         closed = self.forward(root, "jira", "close", made[0])
         self.assertEqual((closed["closedRefs"], closed["summary"]), ([], self.unfinished(made[0])))
-        again = self.move()
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move)
         titles = [f["summary"] for f in stub.issues.values()]
         self.assertEqual(titles.count("Publish"), 1, titles)
         self.assertEqual(self.show(made[0])["needs"], [self.record()["ids"][build]])
@@ -8488,8 +8568,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(ask("close-item", id=prep)["status"], "completed")
 
         def choice():
-            result = self.m.invoke("operation.read-run", dict(where, id=owner))
-            self.assertEqual(result["status"], "completed", result)
+            result = ok_reply(self, self.m.invoke, "operation.read-run", dict(where, id=owner))
             return result["run"]["choice"]
 
         before = choice()
@@ -8598,8 +8677,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertIn(owner, full["summary"])
         self.assertTrue(any(key in full["summary"] for key in deleted), full)
         self.assertNotIn("items", full)
-        visible = jira.jira_list(dict(request, limit=100))
-        self.assertEqual(visible["status"], "completed", visible)
+        visible = ok_reply(self, jira.jira_list, dict(request, limit=100))
         return {r["id"]: r for r in visible["items"]}
 
     def test_reconfirmation_stops_at_the_live_mapping(self):
@@ -8614,8 +8692,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         props = stub.properties[owner]
         props[jira.REPLACED_MEMBER + old] = {"replacement": live}
         props[jira.REPLACED_MEMBER + live] = {"replacement": old}
-        result = self.move(deleted=[old])
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, self.move, deleted=[old])
         self.assertTrue(props[jira.REPLACED_MEMBER + old].get("recorded"))
         self.assertFalse(props[jira.REPLACED_MEMBER + live].get("recorded"))
         self.assertIn(live, self.visible_replacements(jira, self.home.path, owner, [old]))
@@ -8653,11 +8730,9 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(self.show(original["_nativeId"], checkout)["run"], owner)
         where = dict(root=checkout, tracker="jira")
         request = dict(where, run=owner, scope="all")
-        listed = self.m.invoke_tracker("operation.list-items", request)
-        self.assertEqual(listed["status"], "completed", listed)
+        listed = ok_reply(self, self.m.invoke_tracker, "operation.list-items", request)
         self.assertCountEqual([item["id"] for item in listed["items"]], [current, replacement])
-        read = self.m.invoke("operation.read-run", dict(where, id=owner))
-        self.assertEqual(read["status"], "completed", read)
+        read = ok_reply(self, self.m.invoke, "operation.read-run", dict(where, id=owner))
         token = read["run"]["etag"]
         stub.gone.add(current)
         hidden = self.m.invoke_tracker("operation.list-items", request)
@@ -8780,8 +8855,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             formulaRef="review",
             steps=[dict(id="review", title="Review")],
         )
-        moved = self.moved(checkout)
-        self.assertEqual(moved["status"], "completed", moved)
+        moved = ok_reply(self, self.moved, checkout)
         with open(moved["mappingPath"]) as f:
             ids = json.load(f)["ids"]
         owner = ids[upstream["rootId"]]
@@ -8844,8 +8918,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         root = poured["rootId"]
         guard = self.site.stub.properties[root]["dotdiw"]["guard"]
         del self.site.stub.issues[guard]
-        moved = self.moved(checkout)
-        self.assertEqual(moved["status"], "completed", moved)
+        moved = ok_reply(self, self.moved, checkout)
         with open(moved["mappingPath"]) as f:
             self.assertEqual(set(json.load(f)["ids"]), {root, *poured["stepIds"]})
 
@@ -8865,8 +8938,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             return jira.jira_list(dict(root=self.home.path, run=owner, scope="all"))
 
         self.assertEqual(list_members()["status"], "failed")
-        again = self.move(deleted=[old])
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.move, deleted=[old])
         self.assertEqual(again["moved"], 0)
         self.assertTrue(stub.properties[owner][marker].get("recorded"))
         self.assertIn(replacement, self.visible_replacements(jira, self.home.path, owner, [old]))
@@ -8902,8 +8974,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             with mock.patch.dict(os.environ, reader.env, clear=True):
                 jira.keep_member_role(root, key, role)
             del stub.issues[key]
-        again = self.move(deleted=[old_call, old_child])
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move, deleted=[old_call, old_child])
         ids = self.record()["ids"]
         with mock.patch.dict(os.environ, reader.env, clear=True):
             by_key = self.visible_replacements(jira, reader.path, root, [old_call, old_child])
@@ -8922,17 +8993,13 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.addCleanup(reader.close)
         self.assertEqual(reader.dotdiw("init", "--tracker", "jira", "--prefix", "CHK")[0], 0)
         with mock.patch.dict(os.environ, reader.env, clear=True):
-            self.assertEqual(
-                jira.jira_list(dict(root=reader.path, run=owner, scope="all"))["status"],
-                "completed",
-            )
+            ok_reply(self, jira.jira_list, dict(root=reader.path, run=owner, scope="all"))
             native = stub.issues[old]["_nativeId"]
             jira.keep_member_role(owner, old, dict(jira.stored_member_role(role), memberId=native))
             self.assertIn(old, jira.local_member_roles(owner))
             jira.wrote(reader.path, old, run=owner, issue_id=native)
         del stub.issues[old]
-        recovered = self.move(deleted=[old])
-        self.assertEqual(recovered["status"], "completed", recovered)
+        ok_reply(self, self.move, deleted=[old])
         new = self.record()["ids"][publish]
         with mock.patch.dict(os.environ, reader.env, clear=True):
             keys = self.visible_replacements(jira, reader.path, owner, [old])
@@ -8962,8 +9029,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         owner = stub.issues[deleted]["parent"]["key"]
         self.assertIn(jira.ADDED_ROLE + deleted, stub.properties[owner])
         del stub.issues[deleted]
-        recovered = self.move(deleted=[deleted])
-        self.assertEqual(recovered["status"], "completed", recovered)
+        ok_reply(self, self.move, deleted=[deleted])
         replacement = self.record()["ids"][source]
         self.assertNotEqual(replacement, deleted)
         reader = Home(self.site, project="CHK")
@@ -9075,8 +9141,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         record = os.path.join(self.m.workspace(other), "migration-jira-to-local.json")
         self.assertFalse(os.path.exists(record))
         self.assertEqual(self.move()["status"], "completed")
-        moved = self.m.invoke("operation.move-a-workspace", back)
-        self.assertEqual(moved["status"], "completed", moved)
+        moved = ok_reply(self, self.m.invoke, "operation.move-a-workspace", back)
         with open(record, encoding="utf-8") as fh:
             ids = json.load(fh)["ids"]
         shown = self.show(ids[publish], other, "local")
@@ -9186,8 +9251,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         closed = self.forward(self.home.path, "jira", "close", publish)
         self.assertEqual((closed["closedRefs"], closed["summary"]), ([], self.unfinished(publish)))
         # Told the other site's store, a run here is held to the record's.
-        again = self.move(toStore="%s/projects/CHK" % site.url)
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.move, toStore="%s/projects/CHK" % site.url)
         self.assertEqual(self.show(publish)["needs"], [build])
 
     def test_a_move_finished_on_one_site_writes_nothing_on_another(self):
@@ -9234,8 +9298,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
                 ),
             )
             os.replace(path, path + ".aside")
-            again = self.move()
-            self.assertEqual(again["status"], "completed", again)
+            again = ok_reply(self, self.move)
             ids = self.record()["ids"]
             self.assertEqual(self.show(ids[ship], other)["needs"], [ids[build]])
         self.assertEqual(sorted(record["ids"]), sorted(set(ids) - {ship}))
@@ -9298,8 +9361,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(self.record()["ids"][publish], stub.issues[made[0]]["_nativeId"])
         closed = self.forward(root, "jira", "close", made[0])
         self.assertEqual((closed["closedRefs"], closed["summary"]), ([], self.unfinished(made[0])))
-        again = self.move(deleted=[made[0]])
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.move, deleted=[made[0]])
         titles = [f["summary"] for f in stub.issues.values()]
         self.assertEqual(titles.count("Publish"), 1, titles)
         self.assertEqual(self.show(made[0])["needs"], [self.record()["ids"][build]])
@@ -9501,8 +9563,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         Moved aside, the run moves that site's issues as their own."""
         root, here = self.checkout(), "%s/projects/CHK" % self.site.url
         build = self.made(root, "Build")
-        first = self.moved(root)
-        self.assertEqual(first["status"], "completed", first)
+        ok_reply(self, self.moved, root)
         path = os.path.join(self.m.workspace(root), "migration-jira-to-local.json")
         with open(path, encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["fromStore"], here)
@@ -9513,9 +9574,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             their_build, their_ship = self.made(other, "Their build"), self.made(other, "Ship")
             self.assertEqual(their_build, build)
             need = {"root": other, "tracker": "jira", "id": their_ship, "needs": their_build}
-            self.assertEqual(
-                self.m.invoke_tracker("operation.add-need", need)["status"], "completed"
-            )
+            ok_reply(self, self.m.invoke_tracker, "operation.add-need", need)
             again = self.moved(root)
             self.assertEqual(again["status"], "failed", again)
             self.assertEqual(
@@ -9525,8 +9584,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             )
             self.assertEqual(self.local_titles(root), ["Build"])
             os.replace(path, path + ".aside")
-            again = self.moved(root)
-            self.assertEqual(again["status"], "completed", again)
+            again = ok_reply(self, self.moved, root)
         self.assertEqual(self.local_titles(root), ["Build", "Ship", "Their build"])
         with open(path, encoding="utf-8") as fh:
             ids = json.load(fh)["ids"]
@@ -9633,13 +9691,11 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         del record["fromStore"]
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(record, fh)
-        told = self.moved(root, fromStore=here)
-        self.assertEqual(told["status"], "completed", told)
+        ok_reply(self, self.moved, root, fromStore=here)
         with open(path, encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["fromStore"], here)
         self.made(root, "Ship")
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.moved, root)
         self.assertEqual(self.local_titles(root), ["Build", "Ship"])
 
     def test_a_target_that_names_no_store_now_is_held_to_none(self):
@@ -9699,8 +9755,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(closed["closedRefs"], [ids[notes]], closed)
         held = self.forward(root, "jira", "close", ids[ship])
         self.assertEqual((held["closedRefs"], held["summary"]), ([], self.unfinished(ids[ship])))
-        again = self.move()
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move)
         self.assertEqual(self.show(ids[ship])["status"], "closed")
 
     def test_an_issue_done_over_an_open_child_moves_once_the_child_closes(self):
@@ -9720,8 +9775,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             ids = json.load(fh)["ids"]
         closed = self.forward(root, "local", "close", ids[story])
         self.assertEqual(closed["closedRefs"], [ids[story]], closed)
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.moved, root)
         self.assertEqual(self.show(ids[epic], root, "local")["status"], "closed")
 
     def down_in_local(self, root, operation="add-need"):
@@ -9798,10 +9852,9 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             ([], self.unfinished(ids[three], "local", root)),
         )
         self.assertEqual(self.show(ids[two], root, "local")["needs"], [])
-        code, out = self.cli(
-            root, "tracker", "migrate", "jira", "local", "--source-gone=%s" % three
+        code, out = ok_command(
+            self, self.cli, root, "tracker", "migrate", "jira", "local", "--source-gone=%s" % three
         )
-        self.assertEqual(code, 0, out)
         self.assertIn(
             "; left %s as made, as jira holds none of what local made it of." % ids[three], out
         )
@@ -9843,8 +9896,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         )
         _, record = self.j2l(root)
         self.assertEqual(record["settled"], [])
-        third = self.moved(root)
-        self.assertEqual(third["status"], "completed", third)
+        ok_reply(self, self.moved, root)
         shown = self.show(ids[publish], root, "local")
         self.assertEqual((shown["needs"], shown["status"]), ([ids[build]], "open"))
 
@@ -9864,8 +9916,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(first["summary"], self.unlisted(build))
         path = os.path.join(self.m.workspace(root), "migration-jira-to-local.json")
         self.assertFalse(os.path.exists(path), "the move made nothing, and recorded nothing")
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.moved, root)
         _, record = self.j2l(root)
         self.assertEqual(
             self.show(record["ids"][publish], root, "local")["needs"], [record["ids"][build]]
@@ -9912,8 +9963,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
                 "dotdiw tracker migrate local jira --deleted %s" % made,
             ),
         )
-        told = self.move(deleted=[made])
-        self.assertEqual(told["status"], "completed", told)
+        ok_reply(self, self.move, deleted=[made])
         titles = sorted(f["summary"] for f in self.site.stub.issues.values())
         self.assertEqual(titles, ["Alpha", "Beta", "Gamma"])
         self.assertNotEqual(self.record()["ids"][ident], made)
@@ -9959,8 +10009,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             self.assertTrue(stub.properties[ids[key]][allocation]["migrationPending"])
         del stub.issues[ids[alpha]]
         stub.links = [link for link in stub.links if ids[alpha] not in link]
-        again = self.move(deleted=[ids[alpha]])
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move, deleted=[ids[alpha]])
         anew = dict(self.record()["ids"])
         self.assertNotEqual(anew[alpha], ids[alpha])
         self.assertEqual(self.show(anew[beta])["needs"], [anew[alpha]])
@@ -9969,8 +10018,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         for key in (anew[alpha], anew[beta]):
             del stub.issues[key]
         stub.links = []
-        both = self.move(deleted=[anew[alpha], anew[beta]])
-        self.assertEqual(both["status"], "completed", both)
+        ok_reply(self, self.move, deleted=[anew[alpha], anew[beta]])
         last = self.record()["ids"]
         self.assertEqual(self.show(last[beta])["needs"], [last[alpha]])
         titles = sorted(f["summary"] for f in stub.issues.values())
@@ -10011,9 +10059,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         step = self.local("Step", parent=top)
         loose = self.local("Loose", run=top)
         moving = {"root": root, "tracker": "local", "id": loose, "status": "in_progress"}
-        self.assertEqual(
-            self.m.invoke_tracker("operation.update-item", moving)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.update-item", moving)
         stub = self.site.stub
         real = stub.handle
 
@@ -10036,8 +10082,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             % ("jira", ids[top], ids[loose], "jira", "dotdiw tracker migrate local jira " + both),
         )
         del stub.issues[ids[loose]]
-        told = self.move(deleted=[ids[top], ids[loose]])
-        self.assertEqual(told["status"], "completed", told)
+        ok_reply(self, self.move, deleted=[ids[top], ids[loose]])
         anew = self.record()["ids"]
         self.assertEqual(anew[step], ids[step])
         self.assertEqual(self.show(anew[step])["parent"], anew[top])
@@ -10218,8 +10263,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         need = {"root": root, "tracker": "jira", "id": publish, "needs": build}
         self.assertEqual(self.m.invoke_tracker("operation.add-need", need)["status"], "completed")
         with mock.patch.dict(stub.lagging, {publish: {"issuelinks": []}}):
-            ready = self.forward(root, "jira", "ready")
-            self.assertEqual(ready["status"], "completed", ready)
+            ready = ok_reply(self, self.forward, root, "jira", "ready")
             self.assertNotIn(publish, [i["id"] for i in ready["items"]], ready)
             self.assertEqual(self.closed(root, build)["closedIds"], [build])
             with mock.patch.dict(stub.lagging, {build: {"_status": "To Do"}}):
@@ -10274,8 +10318,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
                 with mock.patch.dict(self.site.stub.lagging, {child: {"parent": {"key": parent}}}):
                     self.assertEqual(self.closed(root, parent)["status"], "completed")
                     reverse = {"root": root, "tracker": "jira", "id": parent, "parent": child}
-                    moved = self.m.invoke_tracker("operation.update-item", reverse)
-                    self.assertEqual(moved["status"], "completed", moved)
+                    ok_reply(self, self.m.invoke_tracker, "operation.update-item", reverse)
                     reverse.pop("parent")
                     detached = self.m.invoke_tracker(
                         "operation.update-item", dict(reverse, dropParent=True)
@@ -10362,8 +10405,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         build, publish = self.poured()
         self.assertEqual(self.move()["status"], "completed")
         made = self.record()["ids"][build]
-        again = self.move(deleted=[made, "CHK-999"], sourceGoneIds=[publish])
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.move, deleted=[made, "CHK-999"], sourceGoneIds=[publish])
         self.assertTrue(
             again["summary"].endswith(
                 "; nothing was made again of %s; nothing was left as made of %s."
@@ -10406,8 +10448,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         command = again["summary"].split("if it was deleted, run ", 1)[1].split(", and the")[0]
         self.assertEqual(command, "dotdiw tracker migrate local jira %s" % both)
         self.assertEqual(self.record()["ids"], ids)
-        code, out = self.home.dotdiw(*shlex.split(command)[1:])
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.home.dotdiw, *shlex.split(command)[1:])
         last = self.record()["ids"]
         self.assertEqual(self.show(last[beta])["needs"], [last[alpha]])
 
@@ -10426,8 +10467,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with self.lagging(build):
             first = self.moved(root)
             self.assertEqual((first["status"], first["summary"]), ("failed", self.unlisted(build)))
-            told = self.moved(root, sourceGoneIds=[build])
-            self.assertEqual(told["status"], "completed", told)
+            told = ok_reply(self, self.moved, root, sourceGoneIds=[build])
             self.assertTrue(
                 told["summary"].endswith(
                     "; left out, as jira lists none of them: %s needs %s." % (publish, build)
@@ -10436,8 +10476,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             )
             ship, dock = self.made(root, "Ship"), self.made(root, "Dock")
             need = {"root": root, "tracker": "jira", "id": dock, "needs": ship}
-            done = self.m.invoke_tracker("operation.add-need", need)
-            self.assertEqual(done["status"], "completed", done)
+            ok_reply(self, self.m.invoke_tracker, "operation.add-need", need)
             self.written_elsewhere()
             with self.down_in_local(root):
                 self.assertEqual(self.moved(root)["status"], "failed")
@@ -10481,9 +10520,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         root = self.checkout()
         epic, story = self.made(root, "Epic"), self.made(root, "Story")
         under = {"root": root, "tracker": "jira", "id": story, "parent": epic}
-        self.assertEqual(
-            self.m.invoke_tracker("operation.update-item", under)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.update-item", under)
         self.assertEqual(self.closed(root, story)["closedIds"], [story])
         self.written_elsewhere()  # a search is then all that is known of the writes
         stale = {story: {"_status": "To Do", "parent": None}}
@@ -10502,9 +10539,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         odd = self.local("Odd", id="odd id")
         self.assertEqual(odd, "odd id")
         closing = {"root": root, "tracker": "local", "id": odd}
-        self.assertEqual(
-            self.m.invoke_tracker("operation.close-item", closing)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.close-item", closing)
         with self.closing_refused():
             self.assertEqual(self.move()["status"], "failed")
         made = self.record()["ids"][odd]
@@ -10521,8 +10556,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             shlex.split(command),
             ["dotdiw", "tracker", "migrate", "local", "jira", "--source-gone", odd],
         )
-        code, out = self.home.dotdiw(*shlex.split(command)[1:])
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.home.dotdiw, *shlex.split(command)[1:])
         self.assertEqual((self.record()["gone"], self.record()["settled"]), ([odd], [odd]))
 
     def test_a_held_root_stays_open_when_an_item_of_its_run_left_as_made_is_closed(self):
@@ -10666,8 +10700,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual((code, "nor shows it by its id" in out), (1, True), out)
         command = shlex.split(out.split("if it was deleted, run ", 1)[1].split(", and ")[0])
         self.assertEqual(command[5:], ["--from-store", here, "--source-gone", three])
-        code, out = self.cli(root, *command[1:])
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.cli, root, *command[1:])
         # And the other way about: told what is gone, the answer for the
         # store names that too.
         _, record = self.j2l(root)
@@ -10737,8 +10770,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         the search has caught up -- neither could close."""
         root = self.checkout()
         x, y = self.made(root, "X"), self.made(root, "Y")
-        moved = self.forward(root, "jira", "update", y, "--parent", x)
-        self.assertEqual(moved["status"], "completed", moved)
+        ok_reply(self, self.forward, root, "jira", "update", y, "--parent", x)
         with mock.patch.dict(self.site.stub.lagging, {y: {"parent": None}}):
             listed = self.m.invoke_tracker(
                 "operation.list-items", {"root": root, "tracker": "jira", "scope": "all"}
@@ -10757,14 +10789,11 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         x, w, v = self.local("X"), self.local("W"), self.local("V")
         for one in (w, v):
             need = {"root": root, "tracker": "local", "id": one, "needs": x}
-            linked = self.m.invoke_tracker("operation.add-need", need)
-            self.assertEqual(linked["status"], "completed", linked)
+            ok_reply(self, self.m.invoke_tracker, "operation.add-need", need)
         for one in (x, v):
             self.assertEqual(self.forward(root, "local", "close", one)["status"], "completed")
         going = {"root": root, "tracker": "local", "id": w, "status": "in_progress"}
-        self.assertEqual(
-            self.m.invoke_tracker("operation.update-item", going)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.update-item", going)
         self.assertEqual(self.move()["status"], "completed")
         ids = dict(self.record()["ids"])
         closed = self.forward(root, "jira", "close", ids[w], "--reason", "shipped")
@@ -10826,8 +10855,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         stub = self.site.stub
         del stub.issues[ids[build]]
         stub.links = [link for link in stub.links if ids[build] not in link]
-        again = self.move(deleted=[ids[build]])
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move, deleted=[ids[build]])
         anew = dict(self.record()["ids"])
         self.assertNotEqual(anew[build], ids[build])
         self.assertEqual(self.show(ids[publish])["needs"], [anew[build]])
@@ -10835,8 +10863,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         # And Publish's, which waits on it: made again, waiting on Build's.
         del stub.issues[anew[publish]]
         stub.links = []
-        again = self.move(deleted=[anew[publish]])
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move, deleted=[anew[publish]])
         last = self.record()["ids"]
         self.assertEqual((last[build], last[publish] != anew[publish]), (anew[build], True))
         self.assertEqual(self.show(last[publish])["needs"], [last[build]])
@@ -10853,8 +10880,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.site.stub.links.append((theirs, mine))
         self.site.stub.issues[child]["parent"] = {"key": epic}
         self.site.stub.properties[loose] = {"dotdiw": {"run": epic}}
-        moved = self.moved(root)
-        self.assertEqual(moved["status"], "completed", moved)
+        moved = ok_reply(self, self.moved, root)
         self.assertTrue(
             moved["summary"].endswith(
                 "; left out, as jira lists none of them: %s needs %s, %s stands under %s, "
@@ -10930,8 +10956,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         stub.links = [(inward, outward) for outward, inward in stub.links]
         self.written_elsewhere()
         self.assertEqual(self.forward(root, "local", "close", ids[story])["status"], "completed")
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.moved, root)
         needs = [self.show(ids[k], root, "local")["needs"] for k in (a, b)]
         self.assertEqual(needs, [[], [ids[a]]])
 
@@ -10982,8 +11007,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             told = self.moved(root, sourceGoneIds=[three])
             self.assertEqual(told["status"], "failed", told)
             self.assertEqual(self.j2l(root)[1]["gone"], [three])
-            closed = self.forward(root, "local", "close", ids[story])
-            self.assertEqual(closed["status"], "completed", closed)
+            ok_reply(self, self.forward, root, "local", "close", ids[story])
             last = self.moved(root, sourceGoneIds=[three])
         self.assertEqual(last["status"], "completed", last)
         self.assertNotIn("nothing was left as made of %s" % three, last["summary"])
@@ -11003,8 +11027,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             self.assertEqual(self.move()["status"], "failed")
         ids = self.record()["ids"]
         self.assertEqual(self.show(ids[child])["parent"], ids[old])
-        moving = self.forward(root, "local", "update", child, "--parent", new)
-        self.assertEqual(moving["status"], "completed", moving)
+        ok_reply(self, self.forward, root, "local", "update", child, "--parent", new)
         self.assertEqual(self.move()["status"], "completed")
         self.assertEqual(self.show(ids[child])["parent"], ids[new])
         there = self.checkout()
@@ -11014,9 +11037,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with self.down_in_local(there):
             self.assertEqual(self.moved(there)["status"], "failed")
         under = {"root": there, "tracker": "jira", "id": story, "parent": epic}
-        self.assertEqual(
-            self.m.invoke_tracker("operation.update-item", under)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.update-item", under)
         self.assertEqual(self.moved(there)["status"], "completed")
         ids = self.j2l(there)[1]["ids"]
         self.assertEqual(self.show(ids[story], there, "local")["parent"], ids[epic])
@@ -11033,8 +11054,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         for ident in pair:
             going = self.forward(root, "local", "update", ident, "--status", "in_progress")
             self.assertEqual(going["status"], "completed", going)
-        shut = self.forward(root, "local", "close", ship, "--reason", "shipped")
-        self.assertEqual(shut["status"], "completed", shut)
+        ok_reply(self, self.forward, root, "local", "close", ship, "--reason", "shipped")
         seen: list[str] = []
 
         def second(method, path):
@@ -11048,16 +11068,12 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         ids = self.record()["ids"]
         (busy,) = [i for i in pair if self.show(ids[i])["status"] == "in_progress"]
         back = {"root": root, "tracker": "local", "id": busy, "status": "open"}
-        self.assertEqual(
-            self.m.invoke_tracker("operation.update-item", back)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.update-item", back)
         with self.down_for(lambda method, path: path.endswith("/comment")):
             self.assertEqual(self.move()["status"], "failed")
         self.assertEqual(self.show(ids[ship])["status"], "closed")
         back = dict(back, id=ship)
-        self.assertEqual(
-            self.m.invoke_tracker("operation.update-item", back)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.update-item", back)
         self.assertEqual(self.move()["status"], "completed")
         self.assertEqual([self.show(ids[i])["status"] for i in (busy, ship)], ["open", "open"])
 
@@ -11074,9 +11090,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             gate, top = make("Gate"), make("Root")
             loose = make("Loose", run=top)
             need = {"root": root, "tracker": tracker, "id": top, "needs": gate}
-            self.assertEqual(
-                self.m.invoke_tracker("operation.add-need", need)["status"], "completed"
-            )
+            ok_reply(self, self.m.invoke_tracker, "operation.add-need", need)
             for ident in (loose, gate):
                 self.assertEqual(self.forward(root, tracker, "close", ident)["status"], "completed")
             shut = self.forward(root, tracker, "close", top, "--reason", "released 1.2")
@@ -11143,8 +11157,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             first = self.moved(root)
         self.assertIn("local refused the close of %s" % ship, first["summary"])
         self.assertIn(mine, self.j2l(root)[1]["settled"])
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.moved, root)
         left = "left out, as jira lists none of them: %s needs %s" % (mine, theirs)
         self.assertIn(left, again["summary"])
 
@@ -11277,8 +11290,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         told = self.moved(root, sourceGoneIds=[two])
         self.assertEqual(told["status"], "failed", told)
         self.assertIn("--deleted %s --source-gone %s" % (copy, two), told["summary"])
-        both = self.moved(root, sourceGoneIds=[two], deletedIds=[copy])
-        self.assertEqual(both["status"], "completed", both)
+        both = ok_reply(self, self.moved, root, sourceGoneIds=[two], deletedIds=[copy])
         self.assertIn("forgot %s" % two, both["summary"])
         self.assertNotIn("left %s as made" % copy, both["summary"])
         self.assertNotIn(two, self.j2l(root)[1]["ids"])
@@ -11401,8 +11413,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(told["status"], "failed", told)
         both = "dotdiw tracker migrate local jira --deleted %s --source-gone %s" % (made, top)
         self.assertIn(both, told["summary"])
-        last = self.move(deleted=[made], sourceGoneIds=[top])
-        self.assertEqual(last["status"], "completed", last)
+        ok_reply(self, self.move, deleted=[made], sourceGoneIds=[top])
 
     def test_a_child_whose_parent_is_made_again_stands_where_jira_shows_it(self):
         """C was moved under New, and Jira's search still has it under Old:
@@ -11413,9 +11424,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         old, new = self.made(root, "Old"), self.made(root, "New")
         c = self.made(root, "C", parent=old)
         moving = {"root": root, "tracker": "jira", "id": c, "parent": new}
-        self.assertEqual(
-            self.m.invoke_tracker("operation.update-item", moving)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.update-item", moving)
         self.written_elsewhere()
         with mock.patch.dict(self.site.stub.lagging, {c: {"parent": {"key": old}}}):
             self.assertEqual(self.moved(root)["status"], "completed")
@@ -11470,8 +11479,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             self.assertRaises(Killed, self.moved, root)
         self.site.stub.links = []
         self.assertEqual(self.closed(root, two)["closedIds"], [two])
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.moved, root)
         shown = self.show(self.j2l(root)[1]["ids"][two], root, "local")
         self.assertEqual((shown["status"], shown["needs"]), ("closed", []))
 
@@ -11591,8 +11599,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         publish = self.made(root, "Publish")
         for needed in (build, dock):
             need = {"root": root, "tracker": "jira", "id": publish, "needs": needed}
-            done = self.m.invoke_tracker("operation.add-need", need)
-            self.assertEqual(done["status"], "completed", done)
+            ok_reply(self, self.m.invoke_tracker, "operation.add-need", need)
         self.written_elsewhere()
         with self.lagging(build, dock):
             told = self.moved(root, sourceGoneIds=[build])
@@ -11615,8 +11622,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         x, a, n = self.made(root, "X"), self.made(root, "A"), self.made(root, "N")
         for ident in (a, n):
             need = {"root": root, "tracker": "jira", "id": ident, "needs": x}
-            done = self.m.invoke_tracker("operation.add-need", need)
-            self.assertEqual(done["status"], "completed", done)
+            ok_reply(self, self.m.invoke_tracker, "operation.add-need", need)
         _, local = self.m.resolve_tracker({"root": root, "tracker": "local"})
         real = local["operations"]["operation.add-need"]
         down = {"status": "failed", "reason": "adapter-failed", "exitCode": 1, "summary": "down"}
@@ -11633,8 +11639,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(self.show(ids[a], root, "local")["needs"], [ids[x]])
         self.site.stub.links.remove((x, a))
         self.site.stub.issues[a]["parent"] = {"key": x}
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.moved, root)
         shown = self.show(ids[a], root, "local")
         self.assertEqual((shown["parent"], shown["needs"]), (ids[x], []))
         self.assertEqual(self.show(ids[n], root, "local")["needs"], [ids[x]])
@@ -11663,8 +11668,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         for change in ({"id": c, "dropNeeds": [p]}, {"id": a, "parent": p}):
             done = self.m.invoke_tracker("operation.update-item", dict(asked, **change))
             self.assertEqual(done["status"], "completed", done)
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.moved, root)
         copy_a, copy_c = (self.show(ids[k], root, "local") for k in (a, c))
         self.assertEqual(
             (copy_a["parent"], copy_a["needs"], copy_c["needs"]), (ids[p], [ids[c]], [])
@@ -11719,9 +11723,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertFalse(self.site.stub.properties[copy][allocation]["migrationPending"])
         del self.site.stub.issues[copy]
         moving = {"root": root, "tracker": "local", "id": c, "parent": p2}
-        self.assertEqual(
-            self.m.invoke_tracker("operation.update-item", moving)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.update-item", moving)
         again = self.move()
         said = "dotdiw tracker migrate local jira"
         self.assertEqual(
@@ -11761,8 +11763,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
                 % ("local", copy, p, copy, said, "%s --deleted %s" % (said, copy)),
             ),
         )
-        told = self.moved(root, deletedIds=[copy])
-        self.assertEqual(told["status"], "completed", told)
+        ok_reply(self, self.moved, root, deletedIds=[copy])
         ids = self.j2l(root)[1]["ids"]
         self.assertEqual(self.show(ids[c], root, "local")["parent"], ids[p])
 
@@ -11786,8 +11787,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.site.stub.issues[a]["parent"] = None
         self.site.stub.issues[b]["parent"] = {"key": a}
         self.written_elsewhere()  # so that the listing is Jira's, as it stands
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.moved, root)
         parents = [self.show(ids[k], root, "local")["parent"] for k in (a, b)]
         self.assertEqual(parents, [None, ids[a]])
         self.assertNotIn("the parent of", again["summary"])
@@ -11813,8 +11813,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.site.stub.issues[h]["parent"] = None
         done = self.m.invoke_tracker("operation.add-need", dict(asked, id=h, needs=p))
         self.assertEqual(done["status"], "completed", done)
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.moved, root)
         shown = self.show(ids[h], root, "local")
         self.assertEqual((shown["parent"], shown["needs"]), (None, [ids[p]]))
         self.assertEqual(self.show(ids[z], root, "local")["needs"], [ids[h]])
@@ -11828,15 +11827,13 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         x, y, z = self.local("X"), self.local("Y"), self.local("Z")
         need = {"root": root, "tracker": "local", "id": x, "needs": y}
         self.assertEqual(self.m.invoke_tracker("operation.add-need", need)["status"], "completed")
-        busy = self.forward(root, "local", "update", z, "--status", "in_progress")
-        self.assertEqual(busy["status"], "completed", busy)
+        ok_reply(self, self.forward, root, "local", "update", z, "--status", "in_progress")
         with self.down_for(lambda method, path: method == "POST" and path.endswith("/transitions")):
             self.assertEqual(self.move()["status"], "failed")
         ids = self.record()["ids"]
         self.assertEqual((self.record()["settled"], self.show(ids[x])["needs"]), ([], [ids[y]]))
         self.site.stub.links.remove((ids[y], ids[x]))
-        again = self.move()
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move)
         self.assertEqual(self.show(ids[x])["needs"], [ids[y]])
 
     def test_a_need_written_in_jira_between_held_copies_is_kept_and_said(self):
@@ -11852,10 +11849,8 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         ids = self.record()["ids"]
         first, second = sorted(ids)
         self.assertEqual((self.record()["settled"], self.record()["linked"]), ([], []))
-        dep = self.forward(root, "jira", "dep", "add", ids[first], ids[second])
-        self.assertEqual(dep["status"], "completed", dep)
-        again = self.move()
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.forward, root, "jira", "dep", "add", ids[first], ids[second])
+        again = ok_reply(self, self.move)
         self.assertEqual(self.show(ids[first])["needs"], [ids[second]])
         self.assertIn(
             "; kept what jira holds and local does not: %s needs %s" % (ids[first], ids[second]),
@@ -11905,8 +11900,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             done = self.m.invoke_tracker("operation.%s-item" % operation, dict(asked, **change))
             self.assertEqual(done["status"], "completed", done)
         child = self.local("Open sign-off", parent=x) if add_child else None
-        again = self.move()
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.move)
         self.assertEqual(
             (self.show(copy)["status"], self.show(copy)["reason"]), ("closed", "first")
         )
@@ -11952,8 +11946,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         ):
             done = self.m.invoke_tracker("operation.%s-item" % operation, dict(asked, **change))
             self.assertEqual(done["status"], "completed", done)
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.moved, root)
         shown = self.show(copy, root, "local")
         self.assertEqual((shown["status"], shown["reason"]), ("closed", "first"))
         self.assertIn(
@@ -11982,8 +11975,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with self.down_in_local(root, "update-item"):
             self.assertEqual(self.moved(root)["status"], "failed")
         stub.issues[x]["description"] = adapter.adf("first words")
-        last = self.moved(root)
-        self.assertEqual(last["status"], "completed", last)
+        last = ok_reply(self, self.moved, root)
         self.assertEqual(self.show(ids[x], root, "local")["description"], "first words")
         self.assertNotIn("the description of %s" % ids[x], last["summary"])
         self.assertIn(
@@ -12069,8 +12061,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         recorded(("n", ""), ("n", "3"))
         source = self.show(count, tracker="local")["values"]
         self.assertEqual(source, [{"label": "m", "text": "2"}, {"label": "n", "text": "3"}])
-        again = self.move()
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.move)
         self.assertEqual(self.show(copy)["values"], source)
         self.assertNotIn("values", again["summary"])
 
@@ -12087,8 +12078,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         )
         self.assertEqual(done["status"], "completed", done)
         self.written_elsewhere()  # so that the listing is the search's
-        listed = self.forward(root, "jira", "list", "--all")
-        self.assertEqual(listed["status"], "completed", listed)
+        listed = ok_reply(self, self.forward, root, "jira", "list", "--all")
         (row,) = [i for i in listed["items"] if i["id"] == key]
         shown = self.show(key, root)
         self.assertEqual((row.get("values"), row["etag"]), (values, shown["etag"]))
@@ -12136,8 +12126,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         top, (step,) = poured["rootId"], poured["stepIds"]
         first = self.forward(root, "jira", "close", step, "--reason", "built")
         self.assertEqual(sorted(first["closedRefs"]), sorted([step, top]), first)
-        back = self.forward(root, "jira", "update", top, "--status", "open")
-        self.assertEqual(back["status"], "completed", back)
+        ok_reply(self, self.forward, root, "jira", "update", top, "--status", "open")
         again = self.forward(root, "jira", "close", step, "--reason", "built")
         self.assertEqual((again["status"], again["closedRefs"]), ("completed", []), again)
         self.assertEqual(self.show(top, root)["status"], "open")
@@ -12172,15 +12161,13 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertTrue(first["summary"].endswith("blocked by %s." % ids[c]), first["summary"])
         self.assertEqual(self.forward(root, "jira", "close", ids[c])["closedRefs"], [])
         self.assertEqual(self.show(ids[c], root, "jira")["status"], "open")
-        closed = self.m.invoke_tracker("operation.close-item", dict(asked, id=c))
-        self.assertEqual(closed["status"], "completed", closed)
+        ok_reply(self, self.m.invoke_tracker, "operation.close-item", dict(asked, id=c))
         again = self.move()
         self.assertIn("jira refused the close of %s" % x, again["summary"])
         self.assertTrue(again["summary"].endswith("blocked by %s." % ids[r]), again)
         self.assertEqual(self.forward(root, "jira", "close", ids[r])["closedRefs"], [])
         self.assertEqual(self.show(ids[r], root, "jira")["status"], "open")
-        closed = self.m.invoke_tracker("operation.close-item", dict(asked, id=r))
-        self.assertEqual(closed["status"], "completed", closed)
+        ok_reply(self, self.m.invoke_tracker, "operation.close-item", dict(asked, id=r))
         self.assertEqual(self.move()["status"], "completed")
         for source in (x, r, z, c):
             self.assertEqual(self.show(ids[source], root, "jira")["status"], "closed")
@@ -12304,8 +12291,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(len(given), 2, out)
         for command in given:
             self.assertIn(" --deleted=-x", command)
-        code, out = self.cli(root, *shlex.split(given[-1])[1:])
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.cli, root, *shlex.split(given[-1])[1:])
         titles = sorted(f["summary"] for f in self.site.stub.issues.values())
         self.assertEqual(titles, ["Alpha", "Beta", "Gamma"])
 
@@ -12332,9 +12318,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         root = self.home.path
         a = self.local("A")
         asked = {"root": root, "tracker": "local", "id": a, "closeReason": "shipped"}
-        self.assertEqual(
-            self.m.invoke_tracker("operation.close-item", asked)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.close-item", asked)
         with self.down_for(lambda method, path: method == "POST" and path.endswith("/comment")):
             first = self.move()
         self.assertEqual(first["status"], "failed", first)
@@ -12362,12 +12346,11 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
 
     def test_migration_resumes_after_the_closed_copys_reason_reply_is_lost(self):
         source = self.local("Release")
-        self.assertEqual(
-            self.m.invoke_tracker(
-                "operation.close-item",
-                dict(root=self.home.path, tracker="local", id=source, closeReason="shipped"),
-            )["status"],
-            "completed",
+        ok_reply(
+            self,
+            self.m.invoke_tracker,
+            "operation.close-item",
+            dict(root=self.home.path, tracker="local", id=source, closeReason="shipped"),
         )
         with self.down_for(lambda method, path: method == "POST" and path.endswith("/comment")):
             self.assertEqual(self.move()["status"], "failed")
@@ -12384,8 +12367,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with mock.patch.object(self.site.stub, "handle", lose_reply):
             self.assertEqual(self.move()["status"], "failed")
         self.assertEqual(self.show(copy)["reason"], "shipped")
-        retry = self.move()
-        self.assertEqual(retry["status"], "completed", retry)
+        ok_reply(self, self.move)
         self.assertEqual(self.show(self.record()["ids"][child])["status"], "open")
         self.assertEqual(len(self.site.stub.comments[copy]), 1)
 
@@ -12413,8 +12395,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             (self.show(target)["status"], self.show(target)["reason"]), ("closed", None)
         )
         child = self.local("Later sign-off", parent=parent)
-        retry = self.move()
-        self.assertEqual(retry["status"], "completed", retry)
+        ok_reply(self, self.move)
         copied_child = self.show(self.record()["ids"][child])
         self.assertEqual((copied_child["parent"], copied_child["status"]), (target, "open"))
         self.assertFalse(stub.comments.get(target))
@@ -12663,8 +12644,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(result["summary"], self.unfinished("CHK-917"))
         self.assertEqual(stub.issues["CHK-917"]["_status"], "To Do", result)
         self.assertEqual(stub.issues["CHK-917"]["_nativeId"], native)
-        result = self.forward(self.home.path, "jira", "close", old)
-        self.assertEqual(result["status"], "completed", result)
+        result = ok_reply(self, self.forward, self.home.path, "jira", "close", old)
         self.assertEqual(stub.issues[old]["_status"], "Done")
         self.assertEqual(stub.issues[old]["_nativeId"], replacement)
 
@@ -12676,8 +12656,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         ids = self.record()["ids"]
         del stub.issues[ids[replace]]
         stub.unread.add(ids[private])
-        result = self.move(deleted=[ids[replace]])
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, self.move, deleted=[ids[replace]])
         self.assertNotEqual(self.record()["ids"][replace], ids[replace])
         self.assertEqual(self.record()["ids"][private], ids[private])
 
@@ -12977,14 +12956,12 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         stub.reassign_key(old, "CHK-981", second_key)
         if gone:
             self.deleted_in_local(self.home.path, second)
-        resumed = self.move(sourceGoneIds=[second] if gone else [])
-        self.assertEqual(resumed["status"], "completed", resumed)
+        ok_reply(self, self.move, sourceGoneIds=[second] if gone else [])
         journal = self.record()
         self.assertEqual(journal["nativeIds"], {first: first_native, second: second_native})
         parent = first if gone else second
         child = self.local("New signoff", parent=parent)
-        restarted = self.move(sourceGoneIds=[second] if gone else [])
-        self.assertEqual(restarted["status"], "completed", restarted)
+        ok_reply(self, self.move, sourceGoneIds=[second] if gone else [])
         actual = stub.issues[self.record()["ids"][child]]["parent"]["key"]
         self.assertEqual(stub.issues[actual]["_nativeId"], journal["nativeIds"][parent])
         self.assertEqual(len(set(journal["ids"].values())), 2)
@@ -13021,8 +12998,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertNotIn(recovered, journal["settled"])
         self.assertEqual(journal["nativeIds"][recovered], second_id)
         stub.unread.clear()
-        answer = self.move(**options)
-        self.assertEqual(answer["status"], "completed", answer)
+        ok_reply(self, self.move, **options)
         self.assertEqual(self.record()["ids"], {original: "CHK-982", recovered: old})
         self.assertEqual(len(stub.issues), 2)
 
@@ -13043,8 +13019,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             json.dump(state, f, sort_keys=True)
         child = self.local("New signoff", parent=parent)
-        answer = self.move()
-        self.assertEqual(answer["status"], "completed", answer)
+        ok_reply(self, self.move)
         stub = self.site.stub
         restored = self.record()["ids"]
         for source in (first, parent):
@@ -13257,8 +13232,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             within=caller,
             step="inspect",
         )
-        first = self.m.invoke_tracker("operation.create-item", req)
-        self.assertEqual(first["status"], "completed", first)
+        first = ok_reply(self, self.m.invoke_tracker, "operation.create-item", req)
         old = req[field]
         native = stub.issues[old]["_nativeId"]
         stub.reassign_key(old, "CHK-974", other)
@@ -13357,8 +13331,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         pending = self.record()
         self.assertEqual(pending["replacedNativeIds"][member]["CHK-972"], original["_nativeId"])
         replacement = pending["nativeIds"][member]
-        answer = self.move(deleted=["CHK-972"])
-        self.assertEqual(answer["status"], "completed", answer)
+        ok_reply(self, self.move, deleted=["CHK-972"])
         self.assertEqual(self.record()["nativeIds"][member], replacement)
         new = self.record()["ids"][member]
         checkout = self.checkout()
@@ -13372,8 +13345,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(
             closed["status"], "completed", (closed, stub.properties[owner], self.record())
         )
-        result = close(owner)
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, close, owner)
         self.assertEqual(stub.issues[owner]["_status"], "Done")
         stub.issues["CHK-972"] = original
         with mock.patch.dict(stub.lagging, {"CHK-972": None}):
@@ -13444,8 +13416,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
     def test_allocated_retry_recovers_after_its_display_key_becomes_vacant(self):
         source, copy, native = self.interrupted_initialization()
         self.site.stub.reassign_key(copy, "CHK-978")
-        result = self.move()
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, self.move)
         self.assertEqual(self.record()["ids"][source], "CHK-978")
         self.assertEqual(self.record()["nativeIds"][source], native)
         self.assertEqual(self.show(native)["values"], [{"label": "count", "text": "12"}])
@@ -13459,8 +13430,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with self.down_for(lambda method, path: method == "GET" and path.endswith("/" + native)):
             self.assertEqual(self.move(deleted=[copy], sourceGoneIds=[source])["status"], "failed")
             self.assertIn(source, self.record()["pendingAllocations"])
-        result = self.move(deleted=[copy], sourceGoneIds=[source])
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, self.move, deleted=[copy], sourceGoneIds=[source])
         self.assertNotIn(source, self.record()["ids"])
         self.assertNotIn(source, self.record()["pendingAllocations"])
         self.assertFalse(self.site.stub.issues)
@@ -13492,8 +13462,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(result["status"], "failed", result)
         self.assertEqual(self.record()["nativeIds"][source], native)
         self.assertIn(source, self.record()["pendingAllocations"])
-        again = self.move(deleted=[copy], sourceGoneIds=[source])
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move, deleted=[copy], sourceGoneIds=[source])
         self.assertEqual(self.record()["ids"][source], "CHK-979")
         self.assertFalse(self.show(native).get("values"))
 
@@ -13507,8 +13476,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(onward["status"], "failed", onward)
         self.assertEqual(self.local_titles(other), [])
         self.assertEqual(self.move()["status"], "completed")
-        result = self.moved(other)
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, self.moved, other)
         (copy,) = self.m.invoke_tracker(
             "operation.list-items", dict(root=other, tracker="local", scope="all")
         )["items"]
@@ -13603,8 +13571,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             first = self.move()
         self.assertEqual(first["status"], "failed", first)
         self.assertFalse(self.site.stub.issues)
-        again = self.move()
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move)
         self.assertEqual(len(self.site.stub.issues), 1)
 
     def test_onward_retry_initializes_known_allocation_after_claim_refusal(self):
@@ -13625,8 +13592,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with mock.patch.object(stub, "dispatch", refuse):
             self.assertEqual(self.move()["status"], "failed")
         (key,) = stub.issues
-        again = self.move()
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move)
         self.assertEqual(list(stub.issues), [key])
         self.assertEqual(self.record()["ids"][source], key)
         self.assertEqual(self.show(key)["values"], values)
@@ -13653,8 +13619,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(self.move(sourceGoneIds=[source])["status"], "failed")
         self.assertIn(source, self.record()["pendingAllocations"])
         receipt["source"] = source
-        resumed = self.move(sourceGoneIds=[source])
-        self.assertEqual(resumed["status"], "completed", resumed)
+        ok_reply(self, self.move, sourceGoneIds=[source])
         self.assertEqual(pending["nativeIds"], self.record()["nativeIds"])
         self.assertEqual(list(stub.issues), [key])
 
@@ -13667,8 +13632,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(self.move(sourceGoneIds=[source])["status"], "failed")
         self.assertIn(source, self.record()["pendingAllocations"])
         self.site.stub.lagging.clear()
-        again = self.move(sourceGoneIds=[source])
-        self.assertEqual(again["status"], "completed", again)
+        ok_reply(self, self.move, sourceGoneIds=[source])
         record = self.record()
         self.assertEqual(record["ids"][source], key)
         self.assertIn(source, record["settled"])
@@ -13877,8 +13841,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             ),
         )
         self.assertEqual(change["status"], "completed")
-        result = self.move()
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, self.move)
         self.assertEqual(self.record()["ids"][child], key)
         actual = self.show(key)
         self.assertFalse(actual.get("values"), actual)
@@ -13902,8 +13865,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         ):
             self.move()
         self.assertFalse(self.site.stub.issues)
-        result = self.move()
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, self.move)
         self.assertEqual(list(self.site.stub.issues), [self.record()["ids"][source]])
 
     def test_unacknowledged_issue_is_held_from_ready_and_close(self):
@@ -13923,8 +13885,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
                         "operation.ready-items", dict(root=self.home.path, tracker="jira")
                     )
                     self.assertIn(key, {item["id"] for item in native["items"]}, native)
-                ready = self.forward(self.home.path, "jira", "ready")
-                self.assertEqual(ready["status"], "completed", ready)
+                ready = ok_reply(self, self.forward, self.home.path, "jira", "ready")
                 self.assertNotIn(key, [i["id"] for i in ready["items"]])
                 close = self.forward(self.home.path, "jira", "close", key)
                 self.assertNotEqual(close["status"], "completed", close)
@@ -13969,8 +13930,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertFalse(uncertain["closedRefs"], uncertain)
         self.assertIn("against unfinished migration work", uncertain["summary"], uncertain)
         self.assertEqual(stub.issues[separate]["_status"], "To Do")
-        control = self.forward(self.home.path, "jira", "close", separate)
-        self.assertEqual(control["status"], "completed", control)
+        ok_reply(self, self.forward, self.home.path, "jira", "close", separate)
         self.assertEqual(stub.issues[separate]["_status"], "Done")
 
     def test_create_stops_when_allocated_issue_leaves_project(self):
@@ -14081,10 +14041,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         root = self.checkout()
         a, b = (self.made(root, title) for title in ("A", "B"))
         req = dict(root=root, tracker="jira")
-        self.assertEqual(
-            self.m.invoke_tracker("operation.add-need", dict(req, id=b, needs=a))["status"],
-            "completed",
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.add-need", dict(req, id=b, needs=a))
         stub = self.site.stub
         dispatch = stub.dispatch
         renamed = "CHK-941"
@@ -14170,8 +14127,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(self.show(ids[h], root, "local")["parent"], ids[p])
         theirs = self.in_jiras_screens("OTH", "Theirs", "Epic")
         self.site.stub.issues[h]["parent"] = {"key": theirs}
-        again = self.moved(root)
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.moved, root)
         self.assertIsNone(self.show(ids[h], root, "local")["parent"])
         self.assertIn(
             "; left out, as jira lists none of them: %s stands under %s" % (h, theirs),
@@ -14204,8 +14160,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with mock.patch.dict(local["operations"], {"operation.create-item": third_refused}):
             self.assertEqual(self.moved(root)["status"], "failed")
         ids = self.j2l(root)[1]["ids"]
-        written = self.forward(root, "local", "dep", "add", ids[w], ids[n])
-        self.assertEqual(written["status"], "completed", written)
+        ok_reply(self, self.forward, root, "local", "dep", "add", ids[w], ids[n])
         self.assertEqual(self.moved(root)["status"], "completed")
         # As an earlier dotdiw's record holds it: no need it found written.
         path, record = self.j2l(root)
@@ -14213,8 +14168,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(record, fh)
         self.deleted_in_local(root, ids[n])
-        told = self.moved(root, deletedIds=[ids[n]])
-        self.assertEqual(told["status"], "completed", told)
+        ok_reply(self, self.moved, root, deletedIds=[ids[n]])
         ids = self.j2l(root)[1]["ids"]
         self.assertEqual(self.show(ids[w], root, "local")["needs"], [ids[n]])
 
@@ -14230,22 +14184,18 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         n, w = (self.made(root, t) for t in ("N", "W"))
         for done in (n, w):
             shut = {"root": root, "tracker": "jira", "id": done, "closeReason": "done"}
-            self.assertEqual(
-                self.m.invoke_tracker("operation.close-item", shut)["status"], "completed"
-            )
+            ok_reply(self, self.m.invoke_tracker, "operation.close-item", shut)
         with self.down_in_local(root, "close-item"):
             self.assertEqual(self.moved(root)["status"], "failed")
         ids = self.j2l(root)[1]["ids"]
         self.assertEqual(self.j2l(root)[1]["linked"], [])
         self.site.stub.links.append((n, w))  # W needs N, written in Jira's screens
-        written = self.forward(root, "local", "dep", "add", ids[w], ids[n])
-        self.assertEqual(written["status"], "completed", written)
+        ok_reply(self, self.forward, root, "local", "dep", "add", ids[w], ids[n])
         with self.down_in_local(root, "close-item"):
             self.assertEqual(self.moved(root)["status"], "failed")
         self.assertNotIn(w, self.j2l(root)[1]["settled"])
         self.site.stub.links.remove((n, w))
-        last = self.moved(root)
-        self.assertEqual(last["status"], "completed", last)
+        last = ok_reply(self, self.moved, root)
         shown = self.show(ids[w], root, "local")
         self.assertEqual((shown["status"], shown["needs"]), ("closed", []))
         self.assertNotIn("kept what", last["summary"])
@@ -14297,8 +14247,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         )
         (child,) = shown["children"]
         self.assertEqual(child["values"], [{"label": "count", "text": "42"}], shown)
-        closed = self.forward(root, "jira", "close", key, etags=[row["etag"]])
-        self.assertEqual(closed["status"], "completed", closed)
+        ok_reply(self, self.forward, root, "jira", "close", key, etags=[row["etag"]])
 
     def test_a_cycle_refused_names_the_need_that_closes_it_among_others_kept(self):
         """As where one need kept closes a cycle, but four other copies hold
@@ -14314,10 +14263,8 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         ids = self.j2l(root)[1]["ids"]
         for other in others:
             held = self.local("Held by %s" % other, root=root)
-            out = self.forward(root, "local", "dep", "add", ids[other], held)
-            self.assertEqual(out["status"], "completed", out)
-        out = self.forward(root, "local", "dep", "add", ids[a], ids[b])
-        self.assertEqual(out["status"], "completed", out)
+            ok_reply(self, self.forward, root, "local", "dep", "add", ids[other], held)
+        ok_reply(self, self.forward, root, "local", "dep", "add", ids[a], ids[b])
         asked = {"root": root, "tracker": "jira", "id": b, "needs": a}
         self.assertEqual(self.m.invoke_tracker("operation.add-need", asked)["status"], "completed")
         again = self.moved(root)
@@ -14360,8 +14307,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertTrue(all(row["status"] == "completed" for row in candidates), candidates)
 
         def native_ready(request):
-            answer = native(request)
-            self.assertEqual(answer["status"], "completed", answer)
+            answer = ok_reply(self, native, request)
             # The native feed has no access to the receipt in this checkout.
             return dict(
                 answer,
@@ -14417,8 +14363,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with self.down_in_local(root):
             self.assertEqual(self.moved(root)["status"], "failed")
         ids = self.j2l(root)[1]["ids"]
-        kept = self.forward(root, "local", "dep", "add", ids[n], ids[m])
-        self.assertEqual(kept["status"], "completed", kept)
+        ok_reply(self, self.forward, root, "local", "dep", "add", ids[n], ids[m])
         again = self.moved(root)
         self.assertEqual(
             again["summary"],
@@ -14439,8 +14384,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with self.down_in_local(root):
             self.assertEqual(self.moved(root)["status"], "failed")
         ids = self.j2l(root)[1]["ids"]
-        kept = self.forward(root, "local", "dep", "add", ids[y], ids[x])
-        self.assertEqual(kept["status"], "completed", kept)
+        ok_reply(self, self.forward, root, "local", "dep", "add", ids[y], ids[x])
         out = self.m.invoke_tracker("operation.add-need", dict(asked, id=x, needs=y))
         self.assertEqual(out["status"], "completed", out)
         self.written_elsewhere()
@@ -14477,8 +14421,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with self.down_in_local(root):
             self.assertEqual(self.moved(root)["status"], "failed")
         ids = self.j2l(root)[1]["ids"]
-        kept = self.forward(root, "local", "dep", "add", ids[c], ids[d])
-        self.assertEqual(kept["status"], "completed", kept)
+        ok_reply(self, self.forward, root, "local", "dep", "add", ids[c], ids[d])
         with self.down_in_local(root, "close-item"):
             self.assertEqual(self.moved(root)["status"], "failed")
         self.assertIn(c, self.j2l(root)[1]["settled"])
@@ -14486,13 +14429,11 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(out["status"], "completed", out)
         refused = self.moved(root)
         self.assertIn("%s needs %s" % (ids[c], ids[d]), refused["summary"])
-        off = self.forward(root, "local", "dep", "remove", ids[c], ids[d])
-        self.assertEqual(off["status"], "completed", off)
+        ok_reply(self, self.forward, root, "local", "dep", "remove", ids[c], ids[d])
         self.assertEqual(self.moved(root)["status"], "failed")  # D's close, over C's copy
         shut = self.forward(root, "local", "close", ids[c])
         self.assertEqual(shut["closedRefs"], [ids[c]], shut)
-        last = self.moved(root)
-        self.assertEqual(last["status"], "completed", last)
+        last = ok_reply(self, self.moved, root)
         self.assertNotIn("%s needs %s" % (ids[c], ids[d]), last["summary"])
 
     def test_a_stuck_close_named_is_none_whose_blocker_waits_on_one_through_its_run(self):
@@ -14549,8 +14490,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         copy = self.record()["ids"][notes]
         self.assertIn("the description of %s" % copy, json.dumps(self.record()["said"]))
         del self.site.stub.issues[copy]
-        told = self.move(deleted=[copy])
-        self.assertEqual(told["status"], "completed", told)
+        told = ok_reply(self, self.move, deleted=[copy])
         self.assertNotIn(copy, told["summary"].replace("nothing was made again of", ""))
         again = self.record()["ids"][notes]
         self.assertNotEqual(again, copy)
@@ -14569,9 +14509,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         self.assertEqual(self.m.invoke_tracker("operation.add-need", asked)["status"], "completed")
         ship = self.local("Ship")
         asked = {"root": root, "tracker": "local", "id": ship, "closeReason": "shipped"}
-        self.assertEqual(
-            self.m.invoke_tracker("operation.close-item", asked)["status"], "completed"
-        )
+        ok_reply(self, self.m.invoke_tracker, "operation.close-item", asked)
         links_down = self.down_for(
             lambda method, path: (method, path) == ("POST", "/rest/api/3/issueLink")
         )
@@ -14591,8 +14529,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with self.closing_refused():
             self.assertEqual(self.move()["status"], "failed")
         self.assertNotIn("%s needs %s" % (copy, other), json.dumps(self.record()["said"]))
-        last = self.move()
-        self.assertEqual(last["status"], "completed", last)
+        last = ok_reply(self, self.move)
         self.assertNotIn("kept what", last["summary"])
 
     def test_a_record_whose_field_is_not_as_a_move_keeps_it_moves_nothing(self):
@@ -14654,8 +14591,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
         with self.down_in_local(root):
             self.assertEqual(self.moved(root)["status"], "failed")
         ids = self.j2l(root)[1]["ids"]
-        kept = self.forward(root, "local", "dep", "add", ids[a], ids[b])
-        self.assertEqual(kept["status"], "completed", kept)
+        ok_reply(self, self.forward, root, "local", "dep", "add", ids[a], ids[b])
         asked = {"root": root, "tracker": "jira", "id": b, "needs": a}
         self.assertEqual(self.m.invoke_tracker("operation.add-need", asked)["status"], "completed")
         again = self.moved(root)
@@ -14671,11 +14607,9 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             ),
             again["summary"],
         )
-        off = self.forward(root, "local", "dep", "remove", ids[a], ids[b])
-        self.assertEqual(off["status"], "completed", off)
+        ok_reply(self, self.forward, root, "local", "dep", "remove", ids[a], ids[b])
         self.assertEqual(self.show(ids[a], root, "local")["needs"], [])
-        last = self.moved(root)
-        self.assertEqual(last["status"], "completed", last)
+        ok_reply(self, self.moved, root)
         self.assertEqual(self.show(ids[b], root, "local")["needs"], [ids[a]])
 
     def test_a_value_the_move_wrote_and_the_source_took_off_is_taken_off_the_copy(self):
@@ -14699,8 +14633,7 @@ class AStoppedMoveHoldsWhatItMade(unittest.TestCase):
             "operation.record-values", dict(recorded, values=[{"label": "n", "text": ""}])
         )
         self.assertEqual(out["status"], "completed", out)
-        again = self.move()
-        self.assertEqual(again["status"], "completed", again)
+        again = ok_reply(self, self.move)
         self.assertFalse(self.show(copy).get("values"))
         self.assertNotIn("kept what", again["summary"])
 
@@ -15208,12 +15141,23 @@ def dotdiw_tests():
 
 
 if TYPE_CHECKING:
-    from test_dotdiw import ChoiceScenario, InlinePickReview, NestedPours, WorkflowInvariants
+    from test_dotdiw import (
+        ChoiceScenario,
+        CommentScenario,
+        InlinePickReview,
+        NestedPours,
+        WorkflowInvariants,
+        ok_command,
+        ok_reply,
+    )
 else:
     ChoiceScenario = dotdiw_tests().ChoiceScenario
+    CommentScenario = dotdiw_tests().CommentScenario
     NestedPours = dotdiw_tests().NestedPours
     InlinePickReview = dotdiw_tests().InlinePickReview
     WorkflowInvariants = dotdiw_tests().WorkflowInvariants
+    ok_command = dotdiw_tests().ok_command
+    ok_reply = dotdiw_tests().ok_reply
 
 
 class JiraInlinePickReview(WorkflowInvariants, unittest.TestCase):
@@ -15818,8 +15762,7 @@ class JiraPickProtocolFixture(InlinePickReview, JiraInlinePickReview):
         code, reply = reader.dotdiw("init", "--tracker", "jira", "--prefix", "CHK")
         self.assertEqual(code, 0, reply)
         self.stub.lagging[root] = None
-        code, reply = reader.dotdiw("show", root, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, reader.dotdiw, "show", root, "--json")
         code, reply = reader.dotdiw("formula", "new", "Captured order", "--from", root)
         self.assertNotEqual(code, 0, reply)
         self.assertIn("This run has picks", reply)
@@ -15864,8 +15807,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(stub.issues[steps["send"]]["_status"], "Done")
         writes = {k for k in stub.properties[prepare] if k.startswith(jira.WRITE)}
         self.assertEqual(jira.written(stub.properties[prepare]), request["values"])
-        retried = ask("operation.record-values", **request)
-        self.assertEqual(retried["status"], "completed", retried)
+        ok_reply(self, ask, "operation.record-values", **request)
         self.assertEqual({k for k in stub.properties[prepare] if k.startswith(jira.WRITE)}, writes)
         for key in (root, steps["send"]):
             self.assertEqual(stub.issues[key]["_status"], "To Do")
@@ -15911,8 +15853,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             )
         jira, stub = load_adapter(), self.site.stub
         handle = stub.handle
-        rc, out = self.command("formula", "pour", "joint", "--json")
-        self.assertEqual(rc, 0, out)
+        rc, out = ok_command(self, self.command, "formula", "pour", "joint", "--json")
         run = json.loads(out)
         a, b, send = run["stepIds"]
         for key in (a, b):
@@ -16006,8 +15947,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         ):
             with open(os.path.join(self.repo.path, name + ".formula.toml"), "w") as f:
                 f.write('formula="' + name + '"\n[[steps]]\n' + step + "\n")
-        code, answer = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, answer)
+        code, answer = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         root = json.loads(answer)["rootId"]
         items = self.followup_ask("operation.list-items", scope="all", run=root)["items"]
         return root, {i["step"]: i["id"] for i in items if i.get("step")}
@@ -16138,16 +16078,12 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                     self.subTest(deny_expression=deny_expression),
                     mock.patch.object(stub, "handle", restricted if deny_expression else handle),
                 ):
-                    code, out = reader.dotdiw("ready", "--json")
-                    self.assertEqual(code, 0, out)
+                    code, out = ok_command(self, reader.dotdiw, "ready", "--json")
                     self.assertNotIn(owner, {i["id"] for i in json.loads(out)})
 
     def test_native_child_blocks_first_and_repeat_close_from_exact_reads_and_the_journal(self):
         root, step = self.ordinary_receipt()
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=step, keepOpen=[root])["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=step, keepOpen=[root])
         child = self.followup_ask("operation.create-item", parent=root, title="Native child")[
             "item"
         ]["id"]
@@ -16177,10 +16113,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
 
     def test_closed_search_child_with_no_exact_read_cannot_certify_a_root(self):
         root, step = self.ordinary_receipt()
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=step, keepOpen=[root])["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=step, keepOpen=[root])
         child = self.followup_ask("operation.create-item", parent=root, title="Native sign-off")[
             "item"
         ]["id"]
@@ -16210,33 +16143,25 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         inspection = self.followup_ask(
             "operation.create-item", title="Inspection", run=old, step="inspect"
         )["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=inspection, keepOpen=[old, root])[
-                "status"
-            ],
-            "completed",
+        ok_reply(
+            self, self.followup_ask, "operation.close-item", id=inspection, keepOpen=[old, root]
         )
         child = self.followup_ask(
             "operation.create-item", parent=old, run=root, step="sign-off", title="Sign-off"
         )["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.update-item", id=child, parent=new)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.update-item", id=child, parent=new)
         reader = self.membership_home()
         # Search still names delivery as parent. The scoped graph already
         # has the child's current parent, and this home has no local writes.
         with mock.patch.dict(self.site.stub.lagging, {child: {"parent": {"key": old}}}):
-            code, message = reader.dotdiw("close", old)
-            self.assertEqual(code, 0, message)
+            code, message = ok_command(self, reader.dotdiw, "close", old)
             self.assertEqual(self.site.stub.issues[old]["_status"], "Done")
 
     def test_repeated_close_of_delivery_checks_its_open_native_signoff(self):
         root, steps = self.prepared()
         self.select(root, "send")
         delivery = steps["send"]
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=delivery)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=delivery)
         child = self.followup_ask("operation.create-item", parent=delivery, title="Sign-off")[
             "item"
         ]["id"]
@@ -16303,9 +16228,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         reader, stub = self.membership_home(), self.site.stub
         original = stub.handle
         root, step = self.ordinary_receipt()
-        self.assertEqual(
-            ask("operation.close-item", id=step, keepOpen=[root])["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.close-item", id=step, keepOpen=[root])
         old = ask("operation.create-item", title="Unrelated")["item"]["id"]
         child = ask("operation.create-item", parent=old, title="Sign-off")["item"]["id"]
         issue_path = "/rest/api/3/issue/" + child
@@ -16401,9 +16324,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             indexed_parent = ask("operation.create-item", title="Outside")["item"]["id"]
         child = ask("operation.create-item", parent=indexed_parent, title="Sign-off")["item"]["id"]
         if outside:
-            self.assertEqual(
-                ask("operation.update-item", id=child, parent=steps["hold"])["status"], "completed"
-            )
+            ok_reply(self, ask, "operation.update-item", id=child, parent=steps["hold"])
         if move:
             stub.issues[child]["parent"] = {"key": steps["send"]}
         with (
@@ -16642,9 +16563,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(ask("operation.close-item", id=leaf)["status"], "completed")
         stub = self.site.stub
         self.assertEqual([stub.issues[k]["_status"] for k in (outer, inner)], ["Done", "Done"])
-        self.assertEqual(
-            ask("operation.update-item", id=leaf, status="open")["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=leaf, status="open")
         run = self.run_read(poured["rootId"])
         self.assertEqual(run["choice"]["status"], "open")
         self.assertEqual(
@@ -16680,8 +16599,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                         ("show-item", dict(id=owner), "children"),
                         ("list-items", dict(parent=owner, scope="all"), "items"),
                     ):
-                        result = self.followup_ask("operation." + op, **args)
-                        self.assertEqual(result["status"], "completed", result)
+                        result = ok_reply(self, self.followup_ask, "operation." + op, **args)
                         ids = [r["id"] for r in result[field]]
                         self.assertEqual(ids.count(new), 1, ids)
                         self.assertNotIn(old, ids)
@@ -16780,8 +16698,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             blocked = self.followup_ask("operation.close-item", id=parent)
             self.assertEqual(blocked.get("blockedBy"), [new], blocked)
             stub.issues[new]["_status"] = "Done"
-            closed = self.followup_ask("operation.close-item", id=parent)
-            self.assertEqual(closed["status"], "completed", closed)
+            closed = ok_reply(self, self.followup_ask, "operation.close-item", id=parent)
             self.assertIn(parent, closed["closedIds"])
 
     def test_a_renamed_native_signoff_under_required_work_still_blocks_delivery(self):
@@ -17199,9 +17116,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_first_filtered_listing_resolves_a_nonmember_receipt_before_hydration(self):
         run, wanted = self.signoff_run()
         old = self.followup_ask("operation.create-item", title="Independent")["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.update-item", id=old, parent=run)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.update-item", id=old, parent=run)
         new, stub, jira = "DEMO-980", self.site.stub, load_adapter()
         stub.issues[new] = stub.issues.pop(old)
         full_reads = []
@@ -17668,9 +17583,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             stub.gone.remove(child)
             stub.issues[child]["parent"] = {"key": later, "id": other_id}
             self.followup_ask("operation.show-item", id=child)
-            self.assertEqual(
-                self.followup_ask("operation.close-item", id=key)["status"], "completed"
-            )
+            ok_reply(self, self.followup_ask, "operation.close-item", id=key)
 
     @contextlib.contextmanager
     def parent_evidence_home(self):
@@ -17968,9 +17881,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 run, (first, last) = self.signoff_run()
                 ask, stub = self.followup_ask, self.site.stub
                 for step in (first, last):
-                    self.assertEqual(
-                        ask("operation.close-item", id=step, keepOpen=[run])["status"], "completed"
-                    )
+                    ok_reply(self, ask, "operation.close-item", id=step, keepOpen=[run])
                 replacement = ask("operation.create-item", title="Independent task")["item"]["id"]
                 new = "DEMO-9301" if detached else "DEMO-9302"
                 stub.issues[new] = stub.issues.pop(run)
@@ -18126,8 +18037,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 previous = self.followup_ask("operation.read-run", id=step)["run"]["etag"]
                 with self.renamed_run(root, replacement=reused) as current:
                     with mock.patch.object(self, "repo", self.membership_home()):
-                        read = self.followup_ask("operation.read-run", id=step)
-                        self.assertEqual(read["status"], "completed", read)
+                        read = ok_reply(self, self.followup_ask, "operation.read-run", id=step)
                         self.assertEqual(read["run"]["root"], current, read)
                         self.assertEqual(read["run"]["steps"][0]["item"], step, read)
                         exact = self.followup_ask("operation.read-run", id=current)
@@ -18163,8 +18073,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             props.get(jira.PROPERTY, {}).pop("runOrigin", None)
         with self.renamed_run(root, replacement=True) as owner:
             with mock.patch.object(self, "repo", self.membership_home()):
-                replacement = ask("operation.read-run", id=root)
-                self.assertEqual(replacement["status"], "completed", replacement)
+                replacement = ok_reply(self, ask, "operation.read-run", id=root)
                 self.assertNotIn(step, [s["item"] for s in replacement["run"]["steps"]])
                 self.assertNotIn("original-signoff", json.dumps(replacement))
                 self.assertNotIn(jira.ADDED_ROLE + step, stub.properties[root])
@@ -18396,8 +18305,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             f.write(
                 'formula="wrapper"\n[[steps]]\nid="inner"\ntitle="Review"\nformula="handle-renewal-reply"\n'
             )
-        code, output = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         root = json.loads(output)["rootId"]
         run = self.run_read(root)
         child = run["calls"][0]["item"]
@@ -18416,8 +18324,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             del stub.issues[original]
             with mock.patch.object(self, "repo", self.membership_home()):
                 self.assertNotEqual(ask("operation.close-item", id=step)["status"], "completed")
-                ready = ask("operation.ready-items")
-                self.assertEqual(ready["status"], "completed", ready)
+                ready = ok_reply(self, ask, "operation.ready-items")
                 self.assertNotIn(step, [i["id"] for i in ready["items"]])
                 with mock.patch.dict(os.environ, self.repo.env, clear=True):
                     evidence = jira.execution_items(self.repo.path, "DEMO")
@@ -18681,11 +18588,9 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             result = ask("operation.update-item", id=child, parent=parent)
         self.assertEqual(result["item"]["id"], moved, result)
         with mock.patch.dict(stub.lagging, {moved: {"parent": None}}):
-            status, answer = reader.dotdiw("show", parent, "--json")
-            self.assertEqual(status, 0, answer)
+            status, answer = ok_command(self, reader.dotdiw, "show", parent, "--json")
             self.assertIn(moved, answer)
-            status, answer = reader.dotdiw("list", "--parent", parent, "--json")
-            self.assertEqual(status, 0, answer)
+            status, answer = ok_command(self, reader.dotdiw, "list", "--parent", parent, "--json")
             self.assertIn(moved, answer)
             status, answer = self.membership_home().dotdiw("close", parent)
             self.assertNotEqual(status, 0, answer)
@@ -18797,9 +18702,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         child = ask("operation.create-item", title="Sign-off", parent=old)["item"]["id"]
         native = stub.issues[child]["_nativeId"]
         if prior_move:
-            self.assertEqual(
-                ask("operation.update-item", id=child, parent=new)["status"], "completed"
-            )
+            ok_reply(self, ask, "operation.update-item", id=child, parent=new)
             stub.issues[child]["parent"] = {"key": old, "id": stub.issues[old]["_nativeId"]}
         reader = self.membership_home()
         with mock.patch.object(self, "repo", reader):
@@ -18834,9 +18737,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.select(run, "hold")
         signoff = steps["hold"]
         parent = ask("operation.create-item", title="Release")["item"]["id"]
-        self.assertEqual(
-            ask("operation.update-item", id=signoff, parent=parent)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=signoff, parent=parent)
         original = {key: (stub.issues[key], stub.properties[key]) for key in (run, signoff, parent)}
         replacement_home = self.membership_home()
         shutil.copyfile(
@@ -18870,8 +18771,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             stub.links.append((parent, checks["prepare"]))
             self.assertFalse(self.run_read(consumer)["choice"]["prerequisitesMet"])
             with self.hide_issue("DEMO-991", 403, all_reads=True):
-                listing = ask("operation.list-items", run=consumer, scope="all")
-                self.assertEqual(listing["status"], "completed", listing)
+                listing = ok_reply(self, ask, "operation.list-items", run=consumer, scope="all")
                 context = {item["id"]: item for item in listing["choiceContext"]}
                 self.assertTrue(context[parent].get("unverifiedMembership"), context[parent])
                 self.assertFalse(self.run_read(consumer)["choice"]["prerequisitesMet"])
@@ -18882,9 +18782,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         receiving, other = self.prepared()
         child, parent = steps["hold"], other["prepare"]
         ask, stub = self.followup_ask, self.site.stub
-        self.assertEqual(
-            ask("operation.update-item", id=child, parent=parent)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=child, parent=parent)
         self.assertTrue(self.run_read(receiving)["choice"]["prerequisitesMet"])
         with self.hide_issue(child, 403), self.hide_issue(stub.issues[child]["_nativeId"], 403):
             read = self.run_read(receiving)["choice"]
@@ -19086,9 +18984,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_blocked_repeat_close_keeps_the_reason_for_verified_completion(self):
         root, (step, _) = self.signoff_run()
         ask = self.followup_ask
-        self.assertEqual(
-            ask("operation.close-item", id=step, keepOpen=[root])["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.close-item", id=step, keepOpen=[root])
         child = ask("operation.create-item", title="Sign off", parent=step)["item"]["id"]
         result = ask("operation.close-item", id=step, closeReason="premature")
         self.assertEqual(result["status"], "blocked", result)
@@ -19490,9 +19386,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             stub.gone.remove(signoff)
             stub.issues[signoff]["parent"] = None
             self.followup_ask("operation.show-item", id=signoff)
-            self.assertEqual(
-                self.followup_ask("operation.close-item", id=moved)["status"], "completed"
-            )
+            ok_reply(self, self.followup_ask, "operation.close-item", id=moved)
 
     def test_project_listing_keeps_identities_from_poured_redirected_and_parent_rows(self):
         for mode in ("poured", "redirect", "release"):
@@ -19743,9 +19637,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.followup_ask("operation.show-item", id=signoff)
             self.assertIn(signoff, self.followup_ask("operation.close-item", id=moved)["blockedBy"])
             jira.recover_legacy_parent(self.repo.path, archive)
-            self.assertEqual(
-                self.followup_ask("operation.close-item", id=moved)["status"], "completed"
-            )
+            ok_reply(self, self.followup_ask, "operation.close-item", id=moved)
 
     def test_upgrade_keeps_a_former_holder_during_an_overlapping_signoff_read(self):
         with self.parent_evidence_home() as (jira, stub, key, _, signoff, sibling):
@@ -20063,9 +19955,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             stub.gone.remove(signoff)
             stub.issues[signoff]["parent"] = None
             self.followup_ask("operation.show-item", id=signoff)
-            self.assertEqual(
-                self.followup_ask("operation.close-item", id=moved)["status"], "completed"
-            )
+            ok_reply(self, self.followup_ask, "operation.close-item", id=moved)
 
     def test_a_disputed_childs_direct_parent_id_still_holds_its_sibling(self):
         with self.parent_evidence_home() as (jira, stub, key, other, signoff, sibling):
@@ -20509,9 +20399,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             )
             stub.gone.remove(parent)
             stub.gone.add(child)
-            self.assertEqual(
-                self.followup_ask("operation.show-item", id=parent)["status"], "completed"
-            )
+            ok_reply(self, self.followup_ask, "operation.show-item", id=parent)
             with mock.patch.dict(os.environ, self.repo.env, clear=True):
                 retained = self.observed_jira_parents(load_adapter())
                 ident = stub.issues[parent]["_nativeId"]
@@ -20520,19 +20408,13 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.assertIn(child, self.followup_ask("operation.close-item", id=parent)["blockedBy"])
             stub.issues[renamed] = stub.issues.pop(parent)
             stub.issues[child]["parent"] = {"key": renamed}
-            self.assertEqual(
-                self.followup_ask("operation.show-item", id=renamed)["status"], "completed"
-            )
+            ok_reply(self, self.followup_ask, "operation.show-item", id=renamed)
             answer = self.followup_ask("operation.close-item", id=renamed)
             self.assertIn(child, answer.get("blockedBy", []), answer)
             stub.gone.remove(child)
             stub.issues[child]["parent"] = None
-            self.assertEqual(
-                self.followup_ask("operation.show-item", id=child)["status"], "completed"
-            )
-            self.assertEqual(
-                self.followup_ask("operation.close-item", id=renamed)["status"], "completed"
-            )
+            ok_reply(self, self.followup_ask, "operation.show-item", id=child)
+            ok_reply(self, self.followup_ask, "operation.close-item", id=renamed)
 
     def test_first_close_resolves_the_disputed_child_when_its_key_is_reused(self):
         first, second = [
@@ -20546,8 +20428,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 _nativeId="21438", parent={"key": first}, summary="New blocker"
             )
             with mock.patch.dict(stub.lagging, {renamed: None}):
-                answer = self.followup_ask("operation.close-item", id=second)
-                self.assertEqual(answer["status"], "completed", answer)
+                ok_reply(self, self.followup_ask, "operation.close-item", id=second)
                 self.assertIn(
                     child, self.followup_ask("operation.close-item", id=first)["blockedBy"]
                 )
@@ -20644,18 +20525,14 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 close = self.followup_ask("operation.close-item", id=old)
                 self.assertIn(child, close.get("blockedBy", []), close)
                 if not hidden:
-                    self.assertEqual(
-                        self.followup_ask("operation.close-item", id=moved)["status"], "completed"
-                    )
+                    ok_reply(self, self.followup_ask, "operation.close-item", id=moved)
                 else:
                     stub.gone.remove(child)
                     stub.issues[child]["parent"] = None
                     self.assertIsNone(
                         self.followup_ask("operation.show-item", id=child)["item"]["parent"]
                     )
-                    self.assertEqual(
-                        self.followup_ask("operation.close-item", id=old)["status"], "completed"
-                    )
+                    ok_reply(self, self.followup_ask, "operation.close-item", id=old)
 
     def test_first_listing_resolves_both_occupants_of_a_disputed_child_key(self):
         first, second = [
@@ -20698,13 +20575,10 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 jira.written_lately(self.repo.path, observations=observed)
                 self.assertNotIn("99999", observed.current_by_id)
             reads = stub.requests.count(("GET", jira.of(ident)))
-            closed = self.followup_ask("operation.close-item", id=second)
-            self.assertEqual(closed["status"], "completed", closed)
+            ok_reply(self, self.followup_ask, "operation.close-item", id=second)
             self.assertGreater(stub.requests.count(("GET", jira.of(ident))), reads)
             stub.gone.add(renamed)
-            self.assertEqual(
-                self.followup_ask("operation.close-item", id=first)["status"], "completed"
-            )
+            ok_reply(self, self.followup_ask, "operation.close-item", id=first)
 
     def check_delayed_parent_read(self, *, listing, confirm=False, projection=False):
         sibling, required, consumer, delivery = self.signoff_consumer()
@@ -21050,9 +20924,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 self.assertIn(
                     child, self.followup_ask("operation.close-item", id=moved)["blockedBy"]
                 )
-                self.assertEqual(
-                    self.followup_ask("operation.close-item", id=parent)["status"], "completed"
-                )
+                ok_reply(self, self.followup_ask, "operation.close-item", id=parent)
 
     def test_an_older_compaction_requires_audited_recovery_and_preserves_its_time_bound(self):
         with self.original_parent_receipt() as (jira, archived, child, parent):
@@ -21120,8 +20992,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             stub.issues[child]["parent"]["key"] = moved
             stub.gone.add(child)
             with mock.patch.dict(stub.lagging, {child: {"parent": {"key": original}}}):
-                result = self.followup_ask("operation.close-item", id=original)
-                self.assertEqual(result["status"], "completed", result)
+                ok_reply(self, self.followup_ask, "operation.close-item", id=original)
                 blocked = self.followup_ask("operation.close-item", id=moved)
                 self.assertIn(child, blocked.get("blockedBy", []), blocked)
 
@@ -21159,9 +21030,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                     + "\n"
                 )
             self.assertIn(child, self.followup_ask("operation.close-item", id=parent)["blockedBy"])
-            self.assertEqual(
-                self.followup_ask("operation.close-item", id=child)["status"], "completed"
-            )
+            ok_reply(self, self.followup_ask, "operation.close-item", id=child)
             self.assertEqual(
                 self.followup_ask("operation.show-item", id=child)["item"]["status"], "closed"
             )
@@ -21206,8 +21075,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             recovered = recover(archived)
             self.assertEqual(recovered.returncode, 0, recovered.stderr)
             self.assertEqual(recover(archived).returncode, 0)
-            closed = self.followup_ask("operation.close-item", id=parent)
-            self.assertEqual(closed["status"], "completed", closed)
+            ok_reply(self, self.followup_ask, "operation.close-item", id=parent)
 
     def test_operator_can_bind_a_one_key_receipt_to_its_original_numeric_id(self):
         parent = self.followup_ask("operation.create-item", title="Release")["item"]["id"]
@@ -21292,9 +21160,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 )
                 stub.gone.remove(moved)
                 stub.issues[moved].update(_status="Done", parent=None)
-                self.assertEqual(
-                    self.followup_ask("operation.close-item", id=parent)["status"], "completed"
-                )
+                ok_reply(self, self.followup_ask, "operation.close-item", id=parent)
                 self.assertEqual(stub.issues[old]["_status"], "To Do")
                 with open(path) as journal:
                     bindings = [
@@ -21485,21 +21351,17 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.assertTrue(rejected)
             self.assertEqual(stub.issues[child]["parent"]["key"], old)
             with mock.patch.object(self, "repo", reader):
-                closed = ask("operation.close-item", id=new)
-                self.assertEqual(closed["status"], "completed", closed)
+                ok_reply(self, ask, "operation.close-item", id=new)
 
     def test_unreadable_excluded_step_uses_its_own_run_under_a_standalone_parent(self):
         run, steps = self.prepared()
         self.select(run, "send")
         ask = self.followup_ask
         parent = ask("operation.create-item", title="Standalone")["item"]["id"]
-        self.assertEqual(
-            ask("operation.update-item", id=steps["hold"], parent=parent)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=steps["hold"], parent=parent)
         reader = self.membership_home()
         with self.hide_issue(steps["hold"], 403), mock.patch.object(self, "repo", reader):
-            closed = ask("operation.close-item", id=parent)
-            self.assertEqual(closed["status"], "completed", closed)
+            ok_reply(self, ask, "operation.close-item", id=parent)
             self.assertEqual(ask("operation.close-item", id=parent)["status"], "completed")
         self.assertEqual(self.site.stub.issues[steps["hold"]]["_status"], "To Do")
 
@@ -21520,9 +21382,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.select(run, "hold")
         ask = self.followup_ask
         parent = ask("operation.create-item", title="Standalone")["item"]["id"]
-        self.assertEqual(
-            ask("operation.update-item", id=steps["hold"], parent=parent)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=steps["hold"], parent=parent)
         self.use_legacy_child_receipt(parent, steps["hold"])
         reader = self.membership_home()
         with self.hide_issue(steps["hold"], 403), mock.patch.object(self, "repo", reader):
@@ -21556,9 +21416,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.prepare({"prepare": ids["prepare-reply"]}, "r1")
         self.select(root, "send")
         parent = ask("operation.create-item", title="Standalone")["item"]["id"]
-        self.assertEqual(
-            ask("operation.update-item", id=added, parent=parent)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=added, parent=parent)
         self.use_legacy_child_receipt(parent, added)
         with (
             self.hide_issue(added, 403, all_reads=True),
@@ -21572,16 +21430,13 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.hide_issue(added, 403),
             mock.patch.object(self, "repo", self.membership_home()),
         ):
-            closed = ask("operation.close-item", id=parent)
-            self.assertEqual(closed["status"], "completed", closed)
+            closed = ok_reply(self, ask, "operation.close-item", id=parent)
         self.assertEqual(self.site.stub.issues[added]["_status"], "To Do")
 
     def test_unpublished_parent_acknowledgement_holds_the_destination(self):
         ask = self.followup_ask
         root, step = self.ordinary_receipt()
-        self.assertEqual(
-            ask("operation.close-item", id=step, keepOpen=[root])["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.close-item", id=step, keepOpen=[root])
         old = ask("operation.create-item", title="Previous parent")["item"]["id"]
         child = ask("operation.create-item", parent=old, title="Sign-off")["item"]["id"]
         stub, jira = self.site.stub, load_adapter()
@@ -21674,8 +21529,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(old_destination[0]["status"], "completed", old_destination)
         self.assertEqual(self.site.stub.issues[child]["parent"]["key"], c)
         with self.hide_issue(child, 403), mock.patch.object(self, "repo", reader):
-            closed = ask("operation.close-item", id=b)
-            self.assertEqual(closed["status"], "completed", closed)
+            ok_reply(self, ask, "operation.close-item", id=b)
             actual_parent = ask("operation.close-item", id=c)
             self.assertEqual(actual_parent["status"], "blocked", actual_parent)
             self.assertIn(child, actual_parent["blockedBy"])
@@ -21685,12 +21539,9 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.select(owner, "send")
         ask = self.followup_ask
         parent = ask("operation.create-item", title="Independent task")["item"]["id"]
-        self.assertEqual(
-            ask("operation.update-item", id=steps["hold"], parent=parent)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=steps["hold"], parent=parent)
         for _ in range(2):
-            closed = ask("operation.close-item", id=parent)
-            self.assertEqual(closed["status"], "completed", closed)
+            ok_reply(self, ask, "operation.close-item", id=parent)
         self.assertEqual(self.site.stub.issues[steps["hold"]]["_status"], "To Do")
 
     def test_a_consumer_does_not_remove_an_independent_parent_from_ready(self):
@@ -21710,9 +21561,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         owner = ask("operation.create-item", title="Destination")["item"]["id"]
         old = ask("operation.create-item", title="Old parent")["item"]["id"]
         child = ask("operation.create-item", parent=old, title="Sign-off")["item"]["id"]
-        self.assertEqual(
-            ask("operation.update-item", id=child, parent=owner)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=child, parent=owner)
         reader, stub = self.membership_home(), self.site.stub
         with (
             mock.patch.object(self, "repo", reader),
@@ -21735,13 +21584,10 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_a_signoff_moved_in_from_outside_a_run_holds_its_new_parent(self):
         root, step = self.ordinary_receipt()
         ask = self.followup_ask
-        self.assertEqual(
-            ask("operation.close-item", id=step, keepOpen=[root])["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.close-item", id=step, keepOpen=[root])
         outside = ask("operation.create-item", title="Other parent")["item"]["id"]
         child = ask("operation.create-item", title="Sign-off", parent=outside)["item"]["id"]
-        moved = ask("operation.update-item", id=child, parent=step)
-        self.assertEqual(moved["status"], "completed", moved)
+        ok_reply(self, ask, "operation.update-item", id=child, parent=step)
         reader, stub = self.membership_home(), self.site.stub
         with mock.patch.dict(stub.lagging, {child: {"parent": {"key": outside}}}):
             stub.requests.clear()
@@ -21753,8 +21599,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             # The destination receipt survives an external move. An exact read
             # of the new parent must release the former step.
             stub.issues[child]["parent"] = {"key": outside}
-            code, msg = reader.dotdiw("close", root)
-            self.assertEqual(code, 0, msg)
+            code, msg = ok_command(self, reader.dotdiw, "close", root)
 
     def test_a_foreign_inactive_child_does_not_hold_an_ordinary_run(self):
         owner, steps = self.prepared()
@@ -21762,10 +21607,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         root, step = self.ordinary_receipt()
         hold = steps["hold"]
         for parent in (step, root):
-            self.assertEqual(
-                self.followup_ask("operation.update-item", id=hold, parent=parent)["status"],
-                "completed",
-            )
+            ok_reply(self, self.followup_ask, "operation.update-item", id=hold, parent=parent)
             result = self.followup_ask("operation.close-item", id=parent, keepOpen=[root])
             self.assertEqual(result["status"], "completed", result)
         self.assertEqual(self.site.stub.issues[hold]["_status"], "To Do")
@@ -21774,8 +21616,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         root, steps = self.prepared()
         self.select(root, "send")
         old, new = steps["prepare"], steps["send"]
-        result = self.followup_ask("operation.close-item", id=new, keepOpen=[root])
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, self.followup_ask, "operation.close-item", id=new, keepOpen=[root])
         # Model a native move between reads. Creating this child under
         # preparation through dotdiw would retire the approved selection.
         child = self.followup_ask("operation.create-item", title="Sign-off")["item"]["id"]
@@ -21798,8 +21639,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_hidden_cross_run_child_holds_first_and_repeat_parent_close(self):
         root, step = self.ordinary_receipt()
         other, _ = self.ordinary_receipt()
-        result = self.followup_ask("operation.close-item", id=step, keepOpen=[root])
-        self.assertEqual(result["status"], "completed", result)
+        result = ok_reply(self, self.followup_ask, "operation.close-item", id=step, keepOpen=[root])
         child = self.followup_ask(
             "operation.create-item", title="Sign-off", parent=root, run=other, step="sign-off"
         )["item"]["id"]
@@ -21833,8 +21673,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         send, hold = steps["send"], steps["hold"]
         self.site.stub.issues[hold]["parent"] = {"key": send}
         self.select(root, "send")
-        result = self.followup_ask("operation.add-need", id=send, needs=hold)
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, self.followup_ask, "operation.add-need", id=send, needs=hold)
         refused = self.followup_ask("operation.close-item", id=send)
         self.assertEqual(refused["status"], "blocked", refused)
         self.assertIn(hold, refused["blockedBy"])
@@ -21847,16 +21686,14 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 row["eligible"] for row in self.run_read(root)["items"] if row["item"]["id"] == send
             )
         )
-        accepted = self.followup_ask("operation.close-item", id=send)
-        self.assertEqual(accepted["status"], "completed", accepted)
+        accepted = ok_reply(self, self.followup_ask, "operation.close-item", id=send)
         self.assertIn(root, accepted["closedIds"])
         self.assertEqual(self.site.stub.issues[hold]["_status"], "To Do")
 
     def test_a_hidden_native_child_keeps_its_recorded_inactive_role(self):
         root, steps = self.prepared()
         send, hold = steps["send"], steps["hold"]
-        moved = self.followup_ask("operation.update-item", id=hold, parent=send)
-        self.assertEqual(moved["status"], "completed", moved)
+        ok_reply(self, self.followup_ask, "operation.update-item", id=hold, parent=send)
         self.select(root, "send")
         native = self.site.stub.issues[hold]["_nativeId"]
         with (
@@ -21866,16 +21703,14 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         ):
             ready = self.followup_ask("operation.ready-items")
             self.assertIn(send, {item["id"] for item in ready["items"]})
-            result = self.followup_ask("operation.close-item", id=send)
-            self.assertEqual(result["status"], "completed", result)
+            result = ok_reply(self, self.followup_ask, "operation.close-item", id=send)
             self.assertIn(root, result["closedIds"])
 
     def test_an_ordinary_run_etag_protects_claims_from_a_new_native_signoff(self):
         root, step = self.ordinary_receipt()
 
         def read():
-            code, out = self.command("claim", root, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.command, "claim", root, "--json")
             return json.loads(out)
 
         before = read()
@@ -21995,8 +21830,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 jira.keep_member_role(
                     owner, child, jira.stored_member_role(stub.properties[child][jira.PROPERTY])
                 )
-            code, out = reader.dotdiw("ready", "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, reader.dotdiw, "ready", "--json")
             self.assertNotIn(owner, {i["id"] for i in json.loads(out)})
             code, out = reader.dotdiw("close", owner)
             self.assertNotEqual(code, 0, out)
@@ -22088,8 +21922,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
 
         with mock.patch.object(stub, "handle", only_parent):
             self.assertEqual(self.run_read(consumer)["choice"]["status"], "filled")
-            closed = self.followup_ask("operation.close-item", id=work["send"])
-            self.assertEqual(closed["status"], "completed", closed)
+            closed = ok_reply(self, self.followup_ask, "operation.close-item", id=work["send"])
             self.assertIn(consumer, closed["closedIds"])
         self.assertTrue(seen)
         self.assertTrue(all(q == {"fields": ["parent"]} for q in seen), seen)
@@ -22147,8 +21980,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             close = self.followup_ask("operation.close-item", id=work["send"])
             self.assertNotEqual(vote["status"], "completed", vote)
             self.assertNotEqual(close["status"], "completed", close)
-            queue = self.followup_ask("operation.ready-items")
-            self.assertEqual(queue["status"], "completed", queue)
+            queue = ok_reply(self, self.followup_ask, "operation.ready-items")
             self.assertIn(independent, {i["id"] for i in queue["items"]})
             self.assertNotIn(work["send"], {i["id"] for i in queue["items"]})
             for key in (signoff, consumer, work["send"]):
@@ -22198,14 +22030,12 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         return root, generations
 
     def assert_signoff_generations(self, root, generations):
-        listed = self.followup_ask("operation.list-items", run=root, scope="all")
-        self.assertEqual(listed["status"], "completed", listed)
+        listed = ok_reply(self, self.followup_ask, "operation.list-items", run=root, scope="all")
         self.assertCountEqual(
             [item["id"] for item in listed["items"] if item.get("step") == "approval"],
             generations,
         )
-        read = self.followup_ask("operation.read-run", id=root)
-        self.assertEqual(read["status"], "completed", read)
+        read = ok_reply(self, self.followup_ask, "operation.read-run", id=root)
         self.assertCountEqual(
             [(s["item"], s["claim"]) for s in read["run"]["steps"] if s["step"] == "approval"],
             [(key, "Receipt %d" % number) for number, key in enumerate(generations)],
@@ -22293,8 +22123,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 )
                 self.assertEqual(made["status"], "completed", made)
                 stub.issues[old] = original
-                visible = self.followup_ask("operation.read-run", id=root)
-                self.assertEqual(visible["status"], "completed", visible)
+                visible = ok_reply(self, self.followup_ask, "operation.read-run", id=root)
                 token = visible["run"]["etag"]
                 for status in (403, 404, 503):
                     with (
@@ -22339,12 +22168,10 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
 
     def test_exact_closed_member_overrides_an_open_search_row(self):
         root, step = self.ordinary_receipt()
-        closed = self.followup_ask("operation.close-item", id=step, keepOpen=[root])
-        self.assertEqual(closed["status"], "completed", closed)
+        ok_reply(self, self.followup_ask, "operation.close-item", id=step, keepOpen=[root])
         reader = self.membership_home()
         with mock.patch.dict(self.site.stub.lagging, {step: {"_status": "To Do"}}):
-            code, out = reader.dotdiw("close", root)
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, reader.dotdiw, "close", root)
             self.assertEqual(self.site.stub.issues[root]["_status"], "Done")
 
     def test_direct_close_checks_ordinary_members_of_guarded_and_task_owned_runs(self):
@@ -22402,12 +22229,10 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         audit = self.attach_call(delivery)["item"]["id"]
         home = self.membership_home()
         with mock.patch.dict(self.site.stub.lagging, {audit: None}):
-            code, output = home.dotdiw("choice", run, "--json")
-            self.assertEqual(code, 0, output)
+            code, output = ok_command(self, home.dotdiw, "choice", run, "--json")
             state = json.loads(output)
             self.assertNotIn(delivery, {r["item"]["id"] for r in state["items"] if r["eligible"]})
-            code, output = home.dotdiw("ready", "--json")
-            self.assertEqual(code, 0, output)
+            code, output = ok_command(self, home.dotdiw, "ready", "--json")
             self.assertNotIn(delivery, {r["id"] for r in json.loads(output)})
             self.assertNotEqual(home.dotdiw("close", delivery)[0], 0)
             self.assertEqual(self.site.stub.issues[delivery]["_status"], "To Do")
@@ -22427,13 +22252,11 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         home, stub = self.membership_home(), self.site.stub
         stub.unread.add(audit)
         with mock.patch.dict(stub.lagging, {audit: None}):
-            code, out = home.dotdiw("choice", run, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, home.dotdiw, "choice", run, "--json")
             self.assertIn(
                 steps["send"], {r["item"]["id"] for r in json.loads(out)["items"] if r["eligible"]}
             )
-            code, out = home.dotdiw("close", steps["send"])
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, home.dotdiw, "close", steps["send"])
 
     def test_a_poured_role_cannot_exclude_a_possible_call_on_stale_search_evidence(self):
         poured = self.followup_ask(
@@ -22528,8 +22351,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 )
 
         with mock.patch.dict(stub.lagging, {inspection: None}):
-            moved = move(reader)
-            self.assertEqual(moved["status"], "completed", moved)
+            moved = ok_reply(self, move, reader)
             with open(moved["mappingPath"]) as f:
                 ids = json.load(f)["ids"]
             self.assertIn(inspection, ids)
@@ -22723,8 +22545,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
 
         with mock.patch.object(stub, "handle", unavailable):
             self.assertEqual(self.run_read(consumer)["choice"]["status"], "filled")
-            closed = self.followup_ask("operation.close-item", id=work["send"])
-            self.assertEqual(closed["status"], "completed", closed)
+            closed = ok_reply(self, self.followup_ask, "operation.close-item", id=work["send"])
             self.assertIn(consumer, closed["closedIds"])
         self.assertEqual(fetched, [])
 
@@ -22790,11 +22611,9 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             mock.patch.dict(self.site.stub.lagging, {last: None}),
             mock.patch.dict(os.environ, reader.env, clear=True),
         ):
-            listed = jira.jira_list(dict(root=reader.path, run=root, scope="all"))
-            self.assertEqual(listed["status"], "completed", listed)
+            listed = ok_reply(self, jira.jira_list, dict(root=reader.path, run=root, scope="all"))
             self.assertCountEqual([r["id"] for r in listed["items"]], [first, last])
-            code, out = reader.dotdiw("claim", root, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, reader.dotdiw, "claim", root, "--json")
             self.assertIn("Receipt 42", out)
 
     def test_complete_read_requires_the_guards_own_run_identity(self):
@@ -22824,8 +22643,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         )
         self.assertEqual(result["status"], "completed", result)
         key = result["item"]["id"]
-        listed = self.followup_ask("operation.list-items", run=root, scope="all")
-        self.assertEqual(listed["status"], "completed", listed)
+        listed = ok_reply(self, self.followup_ask, "operation.list-items", run=root, scope="all")
         self.assertNotIn("calls", next(row for row in listed["items"] if row["id"] == key))
 
     def test_a_flat_run_includes_later_calls_when_authorizing_consumers(self):
@@ -22842,8 +22660,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 self.subTest(lag=lag),
                 mock.patch.dict(self.site.stub.lagging, {late: None} if lag else {}),
             ):
-                code, out = reader.dotdiw("choice", downstream, "--json")
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, reader.dotdiw, "choice", downstream, "--json")
                 self.assertFalse(json.loads(out)["choice"]["prerequisitesMet"])
                 self.assertNotEqual(
                     reader.dotdiw("choice", downstream, "send", "--basis", old["basis"])[0], 0
@@ -22890,8 +22707,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 key = path.split(jira.ADDED_ROLE, 1)[1]
                 self.assertNotIn("run", stub.properties.get(key, {}).get(jira.PROPERTY, {}))
                 with mock.patch.dict(stub.lagging, {key: None}):
-                    code, out = reader.dotdiw("choice", consumer, "--json")
-                    self.assertEqual(code, 0, out)
+                    code, out = ok_command(self, reader.dotdiw, "choice", consumer, "--json")
                     self.assertFalse(json.loads(out)["choice"]["prerequisitesMet"])
                     self.assertNotEqual(
                         reader.dotdiw("choice", consumer, "send", "--basis", basis)[0], 0
@@ -22925,15 +22741,13 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         key = self.attach_call(root)["item"]["id"]
         self.site.stub.properties[root].pop("dotdiw.added-member-role." + key, None)
         reader = self.membership_home()
-        code, out = reader.dotdiw("choice", root, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, reader.dotdiw, "choice", root, "--json")
         with mock.patch.dict(os.environ, reader.env, clear=True):
             listed = load_adapter().jira_list(dict(root=reader.path, run=root, scope="all"))
         self.assertEqual(listed["status"], "completed", listed)
         self.assertIn(key, {r["id"] for r in listed["items"]})
         with self.hide_issue(key, 404):
-            code, out = reader.dotdiw("choice", downstream, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, reader.dotdiw, "choice", downstream, "--json")
             self.assertFalse(json.loads(out)["choice"]["prerequisitesMet"])
             self.assertNotEqual(reader.dotdiw("choice", downstream, "send", "--basis", basis)[0], 0)
             self.assertNotEqual(reader.dotdiw("close", steps["send"])[0], 0)
@@ -23123,8 +22937,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 stub.properties[owner][jira.PUBLISHED_STEPS], {"pending": True, "migration": True}
             )
             self.assertIsNone(jira.published_jira_steps({"properties": stub.properties[owner]}))
-            retried = jira.publish_migrated_run(request)
-            self.assertEqual(retried["status"], "completed", retried)
+            ok_reply(self, jira.publish_migrated_run, request)
         self.assertEqual(
             jira.published_jira_steps({"properties": stub.properties[owner]}), set(ids)
         )
@@ -23162,8 +22975,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             ]
             for address in ("DEMO-893", native):
                 with self.subTest(address=address):
-                    read = self.followup_ask("operation.read-run", id=address)
-                    self.assertEqual(read["status"], "completed", read)
+                    read = ok_reply(self, self.followup_ask, "operation.read-run", id=address)
                     run = read["run"]
                     self.assertEqual(run["root"], root, run)
                     self.assertEqual([call["item"] for call in run["calls"]], ["DEMO-893"], run)
@@ -23194,8 +23006,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                     for need, waiter in self.site.stub.links
                 ]
                 for address in (current, native):
-                    read = self.followup_ask("operation.read-run", id=address)
-                    self.assertEqual(read["status"], "completed", read)
+                    read = ok_reply(self, self.followup_ask, "operation.read-run", id=address)
                     self.assertEqual(read["run"]["root"], root, read)
                 listing = self.followup_ask("operation.list-items", run=root, scope="all")
                 self.assertEqual(listing["status"], "completed", listing)
@@ -23251,8 +23062,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             "operation.record-choice", id=other, outcome="send", basis=first_basis
         )
         close = self.followup_ask("operation.close-item", id=steps["send"])
-        ready = self.followup_ask("operation.ready-items")
-        self.assertEqual(ready["status"], "completed", ready)
+        ready = ok_reply(self, self.followup_ask, "operation.ready-items")
         self.assertNotIn(steps["send"], {r["id"] for r in ready["items"]})
         self.assertEqual(
             (read["choice"]["prerequisitesMet"], vote["status"], close["status"]),
@@ -23280,8 +23090,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(reader.dotdiw("init", "--tracker", "jira", "--prefix", "demo")[0], 0)
 
         def view(home):
-            code, out = home.dotdiw("choice", consumer, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, home.dotdiw, "choice", consumer, "--json")
             return json.loads(out)["choice"]
 
         self.assertTrue(view(reader)["prerequisitesMet"])
@@ -23356,8 +23165,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.assertIn(key, listed["summary"])
             ready = self.followup_ask("operation.ready-items")
             self.assertIn(ids["send-reply"], {r["id"] for r in ready["items"]})
-            closed = self.followup_ask("operation.close-item", id=ids["send-reply"])
-            self.assertEqual(closed["status"], "completed", closed)
+            closed = ok_reply(self, self.followup_ask, "operation.close-item", id=ids["send-reply"])
             self.assertCountEqual(closed["closedIds"], [ids["send-reply"], root])
 
     def test_complete_run_reads_name_an_unavailable_guard(self):
@@ -23405,8 +23213,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                     mock.patch.object(stub, "handle", refuse_detail if unavailable else handle),
                 ):
                     stub.requests.clear()
-                    result = jira.jira_ready(dict(root=self.repo.path))
-                    self.assertEqual(result["status"], "completed", result)
+                    result = ok_reply(self, jira.jira_ready, dict(root=self.repo.path))
                     self.assertEqual({i["id"] for i in result["items"]}, keys)
                     self.assertEqual(
                         stub.requests,
@@ -23431,8 +23238,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                     f.write(json.dumps(row) + "\n")
         for status in (403, 404):
             with self.subTest(status=status), self.hide_issue(child, status):
-                code, out = self.command("claim", root, "--json")
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.command, "claim", root, "--json")
                 self.assertEqual(json.loads(out)["verifyUsing"], ["https://receipt.example/OLD"])
 
     def test_a_stale_retry_cannot_confirm_the_same_outcome(self):
@@ -23511,8 +23317,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         reader = Home(self.site, project="DEMO")
         self.addCleanup(reader.close)
         self.assertEqual(reader.dotdiw("init", "--tracker", "jira", "--prefix", "demo")[0], 0)
-        code, out = reader.dotdiw("choice", root, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, reader.dotdiw, "choice", root, "--json")
         self.assertIn(key, [s["item"] for s in json.loads(out)["steps"]])
 
     def test_ordinary_run_requires_its_recorded_member(self):
@@ -23599,8 +23404,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 '[[steps]]\nid="check"\ntitle="Collect receipt"\n'
                 '[steps.claim]\nstatement="Receipt {{ ref }}"\n"ref:"={}\n'
             )
-        rc, out = self.command("formula", "pour", "receipt", "--json")
-        self.assertEqual(rc, 0, out)
+        rc, out = ok_command(self, self.command, "formula", "pour", "receipt", "--json")
         run = json.loads(out)
         step = run["stepIds"][0]
         self.assertEqual(self.command("claim", step, "ref: OLD")[0], 0)
@@ -23688,8 +23492,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertIn(step, answers[0][1])
         self.site.stub.gone.remove(step)
         for client in (self.repo, other):
-            rc, out = client.dotdiw("claim", root, "--json")
-            self.assertEqual(rc, 0, out)
+            rc, out = ok_command(self, client.dotdiw, "claim", root, "--json")
             self.assertEqual(json.loads(out)["verifyUsing"], ["https://receipt.example/OLD"])
 
     def test_explicit_journal_membership_supersedes_a_legacy_parent_hint(self):
@@ -23753,8 +23556,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         ):
             with open(os.path.join(self.repo.path, name + ".formula.toml"), "w") as f:
                 f.write(f'formula="{name}"\n[[steps]]\n{step}\n')
-        code, output = self.command("formula", "pour", "outer", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "outer", "--json")
         poured = json.loads(output)
         caller, leaf = poured["calls"][0]["stepId"], poured["calls"][0]["stepIds"][0]
         for status in (403, 404):
@@ -23859,15 +23661,13 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 '[[steps]]\nid="check"\ntitle="Verify"\n'
                 '[steps.claim]\nstatement="Receipt {{ ref }}"\n"ref:"={}\n'
             )
-        code, output = self.command("formula", "pour", "proof", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "proof", "--json")
         run = json.loads(output)
         self.assertEqual(self.command("claim", run["stepIds"][0], "ref: 42")[0], 0)
         unrelated = self.followup_ask("operation.create-item", title="Independent")["item"]["id"]
         for status in (403, 404):
             with self.subTest(status=status), self.hide_issue(unrelated, status):
-                code, output = self.command("claim", run["rootId"], "--json")
-                self.assertEqual(code, 0, output)
+                code, output = ok_command(self, self.command, "claim", run["rootId"], "--json")
                 self.assertEqual(json.loads(output)["verifyUsing"], ["https://proof.example/42"])
                 listed = self.followup_ask("operation.list-items", run=run["rootId"], scope="all")
                 self.assertEqual({item["id"] for item in listed["items"]}, set(run["stepIds"]))
@@ -23916,8 +23716,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         )
         with open(os.path.join(self.repo.path, "outer.formula.toml"), "w") as f:
             f.write(formula)
-        code, output = self.command("formula", "pour", "outer", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "outer", "--json")
         outer = json.loads(output)["rootId"]
         ids = {i["item"]["step"]: i["item"]["id"] for i in self.run_read(outer)["items"]}
         self.prepare({"prepare": ids["prepare-reply"]}, "r1")
@@ -23964,8 +23763,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             summary["summary"] = "Third"
         self.assertEqual(self.run_read(root)["choice"]["basis"], basis)
         self.assertEqual(self.command("choice", root, "send", "--basis", basis)[0], 0)
-        code, output = other.dotdiw("choice", root, "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, other.dotdiw, "choice", root, "--json")
         self.assertEqual(json.loads(output)["choice"]["status"], "stale")
         self.assertNotEqual(other.dotdiw("close", steps["send"])[0], 0)
         self.assertNotEqual(self.command("close", steps["send"])[0], 0)
@@ -24088,8 +23886,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         root, steps = self.prepared()
         for status in (403, 404):
             with self.subTest(status=status), self.hide_issue(steps["revise"], status):
-                result = self.followup_ask("operation.show-item", id=root)
-                self.assertEqual(result["status"], "completed", result)
+                result = ok_reply(self, self.followup_ask, "operation.show-item", id=root)
                 self.assertEqual(result["item"]["id"], root)
                 self.assertEqual(
                     {c["id"] for c in result["children"]}, set(steps.values()) - {steps["revise"]}
@@ -24102,8 +23899,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         ):
             with open(os.path.join(self.repo.path, name + ".formula.toml"), "w") as f:
                 f.write(f'formula="{name}"\n[[steps]]\n{authored}\n')
-        code, output = self.command("formula", "pour", "outer", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "outer", "--json")
         poured = json.loads(output)
         root, caller, leaf = (
             poured["rootId"],
@@ -24115,8 +23911,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(self.command("dep", "add", leaf, external)[0], 0)
         ready = self.followup_ask("operation.ready-items")
         self.assertIn(leaf, [item["id"] for item in ready["items"]], ready)
-        closed = self.followup_ask("operation.close-item", id=leaf)
-        self.assertEqual(closed["status"], "completed", closed)
+        closed = ok_reply(self, self.followup_ask, "operation.close-item", id=leaf)
         self.assertEqual(set(closed["closedIds"]), {leaf, caller, root})
 
     def test_a_root_deleted_during_its_member_listing_cannot_authorize_delivery(self):
@@ -24145,8 +23940,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 '[[steps]]\nid="collect"\ntitle="Collect proof"\n'
                 '[steps.claim]\nstatement="Proof {{ ref }}"\n"ref:"={}\n'
             )
-        code, output = self.command("formula", "pour", "ordinary", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "ordinary", "--json")
         root, step = json.loads(output)["rootId"], json.loads(output)["stepIds"][0]
         self.assertEqual(self.command("claim", step, "ref: OLD")[0], 0)
         stub, jira = self.site.stub, load_adapter()
@@ -24212,8 +24006,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 self.hide_issue(hidden, status),
                 self.hide_issue(native, status),
             ):
-                result = self.followup_ask("operation.show-item", id=root)
-                self.assertEqual(result["status"], "completed", result)
+                result = ok_reply(self, self.followup_ask, "operation.show-item", id=root)
                 self.assertEqual(result["item"]["id"], root)
                 self.assertTrue(result["item"]["evidencePending"])
                 self.assertEqual(
@@ -24260,8 +24053,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 choice = self.run_read(root)["choice"]
                 self.assertFalse(choice["prerequisitesMet"])
                 self.assertNotEqual(self.command("choice", root, "send", "--basis", basis)[0], 0)
-                ready = jira.jira_ready(dict(root=self.repo.path))
-                self.assertEqual(ready["status"], "completed", ready)
+                ready = ok_reply(self, jira.jira_ready, dict(root=self.repo.path))
                 self.assertNotIn(steps["send"], [r["id"] for r in ready["items"]])
                 self.assertEqual(
                     jira.jira_close(dict(root=self.repo.path, id=steps["send"]))["status"],
@@ -24286,11 +24078,8 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         root, call, _, send = self.wrapper_with_selected_call(alternatives=True)
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             jira = load_adapter()
-            self.assertEqual(
-                jira.jira_close(dict(root=self.repo.path, id=send, keepOpen=[root, call]))[
-                    "status"
-                ],
-                "completed",
+            ok_reply(
+                self, jira.jira_close, dict(root=self.repo.path, id=send, keepOpen=[root, call])
             )
             self.assertTrue(
                 next(r["eligible"] for r in self.run_read(root)["items"] if r["item"]["id"] == call)
@@ -24298,9 +24087,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.assertIn(
                 call, [r["id"] for r in jira.jira_ready(dict(root=self.repo.path))["items"]]
             )
-            self.assertEqual(
-                jira.jira_close(dict(root=self.repo.path, id=call))["status"], "completed"
-            )
+            ok_reply(self, jira.jira_close, dict(root=self.repo.path, id=call))
 
     def test_a_migrated_chain_authenticates_the_original_upstream_vote(self):
         self.check_a_chain_of_historical_choices(load_adapter())
@@ -24359,8 +24146,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             "operation.record-choice", id=owner, outcome="send", basis=stored["basis"]
         )
         self.assertEqual(refused.get("reason"), "changed-since-read", refused)
-        ready = self.followup_ask("operation.ready-items")
-        self.assertEqual(ready["status"], "completed", ready)
+        ready = ok_reply(self, self.followup_ask, "operation.ready-items")
         self.assertNotIn(delivery, {item["id"] for item in ready["items"]})
         self.assertNotEqual(self.command("close", delivery)[0], 0)
         self.assertEqual(self.site.stub.issues[delivery]["_status"], "To Do")
@@ -24401,9 +24187,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 else:
                     self.site.stub.links.append((extra, key))
                 if edit == "summary-observed-by-ready":
-                    self.assertEqual(
-                        self.followup_ask("operation.ready-items")["status"], "completed"
-                    )
+                    ok_reply(self, self.followup_ask, "operation.ready-items")
                 else:
                     self.assertNotEqual(self.run_read(root)["choice"]["basis"], old)
                 if edit != "link":
@@ -24526,12 +24310,10 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 self.subTest(status=status, selected=voted is not None),
                 mock.patch.object(stub, "handle", hide),
             ):
-                shown = self.followup_ask("operation.show-item", id=root)
-                self.assertEqual(shown["status"], "completed", shown)
+                shown = ok_reply(self, self.followup_ask, "operation.show-item", id=root)
                 self.assertEqual(shown["item"]["id"], root)
                 self.assertEqual({r["id"] for r in shown["children"]}, set(steps.values()))
-                ready = self.followup_ask("operation.ready-items")
-                self.assertEqual(ready["status"], "completed", ready)
+                ready = ok_reply(self, self.followup_ask, "operation.ready-items")
                 self.assertNotIn(steps["send"], {i["id"] for i in ready["items"]})
             if voted is None:
                 voted = self.select(root, "send")["choice"]["basis"]
@@ -24649,17 +24431,14 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         other = Home(self.site, project="DEMO")
         self.addCleanup(other.close)
         other.env["JIRA_PROJECT"] = "DEMO"
-        code, output = other.dotdiw("init", "--tracker", "jira")
-        self.assertEqual(code, 0, output)
-        code, output = other.dotdiw("choice", root, "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, other.dotdiw, "init", "--tracker", "jira")
+        code, output = ok_command(self, other.dotdiw, "choice", root, "--json")
         self.assertEqual(json.loads(output)["choice"]["status"], "stale")
 
     def test_an_ordinary_orphan_stays_open(self):
         with open(os.path.join(self.repo.path, "plain.formula.toml"), "w") as f:
             f.write('formula="plain"\n[[steps]]\nid="work"\ntitle="Work"\n')
-        code, output = self.command("formula", "pour", "plain", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "plain", "--json")
         poured = json.loads(output)
         work = poured["stepIds"][0]
         root = poured["rootId"]
@@ -24795,8 +24574,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertIn(
             steps["send"], {i["id"] for i in self.followup_ask("operation.ready-items")["items"]}
         )
-        code, result = self.command("close", steps["send"])
-        self.assertEqual(code, 0, result)
+        code, result = ok_command(self, self.command, "close", steps["send"])
         self.assertEqual(
             self.followup_ask("operation.show-item", id=owner)["item"]["status"], "closed"
         )
@@ -24819,8 +24597,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_a_legacy_wrapper_and_its_directly_required_sibling_have_different_obligations(self):
         with open(os.path.join(self.repo.path, "leaf.formula.toml"), "w") as f:
             f.write('formula="leaf"\n[[steps]]\nid="finish"\ntitle="Finish"\n')
-        code, output = self.command("formula", "pour", "leaf", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "leaf", "--json")
         poured = json.loads(output)
         plain = poured["rootId"]
         leaf = poured["stepIds"][0]
@@ -24837,8 +24614,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                     for name in ("one", "two")
                 )
             )
-        code, output = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         wrapper = json.loads(output)["rootId"]
         rows = self.followup_ask("operation.list-items", scope="all", run=wrapper)["items"]
         calls = {r["step"]: r["id"] for r in rows if r.get("calls")}
@@ -24906,8 +24682,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 'formula="wrapper"\n[[steps]]\nid="nested"\ntitle="Nested"\nformula="handle-renewal-reply"\n'
                 '[[steps]]\nid="sibling"\ntitle="Sibling"\n'
             )
-        code, output = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         run = self.run_read(json.loads(output)["rootId"])
         ids = {row["item"]["step"]: row["item"]["id"] for row in run["items"]}
         self.prepare({"prepare": ids["prepare-reply"]}, "r1")
@@ -24930,8 +24705,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 mock.patch.object(self.site.stub, "handle", restricted),
             ):
                 for command in ("ready", "list"):
-                    code, output = self.command(command, "--json")
-                    self.assertEqual(code, 0, output)
+                    code, output = ok_command(self, self.command, command, "--json")
                     listed = {row["id"] for row in json.loads(output)}
                     self.assertIn(other, listed)
                     if command == "ready":
@@ -24962,8 +24736,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 },
             )
             del self.site.stub.issues[wrapper]
-            ready = jira.jira_ready(dict(root=other.path))
-            self.assertEqual(ready["status"], "completed", ready)
+            ready = ok_reply(self, jira.jira_ready, dict(root=other.path))
             self.assertEqual([i["id"] for i in ready["items"]], [independent])
             self.assertEqual(jira.jira_close(dict(root=other.path, id=target))["status"], "blocked")
 
@@ -25071,8 +24844,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         with mock.patch.object(self.site.stub, "handle", restricted):
             self.assertEqual(self.run_read(consumer)["choice"], before["choice"])
         self.assertEqual(denied, [])
-        code, out = self.command("update", leaf, "--title", "Unused alternative")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "update", leaf, "--title", "Unused alternative")
         after = self.run_read(consumer)
         self.assertEqual((after["etag"], after["choice"]), (before["etag"], before["choice"]))
         self.assertNotEqual(self.command("update", leaf, "--status", "in_progress")[0], 0)
@@ -25238,8 +25010,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             f.write(
                 'formula="wrapper"\n[[steps]]\nid="review"\ntitle="Review"\nformula="handle-renewal-reply"\n'
             )
-        code, result = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, result)
+        code, result = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         root = json.loads(result)["rootId"]
         run = self.run_read(root)
         items = {i["item"]["step"]: i["item"]["id"] for i in run["items"]}
@@ -25298,8 +25069,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         ):
             with open(os.path.join(self.repo.path, name + ".formula.toml"), "w") as f:
                 f.write('formula="' + name + '"\n[[steps]]\n' + step + "\n")
-        code, response = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, response)
+        code, response = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         wrapper = json.loads(response)["rootId"]
         scoped = self.followup_ask("operation.list-items", scope="all", run=wrapper)
         items = {i.get("step"): i["id"] for i in scoped["items"]}
@@ -25376,8 +25146,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         independent = self.followup_ask("operation.create-item", title="Independent")["item"]["id"]
         del self.site.stub.issues[call]
         for command in ("ready", "list"):
-            code, result = self.command(command, "--json")
-            self.assertEqual(code, 0, result)
+            code, result = ok_command(self, self.command, command, "--json")
             self.assertIn(independent, {i["id"] for i in json.loads(result)})
         self.assertNotEqual(self.command("choice", wrapper, "--json")[0], 0)
 
@@ -25397,8 +25166,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                         self.site.stub.properties[root][jira.PROPERTY].pop(
                             "indexedChoiceRoles", None
                         )
-                    ready = jira.jira_ready(dict(root=self.repo.path))
-                    self.assertEqual(ready["status"], "completed", ready)
+                    ready = ok_reply(self, jira.jira_ready, dict(root=self.repo.path))
                     self.assertNotIn(other, {i["id"] for i in ready["items"]})
                     self.assertEqual(
                         jira.jira_close(dict(root=self.repo.path, id=other))["status"], "blocked"
@@ -25410,10 +25178,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         dep = self.followup_ask("operation.create-item", title="Independent approval")["item"]["id"]
         self.assertEqual(self.command("close", dep)[0], 0)
         self.assertEqual(self.command("dep", "add", call, dep)[0], 0)
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=send, keepOpen=[root, call])["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=send, keepOpen=[root, call])
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             jira = load_adapter()
             verify = jira.close_awaiting_evidence
@@ -25495,9 +25260,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.assertEqual(
                 [i["id"] for i in jira.jira_ready(dict(root=other.path))["items"]], [target]
             )
-            self.assertEqual(
-                jira.jira_close(dict(root=other.path, id=target))["status"], "completed"
-            )
+            ok_reply(self, jira.jira_close, dict(root=other.path, id=target))
 
     def test_a_superseded_reopen_retry_preserves_the_workers_new_completion(self):
         root, steps = self.prepared()
@@ -25709,8 +25472,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             f.write(
                 'formula="wrapper"\n[[steps]]\nid="review"\ntitle="Review"\nformula="handle-renewal-reply"\n'
             )
-        code, result = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, result)
+        code, result = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         root = json.loads(result)["rootId"]
         run = self.run_read(root)
         steps = {i["item"]["step"]: i["item"]["id"] for i in run["items"]}
@@ -26108,9 +25870,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
 
             with mock.patch.object(jira, "call", deny):
                 for _ in range(2):
-                    self.assertEqual(
-                        jira.jira_show(dict(root=self.repo.path, id=root))["status"], "completed"
-                    )
+                    ok_reply(self, jira.jira_show, dict(root=self.repo.path, id=root))
                     self.assertFalse(
                         any(
                             name.startswith(jira.REPAIR_PROPAGATED)
@@ -26133,9 +25893,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 )
             self.assertTrue(denials)
             self.assertEqual(jira.record(jira.held(other))["status"], "closed")
-            self.assertEqual(
-                jira.jira_show(dict(root=self.repo.path, id=root))["status"], "completed"
-            )
+            ok_reply(self, jira.jira_show, dict(root=self.repo.path, id=root))
             for ident in (other, b["send"]):
                 self.assertEqual(jira.record(jira.held(ident))["status"], "open")
             self.assertTrue(
@@ -26164,8 +25922,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             formula += '\n[[steps]]\nid="ready"\ntitle="Ready"\n'
         with open(os.path.join(self.repo.path, "outer.formula.toml"), "w") as f:
             f.write(formula)
-        code, output = self.command("formula", "pour", "outer", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "outer", "--json")
         root = json.loads(output)["rootId"]
         by = {row["item"]["step"]: row["item"]["id"] for row in self.run_read(root)["items"]}
         self.prepare({"prepare": by["prepare-reply"]}, "r1")
@@ -26188,8 +25945,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             f.write(
                 'formula="wrapper"\n[[steps]]\nid="review"\ntitle="Review"\nformula="handle-renewal-reply"\n[[steps]]\nid="ship"\ntitle="Ship"\nneeds=["review"]\n'
             )
-        code, output = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         root = json.loads(output)["rootId"]
         run = self.run_read(root)
         child = run["calls"][0]["item"]
@@ -26229,8 +25985,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             f.write(
                 'formula="wrapper"\n[[steps]]\nid="review"\ntitle="Review"\nformula="handle-renewal-reply"\n'
             )
-        code, output = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         root = json.loads(output)["rootId"]
         run = self.run_read(root)
         child = run["calls"][0]["item"]
@@ -26271,8 +26026,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 read = self.run_read(other)
             self.assertIn(steps["send"], {i["item"]["id"] for i in read["items"] if i["eligible"]})
             for item in (ordinary, steps["send"]):
-                code, said = self.command("close", item)
-                self.assertEqual(code, 0, said)
+                code, said = ok_command(self, self.command, "close", item)
 
     def test_choice_refused_at_publication_stays_pending_through_preflight(self):
         root, steps = self.prepared()
@@ -26351,8 +26105,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             f.write(
                 'formula="wrapper"\n[[steps]]\nid="inner"\ntitle="Review"\nformula="handle-renewal-reply"\n'
             )
-        code, output = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         root = json.loads(output)["rootId"]
         run = self.run_read(root)
         child = run["calls"][0]["item"]
@@ -26428,9 +26181,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 )
             self.assertEqual(jira.record(jira.held(root))["status"], "open")
             self.assertEqual(jira.record(jira.held(other))["status"], "closed")
-            self.assertEqual(
-                jira.jira_show(dict(root=self.repo.path, id=root))["status"], "completed"
-            )
+            ok_reply(self, jira.jira_show, dict(root=self.repo.path, id=root))
             for ident in (other, b["send"]):
                 self.assertEqual(jira.record(jira.held(ident))["status"], "open")
 
@@ -26479,9 +26230,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 return handle(method, path, query, body)
 
             with mock.patch.object(self.site.stub, "handle", refuse_delete):
-                self.assertEqual(
-                    jira.jira_show(dict(root=self.repo.path, id=root))["status"], "completed"
-                )
+                ok_reply(self, jira.jira_show, dict(root=self.repo.path, id=root))
                 tickets = [
                     v
                     for k, v in self.site.stub.properties[steps["send"]].items()
@@ -26499,8 +26248,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 formula
                 + '\n[[steps]]\nid="side"\ntitle="Independent review"\nformula="handle-renewal-reply"\n'
             )
-        code, out = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         root = json.loads(out)["rootId"]
         run = self.run_read(root)
         child = run["calls"][0]["item"]
@@ -26569,9 +26317,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 return reply
 
             with mock.patch.object(jira, "call", after_withdrawal):
-                self.assertEqual(
-                    jira.jira_show({"root": self.repo.path, "id": first})["status"], "completed"
-                )
+                ok_reply(self, jira.jira_show, {"root": self.repo.path, "id": first})
             self.assertEqual(len(finished), 1)
             self.assertEqual(self.run_read(second), finished[0])
             for ident in (second, b["send"]):
@@ -26768,9 +26514,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         root, steps = self.prepared()
         prep = steps["prepare"]
         dep = self.followup_ask("operation.create-item", title="Dependent")["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=dep, needs=prep)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=dep, needs=prep)
         self.select(root, "send")
         self.assertEqual(self.command("close", steps["send"])[0], 0)
         before = self.run_read(root)
@@ -26784,9 +26528,8 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 if method == "PUT" and jira.LINK_INTENT in path:
                     seen.append(self.run_read(root)["choice"])
                     title = jira.record(jira.held(prep))["title"]
-                    self.assertEqual(
-                        jira.jira_update(dict(root=self.repo.path, id=prep, title=title))["status"],
-                        "completed",
+                    ok_reply(
+                        self, jira.jira_update, dict(root=self.repo.path, id=prep, title=title)
                     )
                 return result
 
@@ -26870,9 +26613,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                     depth -= 1
 
             with mock.patch.object(jira, "reopen_choice_roots", bounded):
-                self.assertEqual(
-                    jira.jira_show(dict(root=self.repo.path, id=root))["status"], "completed"
-                )
+                ok_reply(self, jira.jira_show, dict(root=self.repo.path, id=root))
             self.assertEqual(jira.record(jira.held(steps["send"]))["status"], "open")
             self.assertEqual(jira.record(jira.held(steps["hold"]))["status"], "blocked")
 
@@ -26924,8 +26665,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                             (jira.jira_list, {}),
                             (jira.jira_ready, {}),
                         ):
-                            reply = op(dict(args, root=self.repo.path))
-                            self.assertEqual(reply["status"], "completed", reply)
+                            ok_reply(self, op, dict(args, root=self.repo.path))
                     self.assertTrue(cuts)
                     self.assertEqual(jira.record(jira.held(root))["status"], "closed")
                     self.assertEqual(jira.record(jira.held(steps["send"]))["status"], "open")
@@ -27042,10 +26782,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             )
             self.assertTrue(adapter.recover_need_proposals(self.repo.path, a, adapter.held(a)))
             self.assertFalse(os.path.exists(path))
-            self.assertEqual(
-                adapter.jira_need({"root": self.repo.path, "id": b, "needs": a})["status"],
-                "completed",
-            )
+            ok_reply(self, adapter.jira_need, {"root": self.repo.path, "id": b, "needs": a})
 
     def test_eight_review_read_permission_survives_a_forbidden_repair_property(self):
         root, _, _ = self.eight_review_legacy()
@@ -27063,8 +26800,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 ("operation.list-items", {"scope": "all"}),
                 ("operation.ready-items", {}),
             ):
-                reply = self.followup_ask(operation, **request)
-                self.assertEqual(reply["status"], "completed", reply)
+                ok_reply(self, self.followup_ask, operation, **request)
 
     def test_eight_review_failed_ack_receipt_keeps_recovery_and_retires_the_old_basis(self):
         root, steps = self.prepared()
@@ -27256,8 +26992,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         root, steps, _ = self.eight_review_legacy()
         self.site.stub.issues[steps["prepare"]]["summary"] = "Changed before upgrade"
         self.assertNotEqual(self.run_read(root)["choice"]["status"], "filled")
-        listed = self.followup_ask("operation.list-items", scope="open")
-        self.assertEqual(listed["status"], "completed", listed)
+        listed = ok_reply(self, self.followup_ask, "operation.list-items", scope="open")
         self.assertTrue({root, steps["send"]}.issubset({i["id"] for i in listed["items"]}))
 
     def test_eight_review_legacy_reads_need_no_edit_permission(self):
@@ -27279,8 +27014,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                         ("operation.list-items", {"scope": "all"}),
                         ("operation.ready-items", {}),
                     ):
-                        result = self.followup_ask(operation, **request)
-                        self.assertEqual(result["status"], "completed", result)
+                        ok_reply(self, self.followup_ask, operation, **request)
                     self.run_read(root)
 
     def test_eight_review_cleanup_tolerates_a_lease_disappearing_during_scan(self):
@@ -27298,9 +27032,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         a, b = [
             self.followup_ask("operation.create-item", title=t)["item"]["id"] for t in ("A", "B")
         ]
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=a, needs=b)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=a, needs=b)
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             adapter = load_adapter()
             ticket = "d" * 32
@@ -27323,14 +27055,10 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             "item"
         ]["id"]
         self.assertEqual(self.command("close", external)[0], 0)
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=steps["prepare"], needs=external)["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=steps["prepare"], needs=external)
         self.select(root, "send")
         self.site.stub.unread.add(external)
-        shown = self.followup_ask("operation.show-item", id=root)
-        self.assertEqual(shown["status"], "completed", shown)
+        shown = ok_reply(self, self.followup_ask, "operation.show-item", id=root)
         preparation = next(c for c in shown["children"] if c["id"] == steps["prepare"])
         self.assertTrue(preparation.get("evidencePending"), preparation)
         code, out = self.command("choice", root, "--json")
@@ -27521,13 +27249,11 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                     ]
                     for need in (parent, other):
                         # Isolate the parent conflict from open prerequisites.
-                        closed = self.followup_ask("operation.close-item", id=need)
-                        self.assertEqual(closed["status"], "completed", closed)
-                        self.assertEqual(
-                            adapter.jira_need({"root": self.repo.path, "id": child, "needs": need})[
-                                "status"
-                            ],
-                            "completed",
+                        ok_reply(self, self.followup_ask, "operation.close-item", id=need)
+                        ok_reply(
+                            self,
+                            adapter.jira_need,
+                            {"root": self.repo.path, "id": child, "needs": need},
                         )
 
                     transitions = adapter.of(
@@ -27604,10 +27330,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         ]
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             adapter = load_adapter()
-            self.assertEqual(
-                adapter.jira_need({"root": self.repo.path, "id": a, "needs": b})["status"],
-                "completed",
-            )
+            ok_reply(self, adapter.jira_need, {"root": self.repo.path, "id": a, "needs": b})
             for _ in range(6):
                 reply = adapter.jira_need({"root": self.repo.path, "id": b, "needs": a})
                 self.assertEqual(reply.get("reason"), "cycle", reply)
@@ -27651,10 +27374,9 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                     ],
                     "failed",
                 )
-            detached = adapter.jira_update(
-                {"root": self.repo.path, "id": child, "dropParent": True}
+            ok_reply(
+                self, adapter.jira_update, {"root": self.repo.path, "id": child, "dropParent": True}
             )
-            self.assertEqual(detached["status"], "completed", detached)
             need = adapter.jira_need({"root": self.repo.path, "id": child, "needs": parent})
             self.assertEqual(need.get("reason"), "cycle", need)
             for args in pending:
@@ -27723,13 +27445,11 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 finally:
                     release.set()
                     self.assertTrue(finished.wait(10))
-            detached = adapter.jira_update(
-                {"root": self.repo.path, "id": child, "dropParent": True}
+            ok_reply(
+                self, adapter.jira_update, {"root": self.repo.path, "id": child, "dropParent": True}
             )
-            self.assertEqual(detached["status"], "completed", detached)
-            self.assertEqual(
-                adapter.jira_need({"root": self.repo.path, "id": child, "needs": parent})["status"],
-                "completed",
+            ok_reply(
+                self, adapter.jira_need, {"root": self.repo.path, "id": child, "needs": parent}
             )
 
     def test_seven_review_unchanged_parent_on_a_transition_reserves_the_write(self):
@@ -27737,10 +27457,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.followup_ask("operation.create-item", title=t)["item"]["id"]
             for t in ("Child", "P", "Q")
         ]
-        self.assertEqual(
-            self.followup_ask("operation.update-item", id=child, parent=parent)["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.update-item", id=child, parent=parent)
         real = self.site.stub.handle
         concurrent = []
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
@@ -27792,10 +27509,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         before = self.run_read(root)["choice"]["basis"]
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             adapter = load_adapter()
-            self.assertEqual(
-                adapter.jira_need({"root": self.repo.path, "id": prep, "needs": other})["status"],
-                "completed",
-            )
+            ok_reply(self, adapter.jira_need, {"root": self.repo.path, "id": prep, "needs": other})
             issue = adapter.held(prep)
             link = next(
                 edge["id"]
@@ -27859,10 +27573,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                 adapter.jira_need(request)
             self.assertIn((b, a), self.site.stub.links)
             self.assertEqual(adapter.jira_need(request)["status"], "completed")
-            self.assertEqual(
-                adapter.jira_update({"root": self.repo.path, "id": a, "dropNeeds": [b]})["status"],
-                "completed",
-            )
+            ok_reply(self, adapter.jira_update, {"root": self.repo.path, "id": a, "dropNeeds": [b]})
             reverse = adapter.jira_need({"root": self.repo.path, "id": b, "needs": a})
             self.assertEqual(reverse["status"], "completed", reverse)
 
@@ -27871,9 +27582,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.followup_ask("operation.create-item", title=t)["item"]["id"]
             for t in ("Child", "Parent", "Other")
         ]
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=child, needs=other)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=child, needs=other)
         real = self.site.stub.handle
 
         def required(method, path, query, body):
@@ -27909,9 +27618,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.followup_ask("operation.create-item", title=t)["item"]["id"]
             for t in ("Child", "Parent")
         ]
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=child, needs=parent)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=child, needs=parent)
         real = self.site.stub.handle
 
         def required(method, path, query, body):
@@ -27947,9 +27654,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.followup_ask("operation.create-item", title=t)["item"]["id"]
             for t in ("Child", "Parent")
         ]
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=child, needs=parent)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=child, needs=parent)
         real = self.site.stub.handle
 
         def refused(method, path, query, body):
@@ -27987,8 +27692,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.site.stub.properties.setdefault(b, {})[adapter.LINK_INTENT + "e" * 32] = {
                 "needs": a
             }
-            retry = adapter.jira_need(request)
-            self.assertEqual(retry["status"], "completed", retry)
+            ok_reply(self, adapter.jira_need, request)
             self.assertEqual(self.site.stub.links, [(b, a)])
 
     def test_eight_review_timeout_cannot_retire_a_request_still_running_in_jira(self):
@@ -28208,12 +27912,8 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.followup_ask("operation.create-item", title=t)["item"]["id"]
             for t in ("Child", "P", "Q")
         ]
-        self.assertEqual(
-            self.followup_ask("operation.update-item", id=child, parent=p)["status"], "completed"
-        )
-        self.assertEqual(
-            self.followup_ask("operation.update-item", id=child, parent=q)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.update-item", id=child, parent=p)
+        ok_reply(self, self.followup_ask, "operation.update-item", id=child, parent=q)
         self.site.stub.lagging[child] = {"parent": {"key": p}}
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             adapter = load_adapter()
@@ -28471,8 +28171,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             with mock.patch.object(adapter, "call", no_move):
                 self.assertEqual(adapter.jira_update(dict(write, parent=p))["status"], "failed")
             self.assertEqual(adapter.jira_update(dict(write, parent=q))["status"], "completed")
-            answer = adapter.jira_need(dict(write, needs=p))
-            self.assertEqual(answer["status"], "completed", answer)
+            ok_reply(self, adapter.jira_need, dict(write, needs=p))
 
     def test_link_former_parent_no_longer_depends_on_child_availability(self):
         child, p, q, other = [
@@ -28482,11 +28181,10 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             adapter = load_adapter()
             for parent in (p, q):
-                self.assertEqual(
-                    adapter.jira_update({"root": self.repo.path, "id": child, "parent": parent})[
-                        "status"
-                    ],
-                    "completed",
+                ok_reply(
+                    self,
+                    adapter.jira_update,
+                    {"root": self.repo.path, "id": child, "parent": parent},
                 )
             os.unlink(adapter.lately(self.repo.path))
             self.site.stub.unread.add(child)
@@ -28651,9 +28349,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         key = steps["prepare"]
         other = self.followup_ask("operation.create-item", title="Upstream")["item"]["id"]
         self.assertEqual(self.command("close", other)[0], 0)
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=key, needs=other)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=key, needs=other)
         self.select(root, "send")
         before = self.run_read(root)["choice"]
         stub = self.site.stub
@@ -28777,16 +28473,13 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
                     if not committed:
                         real(*pending[0])  # Jira eventually finishes the original request.
                         adapter.recover_parent_moves(self.repo.path, send)
-                    self.assertEqual(
-                        adapter.jira_update(dict(move, parent=other))["status"], "completed"
-                    )
+                    ok_reply(self, adapter.jira_update, dict(move, parent=other))
                     edge = {"root": self.repo.path, "id": proof, "needs": handoff}
                     self.assertEqual(adapter.jira_need(edge)["status"], "completed")
-                    self.assertEqual(
-                        adapter.jira_update(
-                            {"root": self.repo.path, "id": proof, "dropNeeds": [handoff]}
-                        )["status"],
-                        "completed",
+                    ok_reply(
+                        self,
+                        adapter.jira_update,
+                        {"root": self.repo.path, "id": proof, "dropNeeds": [handoff]},
                     )
 
     def test_six_another_reparent_cannot_retire_an_active_graph_check(self):
@@ -28911,8 +28604,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         )
         self.site.stub.unread.add(sibling)
         self.site.stub.requests.clear()
-        result = self.followup_ask("operation.add-need", id=prepare, needs=send)
-        self.assertEqual(result["status"], "completed", result)
+        ok_reply(self, self.followup_ask, "operation.add-need", id=prepare, needs=send)
         self.assertNotIn(
             ("GET", "/rest/api/3/issue/" + sibling),
             [(method, path) for method, path, *_ in self.site.stub.requests],
@@ -28931,17 +28623,13 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         ) as fh:
             fh.write(text)
         external = self.followup_ask("operation.create-item", title="External")["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=external)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=external)
         code, out = self.command("formula", "pour", "handle-renewal-reply", "--json")
         self.assertEqual(code, 0, out)
         poured = json.loads(out)
         root = poured["rootId"]
         prepare, send, _, _, proof = poured["stepIds"]
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=proof, needs=external)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=proof, needs=external)
         self.assertEqual(
             self.followup_ask(
                 "operation.record-values", id=proof, values=[{"label": "result", "text": "p1"}]
@@ -29095,21 +28783,11 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_seven_removed_link_disagreement_reads_only_the_reached_endpoint(self):
         external = self.followup_ask("operation.create-item", title="External")["item"]["id"]
         middle = self.followup_ask("operation.create-item", title="Middle")["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=external)["status"], "completed"
-        )
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=middle, needs=external)["status"],
-            "completed",
-        )
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=middle)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=external)
+        ok_reply(self, self.followup_ask, "operation.add-need", id=middle, needs=external)
+        ok_reply(self, self.followup_ask, "operation.close-item", id=middle)
         root, steps = self.prepared()
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=steps["prepare"], needs=middle)["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=steps["prepare"], needs=middle)
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             adapter = load_adapter()
             old_links = json.loads(json.dumps(adapter.held(middle)["fields"]["issuelinks"]))
@@ -29162,9 +28840,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_ten_a_confirmed_edit_is_identified_when_removal_receipt_fails(self):
         source = self.followup_ask("operation.create-item", title="Before")["item"]["id"]
         needed = self.followup_ask("operation.create-item", title="Needed")["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=source, needs=needed)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=source, needs=needed)
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             adapter = load_adapter()
             with mock.patch.object(
@@ -29207,9 +28883,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_ten_a_removal_retry_repairs_its_discovery_receipt(self):
         source = self.followup_ask("operation.create-item", title="Source")["item"]["id"]
         needed = self.followup_ask("operation.create-item", title="Needed")["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=source, needs=needed)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=source, needs=needed)
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             adapter = load_adapter()
             with mock.patch.object(
@@ -29268,21 +28942,11 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_ten_a_removal_hint_never_hides_a_restored_native_link(self):
         external = self.followup_ask("operation.create-item", title="External")["item"]["id"]
         middle = self.followup_ask("operation.create-item", title="Middle")["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=external)["status"], "completed"
-        )
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=middle, needs=external)["status"],
-            "completed",
-        )
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=middle)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=external)
+        ok_reply(self, self.followup_ask, "operation.add-need", id=middle, needs=external)
+        ok_reply(self, self.followup_ask, "operation.close-item", id=middle)
         root, steps = self.prepared()
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=steps["prepare"], needs=middle)["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=steps["prepare"], needs=middle)
         self.assertEqual(
             self.followup_ask("operation.update-item", id=steps["prepare"], dropNeeds=[middle])[
                 "status"
@@ -29345,21 +29009,11 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_nine_recent_links_survive_a_stale_intermediate_search_row(self):
         external = self.followup_ask("operation.create-item", title="External")["item"]["id"]
         middle = self.followup_ask("operation.create-item", title="Intermediate")["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=external)["status"], "completed"
-        )
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=middle, needs=external)["status"],
-            "completed",
-        )
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=middle)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=external)
+        ok_reply(self, self.followup_ask, "operation.add-need", id=middle, needs=external)
+        ok_reply(self, self.followup_ask, "operation.close-item", id=middle)
         root, steps = self.pour()
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=steps["prepare"], needs=middle)["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=steps["prepare"], needs=middle)
         self.prepare(steps, "r1")
         self.select(root, "send")
         self.assertEqual(self.command("close", steps["send"])[0], 0)
@@ -29401,8 +29055,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.assertEqual(failed["status"], "failed", failed)
             self.assertEqual(failed.get("edge"), {"id": source, "needs": needed})
             self.assertIn(needed, adapter.record(adapter.held(source))["needs"])
-            retry = adapter.jira_need(request)
-            self.assertEqual(retry["status"], "completed", retry)
+            ok_reply(self, adapter.jira_need, request)
             self.assertEqual(
                 adapter.needs_written_lately(self.repo.path).get((source, needed)), True
             )
@@ -29542,8 +29195,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         native = self.site.stub.issues[step]["_nativeId"]
         self.site.stub.cut = None
         other = self.followup_ask("operation.create-item", title="Other parent")["item"]["id"]
-        moved = self.followup_ask("operation.update-item", id=step, parent=other)
-        self.assertEqual(moved["status"], "completed", moved)
+        ok_reply(self, self.followup_ask, "operation.update-item", id=step, parent=other)
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             adapter = load_adapter()
             journal = adapter.lately(self.repo.path)
@@ -29558,8 +29210,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertIn("original step publication", listed["summary"])
         self.assertNotIn("items", listed)
         ask = self.followup_ask
-        shown = ask("operation.show-item", id=native)
-        self.assertEqual(shown["status"], "completed", shown)
+        shown = ok_reply(self, ask, "operation.show-item", id=native)
         self.assertEqual(
             (shown["item"]["id"], shown["item"]["parent"], shown["item"]["allocationIdentity"]),
             (step, other, native),
@@ -29568,8 +29219,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(read["status"], "failed", read)
         self.assertNotIn("run", read)
         independent = ask("operation.create-item", title="Independent task")["item"]["id"]
-        ready = ask("operation.ready-items")
-        self.assertEqual(ready["status"], "completed", ready)
+        ready = ok_reply(self, ask, "operation.ready-items")
         ids = {item["id"] for item in ready["items"]}
         self.assertIn(independent, ids)
         self.assertNotIn(step, ids)
@@ -29671,8 +29321,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.assertNotIn("run", view)
             self.assertIn("original step publication", view["summary"])
             for key in [*poured["stepIds"], root]:
-                shown = self.followup_ask("operation.show-item", id=key)
-                self.assertEqual(shown["status"], "completed", shown)
+                shown = ok_reply(self, self.followup_ask, "operation.show-item", id=key)
                 self.assertEqual(shown["nativeId"], self.site.stub.issues[key]["_nativeId"])
                 closed = self.followup_ask("operation.close-item", id=key)
                 self.assertFalse(closed.get("closedIds"), closed)
@@ -29695,8 +29344,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(self.run_read(root), before)
 
     def test_followup_ordinary_list_and_ready_etags_compare_after_cache_expiry(self):
-        code, out = self.command("create", "Ordinary work", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "create", "Ordinary work", "--json")
         key = json.loads(out)["id"]
         self.assertEqual(self.command("update", key, "--title", "Updated work")[0], 0)
         module = dotdiw_tests().load_module("jira_followup_etags")
@@ -29706,8 +29354,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
             with mock.patch.object(adapter, "RECENT_SECONDS", 0.0):
                 for read in (adapter.jira_list, adapter.jira_ready):
                     with self.subTest(read=read.__name__):
-                        result = read({"root": self.repo.path, "scope": "all"})
-                        self.assertEqual(result["status"], "completed", result)
+                        result = ok_reply(self, read, {"root": self.repo.path, "scope": "all"})
                         item = next(i for i in result["items"] if i["id"] == key)
                         self.assertEqual(item, shown)
                         compared = module.invoke(
@@ -29722,8 +29369,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             adapter = load_adapter()
             request = {"root": self.repo.path, "run": root, "scope": "all"}
-            limited = adapter.jira_list(dict(request, limit=1))
-            self.assertEqual(limited["status"], "completed", limited)
+            limited = ok_reply(self, adapter.jira_list, dict(request, limit=1))
             self.assertEqual(len(limited["items"]), 1)
             self.assertNotEqual(limited["items"][0]["status"], "closed")
             upper = adapter.jira_list(dict(request, parent=root))
@@ -29732,8 +29378,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
 
     def test_review_external_choice_stays_ready_after_the_recent_write_cache_expires(self):
         root, steps = self.pour()
-        code, out = self.command("create", "External preflight", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "create", "External preflight", "--json")
         external = json.loads(out)["id"]
         self.assertEqual(self.command("dep", "add", steps["prepare"], external)[0], 0)
         self.assertEqual(self.command("close", external)[0], 0)
@@ -29807,8 +29452,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(run["status"], "failed", run)
         self.assertIsNone(run.get("run"), run)
         self.assertIn("original step publication", run["summary"])
-        code, reply = self.command("ready", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.command, "ready", "--json")
         self.assertTrue(set(partial["stepIds"]).isdisjoint(i["id"] for i in json.loads(reply)))
         for target in (root, *partial["stepIds"]):
             self.assertNotEqual(self.command("close", target)[0], 0)
@@ -29869,8 +29513,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         code, out = self.command("close", root)
         self.assertNotEqual(code, 0, out)
         self.assertIn(steps["send"], out)
-        code, out = self.command("ready", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "ready", "--json")
         self.assertIn(steps["send"], {i["id"] for i in json.loads(out)})
         self.assertEqual(self.command("close", steps["send"])[0], 0)
 
@@ -29881,8 +29524,7 @@ class JiraFormulaChoices(ChoiceScenario, unittest.TestCase):
         del self.site.stub.issues[closed_steps["hold"]]
         root, steps = self.prepared("new")
         self.assertEqual(self.select(root, "send")["choice"]["outcome"], "send")
-        code, out = self.command("ready", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "ready", "--json")
         self.assertIn(steps["send"], {i["id"] for i in json.loads(out)})
         code, out = self.command("choice", closed_root, "--json")
         self.assertNotEqual(code, 0, out)
@@ -30028,8 +29670,7 @@ class APourUnderJiraCutShort(unittest.TestCase):
             if (own.get("dotdiw") or {}).get("calls")
         ]
         self.assertEqual([c.get("guard") for c in callers], [guard], callers)
-        code, out = self.home.dotdiw("show", answer["rootId"], "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.home.dotdiw, "show", answer["rootId"], "--json")
         self.assertIs(json.loads(out)["whole"], True, out)
         code, out = self.home.dotdiw("close", guard)
         self.assertEqual(code, 1, out)
@@ -30070,8 +29711,7 @@ class APourUnderJiraCutShort(unittest.TestCase):
     def held_back(self, made, guard):
         """Nothing of what made holds is ready, and the move into local moves
         nothing, naming the guard."""
-        code, out = self.home.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.home.dotdiw, "ready", "--json")
         self.assertEqual([i["id"] for i in json.loads(out) if i["id"] in made], [])
         code, out = self.home.dotdiw("tracker", "migrate", "jira", "local")
         self.assertEqual(code, 1, out)
@@ -30179,8 +29819,7 @@ class APourUnderJiraCutShort(unittest.TestCase):
         self.assertIn("dotdiw close %s finishes the pour" % guard, err)
         self.assertNotEqual(self.status(guard), "closed")
         self.site.stub.lagging[root] = {"_properties": {"dotdiw": {"guard": guard}}}
-        code, out = self.home.dotdiw("close", guard)
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.home.dotdiw, "close", guard)
         self.assertEqual(self.status(guard), "closed")
 
     def test_a_root_a_search_lists_and_no_lookup_reads_holds_its_pour(self):
@@ -30223,8 +29862,7 @@ class APourUnderJiraCutShort(unittest.TestCase):
         ]
         run = self.run_of(root, guard)
         callers = [k for k in run if self.site.stub.properties[k]["dotdiw"].get("calls")]
-        code, given = self.home.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, given)
+        code, given = ok_command(self, self.home.dotdiw, "ready", "--json")
         given = json.loads(given)
         self.assertEqual([i["id"] for i in given if i["id"] in run + [root]], [], given)
         for _ in run:
@@ -30243,14 +29881,11 @@ class APourUnderJiraCutShort(unittest.TestCase):
         self.assertEqual(blocked["status"], "blocked", blocked)
         self.assertIn(guard, blocked.get("blockedBy") or [], blocked)
         self.assertEqual(self.status(root), "open")
-        code, out = self.home.dotdiw("close", guard)
-        self.assertEqual(code, 0, out)
-        code, given = self.home.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, given)
+        code, out = ok_command(self, self.home.dotdiw, "close", guard)
+        code, given = ok_command(self, self.home.dotdiw, "ready", "--json")
         self.assertTrue({i["id"] for i in json.loads(given)}.intersection(run), given)
         for held in callers:
-            code, out = self.home.dotdiw("close", held)
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.home.dotdiw, "close", held)
 
     def test_a_pour_stopped_after_any_write_leaves_nothing_able_to_complete(self):
         _, _, _, writes = self.pour()
@@ -30279,8 +29914,7 @@ class APourUnderJiraCutShort(unittest.TestCase):
                 # is made and the root marked whole, and the guard's close
                 # through dotdiw finishes the pour, its steps then work.
                 self.assertIn("finishes the pour", err)
-                code, out = self.home.dotdiw("close", guard)
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.home.dotdiw, "close", guard)
                 self.assertEqual(self.status(guard), "closed")
                 given = json.loads(self.home.dotdiw("ready", "--json")[1] or "[]")
                 self.assertTrue(
@@ -30358,8 +29992,7 @@ class ACallMoves(unittest.TestCase):
         return json.loads(p.stdout)
 
     def did(self, *args):
-        code, out = self.home.dotdiw(*args)
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.home.dotdiw, *args)
         return out
 
     def test_a_job_that_calls_a_formula_moves_whole(self):
@@ -30654,10 +30287,7 @@ class ACallMoves(unittest.TestCase):
                     approval = ask("operation.create-item", dict(src, title="Approval"))["item"][
                         "id"
                     ]
-                    self.assertEqual(
-                        ask("operation.add-need", dict(src, id=deploy, needs=approval))["status"],
-                        "completed",
-                    )
+                    ok_reply(self, ask, "operation.add-need", dict(src, id=deploy, needs=approval))
 
                     def stop_before_link(operation, request, ask=ask, destination=destination):
                         if (
@@ -30697,8 +30327,7 @@ class ACallMoves(unittest.TestCase):
                         ask("operation.show-item", dict(where, id=copied))["item"]["status"], "open"
                     )
                     self.did("--tracker", destination, "close", independent)
-                    resumed = writer.invoke("operation.move-a-workspace", move)
-                    self.assertEqual(resumed["status"], "completed", resumed)
+                    ok_reply(self, writer.invoke, "operation.move-a-workspace", move)
 
     def test_ordinary_pending_copy_is_held_across_checkouts_and_resumes_by_native_id(self):
         self.did("init", "--tracker", "local")
@@ -30727,8 +30356,7 @@ class ACallMoves(unittest.TestCase):
         reader = Home(self.site, project="CHK")
         self.addCleanup(reader.close)
         self.assertEqual(reader.dotdiw("init", "--tracker", "jira", "--prefix", "chk")[0], 0)
-        code, ready = reader.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, ready)
+        code, ready = ok_command(self, reader.dotdiw, "ready", "--json")
         self.assertNotIn(renamed, {item["id"] for item in json.loads(ready)})
         for command in (("close", renamed), ("update", renamed, "--status", "in_progress")):
             self.assertNotEqual(reader.dotdiw(*command)[0], 0)
@@ -30793,16 +30421,12 @@ class ACallMoves(unittest.TestCase):
         self.addCleanup(reader.close)
         code, output = reader.dotdiw("init", "--tracker", "jira", "--prefix", "chk")
         self.assertEqual(code, 0, output)
-        code, output = reader.dotdiw("create", "Existing deployment", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, reader.dotdiw, "create", "Existing deployment", "--json")
         existing = json.loads(output)["id"]
-        code, output = reader.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, reader.dotdiw, "ready", "--json")
         self.assertIn(existing, {item["id"] for item in json.loads(output)})
-        code, output = reader.dotdiw("dep", "add", existing, held)
-        self.assertEqual(code, 0, output)
-        code, output = reader.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, reader.dotdiw, "dep", "add", existing, held)
+        code, output = ok_command(self, reader.dotdiw, "ready", "--json")
         ready = {item["id"] for item in json.loads(output)}
         for target in (delivery, existing):
             self.assertNotIn(target, ready)
@@ -30895,6 +30519,7 @@ class ACallMoves(unittest.TestCase):
         self.assertNotEqual(reader.dotdiw("close", delivery)[0], 0)
 
     def test_restart_respects_native_release_on_both_sides_of_the_journal_write(self):
+        observed = dotdiw_tests().TrackerObservations()
         for interruption in ("before release", "after release", "after journal save"):
             with self.subTest(interruption=interruption):
                 after_release = interruption != "before release"
@@ -30949,8 +30574,7 @@ class ACallMoves(unittest.TestCase):
                                 if interruption == "after journal save":
                                     return extra(name, request)
                                 if after_release:
-                                    result = extra(name, request)
-                                    self.assertEqual(result["status"], "completed", result)
+                                    ok_reply(self, extra, name, request)
                                 return {"status": "failed", "summary": "Interrupted at release"}
                         return extra(name, request)
 
@@ -30985,7 +30609,18 @@ class ACallMoves(unittest.TestCase):
                     first = next(
                         k for k, row in stub.issues.items() if row["summary"] == "First shipment"
                     )
-                    self.assertEqual(reader.dotdiw("close", first)[0], 0)
+                    access = observed.settlement(
+                        {
+                            first: "released",
+                            key: "released" if after_release else "pending",
+                        }
+                    )
+                    access.observe(
+                        "close",
+                        first,
+                        reader.dotdiw("close", first)[0],
+                        after=stub.issues[first]["_status"],
+                    )
                     with mock.patch.dict(os.environ, reader.env, clear=True):
                         saved = writer.invoke_tracker(
                             "operation.record-values",
@@ -30997,9 +30632,14 @@ class ACallMoves(unittest.TestCase):
                                 values=[{"label": "ref", "text": "destination"}],
                             ),
                         )
-                    self.assertEqual(saved["status"] == "completed", after_release, saved)
-                    code, output = reader.dotdiw("close", key, "--reason", "delivered")
-                    self.assertEqual(code == 0, after_release, output)
+                    access.observe("write", key, saved)
+                    access.observe(
+                        "close",
+                        key,
+                        reader.dotdiw("close", key, "--reason", "delivered")[0],
+                        before="To Do",
+                        after=stub.issues[key]["_status"],
+                    )
                     self.did("--tracker", "local", "update", second, "--title", "Changed at source")
                     writer.invoke_tracker(
                         "operation.record-values",
@@ -31010,24 +30650,28 @@ class ACallMoves(unittest.TestCase):
                             values=[{"label": "ref", "text": "source"}],
                         ),
                     )
-                    again = writer.invoke("operation.migrate-workspace", move)
-                    self.assertEqual(again["status"], "completed", again)
-                    self.assertEqual(stub.issues[first]["_status"], "Done")
-                    self.assertEqual(
-                        stub.issues[key]["_status"], "Done" if after_release else "To Do"
-                    )
-                    self.assertEqual(
-                        stub.issues[key]["summary"],
-                        "Second shipment" if after_release else "Changed at source",
-                    )
+                    ok_reply(self, writer.invoke, "operation.migrate-workspace", move)
                     view = self.records("--tracker", "jira", "show", key)
                     item = view.get("item", view)
-                    self.assertEqual(
-                        item["values"],
-                        [{"label": "ref", "text": "destination" if after_release else "source"}],
+                    observed.record(
+                        "settlementRecovery",
+                        interruption=interruption,
+                        source={
+                            "status": "open",
+                            "title": "Changed at source",
+                            "values": [{"label": "ref", "text": "source"}],
+                        },
+                        destination={
+                            "status": "closed",
+                            "title": "Second shipment",
+                            "reason": "delivered",
+                            "values": [{"label": "ref", "text": "destination"}],
+                        },
+                        observed=item,
+                        native=stub.issues[key],
+                        sibling=stub.issues[first],
                     )
-                    if after_release:
-                        self.assertEqual(item["reason"], "delivered")
+        observed.verify(self)
 
     def test_deleted_parent_holds_a_settled_child_through_reparenting(self):
         self.did("init", "--tracker", "local")
@@ -31342,8 +30986,7 @@ class ACallMoves(unittest.TestCase):
             self.assertEqual(stub.issues[key]["_status"], "To Do")
         self.did("tracker", "migrate", "local", "jira")
         self.assertEqual(copied, set(stub.issues))
-        code, result = reader.dotdiw("claim", root, "--json")
-        self.assertEqual(code, 0, result)
+        code, result = ok_command(self, reader.dotdiw, "claim", root, "--json")
         self.assertTrue(json.loads(result)["calls"], result)
 
     def test_migrated_jira_roles_allow_execution_and_restore_closed_runs(self):
@@ -31375,8 +31018,7 @@ class ACallMoves(unittest.TestCase):
                     )
                     if finished:
                         for step in source["stepIds"]:
-                            closed = ask("close-item", id=step)
-                            self.assertEqual(closed["status"], "completed", closed)
+                            ok_reply(self, ask, "close-item", id=step)
                     moved = writer.invoke(
                         "operation.move-a-workspace",
                         dict(root=home.path, fromTracker="local", toTracker="jira"),
@@ -31391,8 +31033,7 @@ class ACallMoves(unittest.TestCase):
                         self.assertIn(rows["Begin"], ready)
                         self.assertNotIn(rows["Verify"], ready)
                         for name in ("Begin", "Verify"):
-                            closed = ask("close-item", id=rows[name])
-                            self.assertEqual(closed["status"], "completed", closed)
+                            ok_reply(self, ask, "close-item", id=rows[name])
                     for issue in rows.values():
                         self.assertEqual(self.site.stub.issues[issue]["_status"], "Done")
 
@@ -31407,8 +31048,7 @@ class ACallMoves(unittest.TestCase):
         request = dict(root=self.home.path, fromTracker="jira", toTracker="sqlite-alias")
         with mock.patch.dict(os.environ, self.home.env, clear=True):
             for expected in (None, 0):
-                out = writer.invoke("operation.move-a-workspace", request)
-                self.assertEqual(out["status"], "completed", out)
+                out = ok_reply(self, writer.invoke, "operation.move-a-workspace", request)
                 if expected == 0:
                     self.assertEqual(out["moved"], 0, out)
             rows = writer.invoke_tracker(
@@ -31764,8 +31404,7 @@ class ACallMoves(unittest.TestCase):
                         for key, (issue, properties) in native_drafts.items():
                             stub.issues[key] = issue
                             stub.properties[key] = properties
-                    view = writer.invoke("operation.read-run", dict(where, id=root))
-                    self.assertEqual(view["status"], "completed", view)
+                    view = ok_reply(self, writer.invoke, "operation.read-run", dict(where, id=root))
                     self.assertTrue(view["run"]["etag"], view)
                     inventory = writer.invoke_tracker(
                         "operation.list-items", dict(where, run=root, scope="all")
@@ -31870,6 +31509,119 @@ class ACallMoves(unittest.TestCase):
         self.assertIn("holds items poured within a call", out)
         self.assertIn("and jira does not say it keeps calls.", out)
         self.assertEqual(self.site.stub.issues, {}, "nothing was written")
+
+
+class JiraTaskComments(CommentScenario, unittest.TestCase):
+    verified_author = True
+
+    def setUp(self):
+        self.site = Site()
+        self.addCleanup(self.site.close)
+        self.workspace = Home(self.site)
+        self.addCleanup(self.workspace.close)
+        code, output = self.workspace.dotdiw("init", "--tracker", "jira", "--prefix", "CHK")
+        self.assertEqual(code, 0, output)
+
+    def test_native_discussion_activity_does_not_revise_approved_work(self):
+        Path(self.workspace.path, "dispatch.formula.toml").write_text(
+            'formula="dispatch"\n'
+            '[choice]\noptions=["send","hold"]\nneeds=["audit"]\nchooser="human"\n'
+            '[[steps]]\nid="audit"\ntitle="Audit"\n'
+            '[[steps]]\nid="deliver"\ntitle="Deliver"\nwhen-choice="send"\n',
+            encoding="utf-8",
+        )
+        poured = self.comments_call("formula", "pour", "dispatch")
+        audit = poured["stepIds"][0]
+        root = poured["rootId"]
+        code, output = self.workspace.dotdiw("close", audit)
+        self.assertEqual(code, 0, output)
+        stub = self.site.stub
+        stub.issues[audit]["updated"] = stub.at(stub.ticks)
+        initial = self.comments_call("choice", root)["choice"]
+        selected = self.comments_call("choice", root, "send", "--basis", initial["basis"])
+        dispatch = stub.dispatch
+
+        def bump_activity(method, path, query, body):
+            status, answer = dispatch(method, path, query, body)
+            if method == "POST" and path.endswith("/comment") and status == 201:
+                stub.issues[audit]["updated"] = answer["created"]
+            return status, answer
+
+        with mock.patch.object(stub, "dispatch", side_effect=bump_activity):
+            self.comments_call("comment", audit, "Thanks for doing the audit.")
+        current = self.comments_call("choice", root)["choice"]
+        self.assertEqual(
+            (current["status"], current["basis"]), ("filled", selected["choice"]["basis"])
+        )
+        # Jira's activity still names that comment, but its new work history
+        # contradicts the comment's checkpoint. The old decision cannot revive.
+        stub.tick()
+        stub.changed(audit, [{"field": "summary", "fromString": "Audit", "toString": "Other"}])
+        stub.tick()
+        stub.changed(audit, [{"field": "summary", "fromString": "Other", "toString": "Audit"}])
+        self.assertNotEqual(self.comments_call("choice", root)["choice"]["basis"], current["basis"])
+
+    def test_lost_reply_recovers_same_native_comment_and_key_reuse_keeps_threads_separate(self):
+        task = self.comments_call("create", "Original task")["id"]
+        replacement = self.comments_call("create", "Replacement task")["id"]
+        native = self.site.stub.issues[task]["_nativeId"]
+        dispatch = self.site.stub.dispatch
+        posts = 0
+
+        def lose_reply(method, path, query, body):
+            nonlocal posts
+            status, answer = dispatch(method, path, query, body)
+            if method == "POST" and path.endswith("/comment"):
+                self.assertIn(f"/issue/{native}/", path)
+                posts += 1
+                return 503, {"errorMessages": ["Commit reply was lost"]}
+            return status, answer
+
+        with mock.patch.object(self.site.stub, "dispatch", side_effect=lose_reply):
+            first = self.comments_call("comment", task, "Saved once", "--submission-id", "lost")[
+                "comment"
+            ]
+            self.assertEqual(first["author"]["id"], MYSELF["accountId"])
+            self.site.stub.reassign_key(task, "CHK-900", replacement)
+            again = self.comments_call(
+                "comment", "CHK-900", "Saved once", "--submission-id", "lost"
+            )["comment"]
+            self.assertEqual(again["commentId"], first["commentId"])
+            self.assertEqual(self.comments_call("comments", task)["comments"], [])
+            code, output = self.workspace.dotdiw(
+                "comment", task, "Saved once", "--submission-id", "lost"
+            )
+            self.assertEqual(code, 1, output)
+        self.assertEqual(posts, 1)
+
+    def test_unconfirmed_jira_send_does_not_post_again_when_listing_recovers(self):
+        task = self.comments_call("create", "Uncertain submission")["id"]
+        dispatch = self.site.stub.dispatch
+        posted = False
+
+        def lose_reply_and_read(method, path, query, body):
+            nonlocal posted
+            if posted and method == "GET" and path.endswith("/comment"):
+                return 503, {}
+            status, answer = dispatch(method, path, query, body)
+            if method == "POST" and path.endswith("/comment"):
+                posted = True
+                return 503, {}
+            return status, answer
+
+        with mock.patch.object(self.site.stub, "dispatch", side_effect=lose_reply_and_read):
+            code, output = self.workspace.dotdiw(
+                "comment", task, "A saved comment", "--submission-id", "unknown", "--json"
+            )
+            self.assertEqual(code, 1, output)
+            failure = json.JSONDecoder().raw_decode(output)[0]
+            self.assertEqual(
+                (failure["reason"], failure["submissionId"]), ("outcome-unknown", "unknown")
+            )
+        replay = self.comments_call(
+            "comment", task, "A saved comment", "--submission-id", "unknown"
+        )["comment"]
+        self.assertEqual(self.comments_call("comments", task)["comments"], [replay])
 
 
 if __name__ == "__main__":

@@ -46,6 +46,7 @@ Silence the hints with DOTDIW_NO_HINTS=1. Witness what happens, locally and
 only here, with DOTDIW_WITNESS=1 or by creating ~/.dotdiw/<key>/witness.jsonl.
 """
 
+import base64
 import contextlib
 import contextvars
 import csv
@@ -70,6 +71,7 @@ import tempfile
 import threading
 import time
 import tomllib
+import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from types import UnionType
 from typing import (
@@ -432,6 +434,7 @@ class TrackerInfo(TypedDict, total=False):
     picks: bool | None
     publishesRunInventory: bool | None
     nativeRelationshipIds: bool | None
+    comments: bool | None
 
 
 class TrackerActor(TypedDict, total=False):
@@ -441,6 +444,15 @@ class TrackerActor(TypedDict, total=False):
     name: Required[str]
     id: str | None
     verified: Required[bool]
+
+
+class TaskComment(TypedDict, total=False):
+    """A visible discussion entry with a tracker-scoped stable identity."""
+    commentId: Required[str]
+    itemId: Required[str]
+    body: Required[str]
+    author: Required[TrackerActor]
+    createdAt: Required[str]
 
 
 class TrackerCheckResult(TypedDict, total=False):
@@ -1634,6 +1646,153 @@ class RecordPickResponse(TypedDict, total=False):
     tracker: str | None
 
 
+class AddCommentRequest(TypedDict, total=False):
+    """Request for AddComment."""
+    correlationId: str | None
+    sourceRefs: list[str] | None
+    workRef: str | None
+    taskCommentRef: str | None
+    root: str | None
+    tracker: str | None
+    id: Required[str]
+    body: Required[str]
+    submissionId: Required[str]
+    json: bool | None
+
+
+class AddCommentResponse(TypedDict, total=False):
+    """Response for AddComment."""
+    status: Required[Status]
+    summary: Required[str]
+    resultRefs: list[str] | None
+    openQuestionRefs: list[str] | None
+    reason: Literal[
+        "tracker-unknown", "adapter-failed", "unsupported", "not-installed", "no-workspace",
+        "item-not-found", "comment-not-found", "invalid-comment", "invalid-cursor",
+        "permission-denied", "submission-conflict", "outcome-unknown", "changed-since-read",
+    ] | None
+    exitCode: int | None
+    comment: TaskComment | None
+    submissionId: str | None
+
+
+class GetCommentRequest(TypedDict, total=False):
+    """Request for GetComment."""
+    correlationId: str | None
+    sourceRefs: list[str] | None
+    workRef: str | None
+    taskCommentRef: str | None
+    root: str | None
+    tracker: str | None
+    id: Required[str]
+    commentId: Required[str]
+    json: bool | None
+
+
+class GetCommentResponse(TypedDict, total=False):
+    """Response for GetComment."""
+    status: Required[Status]
+    summary: Required[str]
+    resultRefs: list[str] | None
+    openQuestionRefs: list[str] | None
+    reason: Literal[
+        "tracker-unknown", "adapter-failed", "unsupported", "not-installed", "no-workspace",
+        "item-not-found", "comment-not-found", "invalid-comment", "invalid-cursor",
+        "permission-denied", "submission-conflict", "outcome-unknown", "changed-since-read",
+    ] | None
+    exitCode: int | None
+    comment: TaskComment | None
+
+
+class ListCommentsRequest(TypedDict, total=False):
+    """Request for ListComments."""
+    correlationId: str | None
+    sourceRefs: list[str] | None
+    workRef: str | None
+    taskCommentRef: str | None
+    root: str | None
+    tracker: str | None
+    id: Required[str]
+    cursor: str | None
+    limit: int | None
+    json: bool | None
+
+
+class ListCommentsResponse(TypedDict, total=False):
+    """Response for ListComments."""
+    status: Required[Status]
+    summary: Required[str]
+    resultRefs: list[str] | None
+    openQuestionRefs: list[str] | None
+    reason: Literal[
+        "tracker-unknown", "adapter-failed", "unsupported", "not-installed", "no-workspace",
+        "item-not-found", "comment-not-found", "invalid-comment", "invalid-cursor",
+        "permission-denied", "submission-conflict", "outcome-unknown", "changed-since-read",
+    ] | None
+    exitCode: int | None
+    comments: list[TaskComment] | None
+    nextCursor: str | None
+
+
+class WriteItemCommentRequest(TypedDict, total=False):
+    """Request for WriteItemComment."""
+    correlationId: str | None
+    sourceRefs: list[str] | None
+    workRef: str | None
+    taskCommentRef: str | None
+    root: str | None
+    tracker: str | None
+    id: Required[str]
+    body: Required[str]
+    submissionId: Required[str]
+
+
+class WriteItemCommentResponse(TypedDict, total=False):
+    """Response for WriteItemComment."""
+    status: Required[Status]
+    summary: Required[str]
+    resultRefs: list[str] | None
+    openQuestionRefs: list[str] | None
+    reason: Literal[
+        "tracker-unknown", "adapter-failed", "unsupported", "not-installed", "no-workspace",
+        "item-not-found", "comment-not-found", "invalid-comment", "invalid-cursor",
+        "permission-denied", "submission-conflict", "outcome-unknown", "changed-since-read",
+    ] | None
+    exitCode: int | None
+    tracker: str | None
+    comment: TaskComment | None
+    submissionId: str | None
+
+
+class ReadItemCommentsRequest(TypedDict, total=False):
+    """Request for ReadItemComments."""
+    correlationId: str | None
+    sourceRefs: list[str] | None
+    workRef: str | None
+    taskCommentRef: str | None
+    root: str | None
+    tracker: str | None
+    id: Required[str]
+    commentId: str | None
+
+
+class ReadItemCommentsResponse(TypedDict, total=False):
+    """Response for ReadItemComments."""
+    status: Required[Status]
+    summary: Required[str]
+    resultRefs: list[str] | None
+    openQuestionRefs: list[str] | None
+    reason: Literal[
+        "tracker-unknown", "adapter-failed", "unsupported", "not-installed", "no-workspace",
+        "item-not-found", "comment-not-found", "invalid-comment", "invalid-cursor",
+        "permission-denied", "submission-conflict", "outcome-unknown", "changed-since-read",
+    ] | None
+    exitCode: int | None
+    tracker: str | None
+    comments: list[TaskComment] | None
+    threadId: str | None
+
+
 class StartNamedWorkRequest(TypedDict, total=False):
     """Request for StartNamedWork."""
     correlationId: str | None
@@ -2425,16 +2584,16 @@ tracker's own name.
 
      %(p)s choice <root> send --basis <basis>
 
-   A choice never completes the step it enables. On Local and Jira,
-   unselected steps stay open while the selected path can finish the run.
+   A choice never completes the step it enables. Unselected steps stay open
+   while the selected path can finish the run.
    A changed prerequisite withdraws the old
    outcome. For a revision, %(p)s choice <root> --reopen --basis <basis>
    reopens the declared preparation, conditional work and its consumers in
    this same run. Read and check the fresh basis before choosing again.
    claim <id> --json and choice <id> --json expose every step's eligibility
-   and choices on nested calls as well as the root. Use Local or Jira for
-   new choice runs without picks. Beads reports choices=false and refuses a
-   choice in a formula without picks before creating work.
+   and choices on nested calls as well as the root. Local and Jira can pour choice runs.
+   Use the checked embedded writer for choice runs in a native workspace.
+   Without the checked writer, new choice pours are refused before creating work.
    An existing Beads choice can still be read, selected and explicitly reopened.
    On bd 1.3.4, open alternatives can hold the native parent after the selected
    work finishes.
@@ -2862,6 +3021,125 @@ def tracker_step(step: FormulaStep) -> TrackerStep:
     if step.get("whenChoice") is not None:
         out["whenChoice"] = step["whenChoice"]
     return out
+
+
+@journey("journey.run-a-tracker-command")
+def AddComment(request: AddCommentRequest) -> AddCommentResponse:
+    """Append to the task thread, or reconcile the original submission."""
+    submission = request["submissionId"]
+    if (
+        not re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", submission)
+        or not request["body"].strip()
+        or "\x00" in request["body"]
+    ):
+        return failed_as(
+            AddCommentResponse,
+            "invalid-comment",
+            "Give a nonempty comment and a valid submission ID.",
+        )
+    answer = invoke_tracker(
+        "operation.write-item-comment",
+        {
+            "root": request.get("root"),
+            "tracker": request.get("tracker"),
+            "id": request["id"],
+            "body": request["body"],
+            "submissionId": submission,
+        },
+    )
+    answer.pop("tracker", None)
+    return cast(AddCommentResponse, answer)
+
+
+@journey("journey.run-a-tracker-command")
+def GetComment(request: GetCommentRequest) -> GetCommentResponse:
+    """Return the addressed comment only if the tracker can verify it."""
+    answer = invoke_tracker(
+        "operation.read-item-comments",
+        {
+            "root": request.get("root"),
+            "tracker": request.get("tracker"),
+            "id": request["id"],
+            "commentId": request["commentId"],
+        },
+    )
+    if answer["status"] != "completed":
+        answer.pop("tracker", None)
+        return cast(GetCommentResponse, answer)
+    comments = [item for item in answer["comments"] if item["commentId"] == request["commentId"]]
+    if not comments:
+        return failed_as(
+            GetCommentResponse, "comment-not-found", "No visible comment has that ID on this task."
+        )
+    if len(comments) != 1:
+        return failed_as(
+            GetCommentResponse, "adapter-failed", "The tracker returned duplicate comment IDs."
+        )
+    return {
+        "status": "completed",
+        "exitCode": 0,
+        "summary": "Read the comment.",
+        "comment": comments[0],
+    }
+
+
+@journey("journey.run-a-tracker-command")
+def ListComments(request: ListCommentsRequest) -> ListCommentsResponse:
+    """Page one task's discussion in creation order."""
+    limit = request.get("limit")
+    limit = 50 if limit is None else limit
+    if not 1 <= limit <= 100:
+        return failed_as(ListCommentsResponse, "invalid-cursor", "The page size must be 1 to 100.")
+    answer = invoke_tracker(
+        "operation.read-item-comments",
+        {key: value for key, value in request.items() if key in ("root", "tracker", "id")},
+    )
+    if answer["status"] != "completed":
+        answer.pop("tracker", None)
+        return cast(ListCommentsResponse, answer)
+    thread = answer["threadId"]
+    comments: list[TaskComment] = answer["comments"]
+    try:
+        keys = [
+            (datetime.datetime.fromisoformat(item["createdAt"]), item["commentId"])
+            for item in comments
+        ]
+        ordered = sorted(zip(keys, comments, strict=True), key=lambda row: row[0])
+    except (TypeError, ValueError):
+        return failed_as(
+            ListCommentsResponse,
+            "adapter-failed",
+            "The tracker returned an invalid comment timestamp.",
+        )
+    if len({item["commentId"] for item in comments}) != len(comments):
+        return failed_as(
+            ListCommentsResponse, "adapter-failed", "The tracker returned duplicate comment IDs."
+        )
+    if cursor := request.get("cursor"):
+        try:
+            owner, timestamp, previous = json.loads(base64.urlsafe_b64decode(cursor))
+            if owner != thread or not isinstance(previous, str):
+                raise ValueError
+            boundary = (datetime.datetime.fromisoformat(timestamp), previous)
+            ordered = [row for row in ordered if row[0] > boundary]
+        except (TypeError, ValueError):
+            return failed_as(
+                ListCommentsResponse,
+                "invalid-cursor",
+                "The cursor does not belong to this task's discussion.",
+            )
+    page: ListCommentsResponse = {
+        "status": "completed",
+        "exitCode": 0,
+        "summary": "Read the discussion.",
+        "comments": [record for _, record in ordered[:limit]],
+    }
+    if len(ordered) > limit:
+        (stamp, last), _ = ordered[limit - 1]
+        page["nextCursor"] = base64.urlsafe_b64encode(
+            json.dumps([thread, stamp.isoformat(), last]).encode()
+        ).decode()
+    return page
 
 
 def merged_values(held: list[ClaimValue], given: list[ClaimValue]) -> list[ClaimValue]:
@@ -12772,6 +13050,24 @@ STATUSES = ("accepted", "completed", "blocked", "failed")
 # operation id -> the body's name, the operation's visibility, the fields of
 # its request, the required ones among them, and the same for its response.
 DOOR: dict[str, DoorSpec] = {
+    "operation.add-comment": {
+        "body": "AddComment",
+        "visibility": "external-facing",
+        "request": (
+            "body", "correlationId", "id", "json", "root", "sourceRefs",
+            "submissionId", "taskCommentRef", "tracker", "workRef",
+        ),
+        "requestRequired": (
+            "body", "id", "submissionId",
+        ),
+        "response": (
+            "comment", "exitCode", "openQuestionRefs", "reason", "resultRefs",
+            "status", "submissionId", "summary",
+        ),
+        "responseRequired": (
+            "status", "summary",
+        ),
+    },
     "operation.adopt-a-repository": {
         "body": "AdoptARepository",
         "visibility": "external-facing",
@@ -13002,6 +13298,24 @@ DOOR: dict[str, DoorSpec] = {
             "status", "summary",
         ),
     },
+    "operation.get-comment": {
+        "body": "GetComment",
+        "visibility": "external-facing",
+        "request": (
+            "commentId", "correlationId", "id", "json", "root", "sourceRefs",
+            "taskCommentRef", "tracker", "workRef",
+        ),
+        "requestRequired": (
+            "commentId", "id",
+        ),
+        "response": (
+            "comment", "exitCode", "openQuestionRefs", "reason", "resultRefs",
+            "status", "summary",
+        ),
+        "responseRequired": (
+            "status", "summary",
+        ),
+    },
     "operation.index-the-project": {
         "body": "IndexTheProject",
         "visibility": "supporting",
@@ -13029,6 +13343,24 @@ DOOR: dict[str, DoorSpec] = {
         "response": (
             "exitCode", "openQuestionRefs", "resultRefs", "status", "summary",
             "text",
+        ),
+        "responseRequired": (
+            "status", "summary",
+        ),
+    },
+    "operation.list-comments": {
+        "body": "ListComments",
+        "visibility": "external-facing",
+        "request": (
+            "correlationId", "cursor", "id", "json", "limit", "root",
+            "sourceRefs", "taskCommentRef", "tracker", "workRef",
+        ),
+        "requestRequired": (
+            "id",
+        ),
+        "response": (
+            "comments", "exitCode", "nextCursor", "openQuestionRefs", "reason",
+            "resultRefs", "status", "summary",
         ),
         "responseRequired": (
             "status", "summary",
@@ -13951,6 +14283,24 @@ TRACKER_DOOR: dict[str, TrackerDoorSpec] = {
         ),
         "responseType": PourStepsResponse,
     },
+    "operation.read-item-comments": {
+        "request": (
+            "commentId", "correlationId", "id", "root", "sourceRefs",
+            "taskCommentRef", "tracker", "workRef",
+        ),
+        "requestRequired": (
+            "id",
+        ),
+        "requestType": ReadItemCommentsRequest,
+        "response": (
+            "comments", "exitCode", "openQuestionRefs", "reason", "resultRefs",
+            "status", "summary", "threadId", "tracker",
+        ),
+        "responseRequired": (
+            "status", "summary",
+        ),
+        "responseType": ReadItemCommentsResponse,
+    },
     "operation.ready-items": {
         "request": (
             "correlationId", "root", "sourceRefs", "tracker", "trackerRef",
@@ -14062,13 +14412,31 @@ TRACKER_DOOR: dict[str, TrackerDoorSpec] = {
         ),
         "responseType": UpdateItemResponse,
     },
+    "operation.write-item-comment": {
+        "request": (
+            "body", "correlationId", "id", "root", "sourceRefs",
+            "submissionId", "taskCommentRef", "tracker", "workRef",
+        ),
+        "requestRequired": (
+            "body", "id", "submissionId",
+        ),
+        "requestType": WriteItemCommentRequest,
+        "response": (
+            "comment", "exitCode", "openQuestionRefs", "reason", "resultRefs",
+            "status", "submissionId", "summary", "tracker",
+        ),
+        "responseRequired": (
+            "status", "summary",
+        ),
+        "responseType": WriteItemCommentResponse,
+    },
 }
 # <<< end tracker door
 # >>> the file a tracker starts from, generated by poa/generate-project.py; do not edit
 TRACKER_SKELETON = '''"""A tracker adapter for dotdiw: <NAME>.
 
 Run `dotdiw tracker check ./<NAME>.py`. It says which operations are left to
-answer, and the file is compatible when all 13 pass. Each operation takes one
+answer, and the file is compatible when all 15 pass. Each operation takes one
 dict and returns one. Read the fields its docstring names and answer with those
 alone; a star marks a required field. A module runs in dotdiw's own interpreter,
 so it may import the standard library and nothing else.
@@ -14313,6 +14681,36 @@ def record_pick(request: Record) -> Record:
     raise NotImplementedError("record_pick")
 
 
+@journey("journey.answer-through-the-tracker")
+def write_item_comment(request: Record) -> Record:
+    """Write or reconcile a comment against the exact task allocation. Write or
+    reconcile a comment against the exact task allocation.
+
+    Takes: taskCommentRef, root, id*, body*, submissionId*.
+    Answers: status*, summary*, reason, exitCode, comment, submissionId.
+    Reasons: tracker-unknown, adapter-failed, unsupported, not-installed,
+    no-workspace, item-not-found, comment-not-found, invalid-comment,
+    invalid-cursor, permission-denied, submission-conflict, outcome-unknown,
+    changed-since-read.
+    """
+    raise NotImplementedError("write_item_comment")
+
+
+@journey("journey.answer-through-the-tracker")
+def read_item_comments(request: Record) -> Record:
+    """Read the visible discussion from the exact task allocation. Read the
+    visible discussion from the exact task allocation.
+
+    Takes: taskCommentRef, root, id*, commentId.
+    Answers: status*, summary*, reason, exitCode, comments, threadId.
+    Reasons: tracker-unknown, adapter-failed, unsupported, not-installed,
+    no-workspace, item-not-found, comment-not-found, invalid-comment,
+    invalid-cursor, permission-denied, submission-conflict, outcome-unknown,
+    changed-since-read.
+    """
+    raise NotImplementedError("read_item_comments")
+
+
 TRACKER = {
     "info": {
         "name": "<NAME>",
@@ -14336,6 +14734,8 @@ TRACKER = {
         "operation.record-values": record_values,
         "operation.record-choice": record_choice,
         "operation.record-pick": record_pick,
+        "operation.write-item-comment": write_item_comment,
+        "operation.read-item-comments": read_item_comments,
     },
     "extras": {},
 }
@@ -14402,7 +14802,11 @@ TRACKER_ANSWERS = {
     "operation.list-items": ("items",),
     "operation.update-item": ("item",),
     "operation.ready-items": ("items",),
+    "operation.write-item-comment": ("comment", "submissionId"),
+    "operation.read-item-comments": ("comments", "threadId"),
 }
+
+COMMENT_OPERATIONS = {"operation.write-item-comment", "operation.read-item-comments"}
 
 
 def register_tracker(name: str, table: Any) -> None:
@@ -14415,7 +14819,7 @@ def register_tracker(name: str, table: Any) -> None:
         raise DoorError("tracker %s has no operations table" % name)
     # Choices are an optional capability of interface 4. Older adapters keep
     # answering formulas without them and refuse a choice before a pour.
-    optional = {"operation.record-choice", "operation.record-pick"}
+    optional = {"operation.record-choice", "operation.record-pick"} | COMMENT_OPERATIONS
     missing = sorted(set(TRACKER_DOOR) - optional - set(operations))
     if missing:
         raise DoorError("tracker %s lacks %s" % (name, ", ".join(missing)))
@@ -14441,6 +14845,8 @@ def register_tracker(name: str, table: Any) -> None:
         raise DoorError("tracker %s declares choices but lacks operation.record-choice" % name)
     if info.get("picks") and "operation.record-pick" not in operations:
         raise DoorError("tracker %s declares picks but lacks operation.record-pick" % name)
+    if info.get("comments") and not COMMENT_OPERATIONS <= operations.keys():
+        raise DoorError("tracker %s declares comments but lacks a discussion operation" % name)
     for key in ("name", "version", "origin"):
         if not info.get(key):
             raise DoorError('tracker %s: "%s" is missing from its info' % (name, key))
@@ -14948,6 +15354,12 @@ def asked_of_the_tracker(operation: str, request: Request) -> Response:
     )
     if adapter is None:
         response = tracker_unknown(dict, name)
+    elif operation in COMMENT_OPERATIONS and (
+        not adapter["operations"].get(operation) or not adapter["info"].get("comments")
+    ):
+        response = failed_as(
+            dict, "unsupported", "The tracker %s does not support comments." % name
+        )
     elif pouring_picks and not adapter["info"].get("picks") and adapter is not BEADS:
         response = failed_as(
             dict, "pick-unsupported", "The tracker %s cannot settle inline picks." % name
@@ -16254,6 +16666,47 @@ def conformance_scenario(
             "an accepted pass and closed pick release work",
         )
 
+    def write_comment() -> None:
+        if not (ask("describe-tracker").get("info") or {}).get("comments"):
+            return
+        task = held["closed"]
+        request = {"id": task, "body": "Completed discussion", "submissionId": uuid.uuid4().hex}
+        first = ask("write-item-comment", **request)
+        again = ask("write-item-comment", **request)
+        expect(
+            first["status"] == "completed" and again["status"] == "completed",
+            "a closed task accepts discussion",
+        )
+        comment = first["comment"]
+        expect(
+            comment == again["comment"]
+            and comment["itemId"] == task
+            and comment["body"] == request["body"]
+            and bool(comment["author"]["name"])
+            and bool(comment["commentId"]),
+            "one submission returns one stable comment with an author",
+        )
+        conflict = ask("write-item-comment", **dict(request, body="Another body"))
+        expect(
+            conflict.get("reason") == "submission-conflict", "a submission cannot change its body"
+        )
+        held["comment"] = comment
+
+    def read_comments() -> None:
+        if not (ask("describe-tracker").get("info") or {}).get("comments"):
+            return
+        comment = held["comment"]
+        found = ask("read-item-comments", id=held["closed"])
+        expect(
+            [row for row in found.get("comments") or [] if row["body"] == comment["body"]]
+            == [comment],
+            "reading the thread returns the same comment once",
+        )
+        exact = ask("read-item-comments", id=held["closed"], commentId=comment["commentId"])
+        expect(exact.get("comments") == [comment], "reading by comment ID returns that comment")
+        separate = ask("read-item-comments", id=held["a"], commentId=comment["commentId"])
+        expect(separate.get("comments") == [], "a comment ID cannot read a different task's thread")
+
     for operation, body in (
         ("operation.open-tracker", open_tracker),
         ("operation.describe-tracker", describe),
@@ -16268,6 +16721,8 @@ def conformance_scenario(
         ("operation.record-values", claims),
         ("operation.record-choice", choices),
         ("operation.record-pick", picks),
+        ("operation.write-item-comment", write_comment),
+        ("operation.read-item-comments", read_comments),
     ):
         check(operation, body)
     return results
@@ -20400,16 +20855,189 @@ def beads_open(request: OpenTrackerRequest) -> OpenTrackerResponse:
     }
 
 
+def configured_actor(root: str | None) -> str | None:
+    return git(["config", "user.name"], root).strip() or os.environ.get("USER")
+
+
 def beads_actor(root: str | None) -> TrackerActor | None:
     """Who bd records: $BEADS_ACTOR, git's user.name or $USER, in that order.
     Anyone can give any of them, so it is not verified."""
-    name = (
-        os.environ.get("BEADS_ACTOR")
-        or os.environ.get("BD_ACTOR")
-        or git(["config", "user.name"], root).strip()
-        or os.environ.get("USER")
-    )
+    name = os.environ.get("BEADS_ACTOR") or os.environ.get("BD_ACTOR") or configured_actor(root)
     return {"name": name, "verified": False} if name else None
+
+
+def beads_comment_writer() -> str | None:
+    binary = beads_pick_companion()
+    if binary:
+        try:
+            probe = beads_pick_invoke(["dotdiw-beads-picks", "comment-probe"], binary, None)
+            if probe.returncode == 0 and probe.stdout.strip() == "dotdiw-beads-comments-v1":
+                return binary
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return None
+
+
+def beads_comment(row: Mapping[str, Any], issue: str) -> TaskComment:
+    if (
+        row.get("issue_id") != issue
+        or not all(
+            isinstance(row.get(key), str) and row[key] for key in ("id", "author", "created_at")
+        )
+        or not isinstance(row.get("text"), str)
+    ):
+        raise ValueError("The tracker did not identify a complete comment on this task.")
+    stamp = datetime.datetime.fromisoformat(row["created_at"])
+    if stamp.tzinfo is None:
+        raise ValueError("The tracker did not supply the comment's time zone.")
+    return {
+        "commentId": row["id"],
+        "itemId": issue,
+        "body": row["text"],
+        "author": {"name": row["author"], "verified": False},
+        "createdAt": stamp.astimezone(datetime.UTC).isoformat().replace("+00:00", "Z"),
+    }
+
+
+@journey("journey.answer-through-the-tracker")
+def beads_read_item_comments(request: ReadItemCommentsRequest) -> ReadItemCommentsResponse:
+    response = ReadItemCommentsResponse
+    root = request.get("root")
+    store = beads_env(root)
+    if not store:
+        return failed_as(response, *BEADS_NO_WORKSPACE)
+    if not beads_find():
+        return failed_as(response, *BEADS_NOT_INSTALLED)
+    try:
+        code, out, error = beads_quiet(["show", "--json", "--", request["id"]], root)
+        if code:
+            message = error.strip() or out.strip()
+            reason = (
+                "item-not-found"
+                if any(word in message.lower() for word in ("not found", "no issues found"))
+                else "adapter-failed"
+            )
+            return failed_as(response, reason, message or "The tracker could not read the task.")
+        shown = beads_rows(out)
+        if not shown or len(shown) != 1:
+            return failed_as(
+                response, "adapter-failed", "The tracker did not return one exact task."
+            )
+        row = shown[0]
+        issue = row["id"]
+        identity = beads_row_identity(row)
+        code, out, error = beads_quiet(["comments", "--json", "--", issue], root)
+        if code:
+            return failed_as(response, "adapter-failed", error.strip() or out.strip())
+        native = beads_rows(out)
+        if native is None:
+            return failed_as(
+                response, "adapter-failed", "The tracker did not return a comment list."
+            )
+        observed = (beads_shown([issue], root) or {}).get(issue)
+        if not identity or not observed or beads_row_identity(observed) != identity:
+            return failed_as(
+                response,
+                "changed-since-read",
+                "The tracker could not verify the task after reading its comments.",
+            )
+        comments = [
+            beads_comment(comment, issue)
+            for comment in native
+            if not request.get("commentId") or comment["id"] == request["commentId"]
+        ]
+        return {
+            "status": "completed",
+            "summary": "Read the discussion.",
+            "exitCode": 0,
+            "comments": comments,
+            "threadId": digest_of([os.path.realpath(store), issue, identity]),
+        }
+    except (OSError, ValueError) as error:
+        return failed_as(response, "adapter-failed", str(error))
+
+
+@journey("journey.answer-through-the-tracker")
+def beads_write_item_comment(request: WriteItemCommentRequest) -> WriteItemCommentResponse:
+    response = WriteItemCommentResponse
+    root = request.get("root")
+    submission = request["submissionId"]
+    store = beads_env(root)
+    if not store:
+        return failed_as(response, *BEADS_NO_WORKSPACE)
+    if not beads_find():
+        return failed_as(response, *BEADS_NOT_INSTALLED)
+    if not (binary := beads_comment_writer()):
+        return beads_reconcile_comment(request) or failed_as(
+            response,
+            "unsupported",
+            "Posting comments safely requires the matching checked writer.",
+        )
+    actor = beads_actor(root) or {"name": "beads", "verified": False}
+    try:
+        result = beads_pick_invoke(
+            ["dotdiw-beads-picks", "comments", store, actor["name"]],
+            binary,
+            root,
+            json.dumps({"item": request["id"], "submission": submission, "body": request["body"]}),
+        )
+        if result.returncode == 0:
+            reply = json.loads(result.stdout)
+            if reason := reply.get("reason"):
+                if reason == "permission-denied" and (held := beads_reconcile_comment(request)):
+                    return held
+                return failed_as(
+                    response,
+                    reason,
+                    {
+                        "item-not-found": "Could not resolve the task. Use its full ID.",
+                        "permission-denied": "The workspace is read-only or frozen.",
+                        "submission-conflict": "That submission belongs to a different comment.",
+                        "unsupported": "The native tracker transaction does not support comments.",
+                    }[reason],
+                )
+            native = reply["comment"]
+            comment = beads_comment(native, native["issue_id"])
+            return {
+                "status": "completed",
+                "summary": "Recorded the comment.",
+                "exitCode": 0,
+                "comment": comment,
+                "submissionId": submission,
+            }
+        detail = result.stderr.strip() or "The companion did not confirm the write."
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        detail = str(error)
+    if held := beads_reconcile_comment(request):
+        return held
+    refused = failed_as(response, "outcome-unknown", detail)
+    refused["submissionId"] = submission
+    return refused
+
+
+def beads_reconcile_comment(request: WriteItemCommentRequest) -> WriteItemCommentResponse | None:
+    submission = request["submissionId"]
+    digest = hashlib.sha256(("dotdiw-comment\x00" + submission).encode()).hexdigest()
+    ident = str(uuid.UUID(hex=digest[:32]))
+    observed = (
+        beads_read_item_comments(
+            {
+                "root": request.get("root"),
+                "id": request["id"],
+                "commentId": ident,
+            }
+        ).get("comments")
+        or []
+    )
+    if len(observed) == 1 and observed[0]["body"] == request["body"]:
+        return {
+            "status": "completed",
+            "summary": "Confirmed the original comment.",
+            "exitCode": 0,
+            "comment": observed[0],
+            "submissionId": submission,
+        }
+    return None
 
 
 def beads_typed(args: list[str], root: str | None) -> tuple[list[str], str | None]:
@@ -20460,8 +21088,9 @@ def beads_describe(request: DescribeTrackerRequest) -> DescribeTrackerResponse:
             "origin": "shipped",
             "nativeNeeds": True,
             "nests": checked,
-            "choices": TRACKERS["beads"]["info"].get("choices", False),
+            "choices": checked and TRACKERS["beads"]["info"].get("choices", False),
             "picks": checked,
+            "comments": checked and beads_comment_writer() is not None,
             "recoverableAllocations": checked,
             "publishesRunInventory": checked,
             "checkTarget": "scratch",
@@ -21062,6 +21691,10 @@ def beads_pour_guarded(
 ) -> PourStepsResponse:
     """Allocate each issue against the original endpoints and publish the complete inventory."""
     pick_steps = {step_named(step) for step in steps if "pick" in step}
+    choice_only = not activate_picks and (
+        bool(request.get("choice"))
+        or any(step.get("choice") or step.get("whenChoice") is not None for step in steps)
+    )
     if pick_steps:
         try:
             validate_pick_plan(steps)
@@ -21165,6 +21798,12 @@ def beads_pour_guarded(
         if unavailable:
             return unavailable
         if binary is None or not beads_checked_close(root):
+            if choice_only and not resuming:
+                return failed_as(
+                    PourStepsResponse,
+                    "choice-unsupported",
+                    "Choice pours require the checked writer. Nothing was poured.",
+                )
             consequence = (
                 " Restore the writer to resume this attempt."
                 if resuming
@@ -23469,6 +24108,7 @@ def beads_pick_choice_plan(
             or every[key]["kind"] == "root"
             or every[key].get("calls")
             or key in preparation
+            or not owner.get("pickIdentity")
         )
     )
     record = {
@@ -24149,6 +24789,9 @@ def beads_pick_work(
                 and picks.view(filtering)["state"] == "filtered"
             )
             if operation == "choice":
+                if held := pour_hold(item):
+                    send(None)
+                    return failed_as(dict, "choice-waiting", "%s is held by %s." % (ident, held))
                 decision, reply = beads_pick_choice_plan(picks, cast(TrackerItem, item), request)
                 send(decision)
                 if decision is not None:
@@ -26308,7 +26951,14 @@ def beads_record_choice(request: RecordChoiceRequest) -> RecordChoiceResponse:
             "This tracker can record decisions only on existing choice runs.",
         )
     run = every.get(item.get("run") or ident) or item
-    if run.get("pickIdentity") or beads_managed_commands(root):
+    # A pending ordinary vote from the former writer uses its original
+    # recovery protocol. New checked decisions commit their resets together.
+    pending_choice = any(record.get("pending") for record in item.get("choiceRecords") or ())
+    if (
+        run.get("pickIdentity")
+        or (not pending_choice and beads_checked_close(root))
+        or beads_managed_commands(root)
+    ):
         if binary := beads_pick_companion():
             return cast(
                 RecordChoiceResponse,
@@ -28137,10 +28787,11 @@ BEADS = {
         "name": "beads",
         "version": VERSION,
         "interface": TRACKER_INTERFACE,
+        "comments": True,
         "origin": "shipped",
         "nativeNeeds": True,
         "nests": True,
-        "choices": False,
+        "choices": True,
         "checkTarget": "scratch",
         "extras": [
             "forward",
@@ -28162,6 +28813,8 @@ BEADS = {
         "operation.list-items": beads_list,
         "operation.update-item": beads_update,
         "operation.record-values": beads_record_values,
+        "operation.write-item-comment": beads_write_item_comment,
+        "operation.read-item-comments": beads_read_item_comments,
         "operation.record-pick": beads_record_pick,
         "operation.record-choice": beads_record_choice,
         "operation.ready-items": beads_ready,
@@ -28239,6 +28892,16 @@ WHEN NEW.allocation_id IS NULL
 BEGIN
     UPDATE items SET allocation_id = lower(hex(randomblob(16))) WHERE id = NEW.id;
 END
+"""
+LOCAL_COMMENT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS task_comments (
+    submission_id TEXT PRIMARY KEY,
+    comment_id TEXT NOT NULL UNIQUE,
+    item_allocation TEXT NOT NULL,
+    body TEXT NOT NULL,
+    author TEXT NOT NULL,
+    created_at TEXT NOT NULL
+)
 """
 LOCAL_STATUSES = ("open", "in_progress", "blocked", "closed")
 LOCAL_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -28380,6 +29043,102 @@ def local_new_id(conn: sqlite3.Connection) -> str:
 def local_fetch(conn: sqlite3.Connection, ident: str) -> sqlite3.Row | None:
     row: sqlite3.Row | None = conn.execute("SELECT * FROM items WHERE id = ?", (ident,)).fetchone()
     return row
+
+
+def local_comment(row: sqlite3.Row, item: str) -> TaskComment:
+    return {
+        "commentId": row["comment_id"],
+        "itemId": item,
+        "body": row["body"],
+        "author": {"name": row["author"], "verified": False},
+        "createdAt": row["created_at"],
+    }
+
+
+@journey("journey.answer-through-the-tracker")
+def local_write_item_comment(request: WriteItemCommentRequest) -> WriteItemCommentResponse:
+    response = WriteItemCommentResponse
+    root = request.get("root")
+    submission = request["submissionId"]
+    try:
+        conn = local_connect(root)
+        if conn is None:
+            return failed_as(response, *LOCAL_NO_WORKSPACE)
+        with contextlib.closing(conn), local_write(conn):
+            item = local_fetch(conn, request["id"])
+            if item is None:
+                return failed_as(response, "item-not-found", "No task has that address.")
+            conn.execute(LOCAL_COMMENT_SCHEMA)
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS comments_by_task ON task_comments(item_allocation)"
+            )
+            row = conn.execute(
+                "SELECT * FROM task_comments WHERE submission_id = ?", (submission,)
+            ).fetchone()
+            if row is not None and (row["item_allocation"], row["body"]) != (
+                item["allocation_id"],
+                request["body"],
+            ):
+                return failed_as(
+                    response,
+                    "submission-conflict",
+                    "That submission belongs to a different comment.",
+                )
+            if row is None:
+                author = configured_actor(root) or "local"
+                conn.execute(
+                    "INSERT INTO task_comments VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        submission,
+                        str(uuid.uuid4()),
+                        item["allocation_id"],
+                        request["body"],
+                        author,
+                        local_now(),
+                    ),
+                )
+                row = conn.execute(
+                    "SELECT * FROM task_comments WHERE submission_id = ?", (submission,)
+                ).fetchone()
+            return {
+                "status": "completed",
+                "summary": "Recorded the comment.",
+                "exitCode": 0,
+                "comment": local_comment(row, item["id"]),
+                "submissionId": submission,
+            }
+    except sqlite3.Error as error:
+        return local_refused(response, error)
+
+
+@journey("journey.answer-through-the-tracker")
+def local_read_item_comments(request: ReadItemCommentsRequest) -> ReadItemCommentsResponse:
+    response = ReadItemCommentsResponse
+    try:
+        conn = local_connect(request.get("root"))
+        if conn is None:
+            return failed_as(response, *LOCAL_NO_WORKSPACE)
+        with contextlib.closing(conn), conn:
+            conn.execute("BEGIN")
+            item = local_fetch(conn, request["id"])
+            if item is None:
+                return failed_as(response, "item-not-found", "No task has that address.")
+            rows = []
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'task_comments'").fetchone():
+                rows = conn.execute(
+                    "SELECT * FROM task_comments WHERE item_allocation = ? "
+                    "AND (? IS NULL OR comment_id = ?)",
+                    (item["allocation_id"], request.get("commentId"), request.get("commentId")),
+                ).fetchall()
+            return {
+                "status": "completed",
+                "summary": "Read the discussion.",
+                "exitCode": 0,
+                "threadId": item["allocation_id"],
+                "comments": [local_comment(row, item["id"]) for row in rows],
+            }
+    except sqlite3.Error as error:
+        return local_refused(response, error)
 
 
 def local_record(
@@ -29019,6 +29778,21 @@ def local_inventory_evidence(every: dict[str, TrackerItem], holds: Mapping[str, 
             )
 
 
+def local_open_needs(
+    conn: sqlite3.Connection, ident: str, *, explicit_only: bool = False
+) -> list[str]:
+    """Open prerequisites, optionally excluding the edges generated by a call."""
+    explicit = "AND n.within_item IS NOT e.id " if explicit_only and local_calls(conn) else ""
+    return [
+        r[0]
+        for r in conn.execute(
+            "SELECT e.needs FROM edges e JOIN items n ON n.id = e.needs "
+            "WHERE e.id = ? AND n.status != 'closed' " + explicit + "ORDER BY e.needs",
+            (ident,),
+        )
+    ]
+
+
 def local_blockers(
     conn: sqlite3.Connection,
     ident: str,
@@ -29028,14 +29802,7 @@ def local_blockers(
     """What keeps an item from closing: its open needs, then its open
     children, then the open items poured in its run or within it, wherever
     they stand."""
-    needs = [
-        r[0]
-        for r in conn.execute(
-            "SELECT e.needs FROM edges e JOIN items n ON n.id = e.needs "
-            "WHERE e.id = ? AND n.status != 'closed' ORDER BY e.needs",
-            (ident,),
-        )
-    ]
+    needs = local_open_needs(conn, ident)
     choices = "choice" in local_columns(conn)
     args: tuple[str, ...]
     if choices:
@@ -29317,6 +30084,7 @@ def local_describe(request: DescribeTrackerRequest) -> DescribeTrackerResponse:
             "nativeNeeds": True,
             "nests": True,
             "choices": True,
+            "comments": True,
             "picks": True,
             "extras": ["upgrade", "publish-migrated-run"],
             "publishesRunInventory": True,
@@ -29999,8 +30767,19 @@ def local_update(request: UpdateItemRequest) -> UpdateItemResponse:
                     return failed_as(
                         UpdateItemResponse, "unsupported", "%s is held by %s." % (ident, blocked)
                     )
+            entering_progress = (
+                request.get("status") == "in_progress" and before["status"] != "in_progress"
+            )
+            if entering_progress:
+                pending = set(local_open_needs(conn, ident, explicit_only=True)).difference(drop)
+                if pending:
+                    return failed_as(
+                        UpdateItemResponse,
+                        "unsupported",
+                        "%s is blocked by %s." % (ident, ", ".join(sorted(pending))),
+                    )
             starting = {"choice", "pick"}.intersection(before.keys()) and (
-                (request.get("status") == "in_progress" and before["status"] != "in_progress")
+                entering_progress
                 or bool(request.get("assignee") and request["assignee"] != before["assignee"])
             )
             if starting:
@@ -30566,6 +31345,7 @@ LOCAL = {
         "name": "local",
         "version": VERSION,
         "interface": TRACKER_INTERFACE,
+        "comments": True,
         "origin": "shipped",
         "nativeNeeds": True,
         "nests": True,
@@ -30585,6 +31365,8 @@ LOCAL = {
         "operation.list-items": local_list,
         "operation.update-item": local_update,
         "operation.record-values": local_record_values,
+        "operation.write-item-comment": local_write_item_comment,
+        "operation.read-item-comments": local_read_item_comments,
         "operation.ready-items": local_ready,
         "operation.record-choice": local_record_choice,
         "operation.record-pick": local_record_pick,
@@ -31461,7 +32243,40 @@ def show_pick(request: Request, response: Response) -> None:
 # Operation id -> what the terminal shows of its response. An operation that
 # is not here shows nothing of its own: a journey's steps show themselves as
 # they return, and a step that only computes has nothing a worker reads.
+@journey("journey.run-a-tracker-command")
+def show_discussion(request: Request, response: Response) -> None:
+    if request.get("json"):
+        print(json.dumps(response, indent=2, ensure_ascii=False))
+    if response["status"] != "completed":
+        sys.stderr.write("%s: %s\n" % (PROG, response["summary"]))
+        if response.get("reason") == "outcome-unknown" and response.get("submissionId"):
+            sys.stderr.write(
+                "Retry with --submission-id %s to reconcile this post.\n" % response["submissionId"]
+            )
+        return
+    if request.get("json"):
+        return
+    comments = [response["comment"]] if response.get("comment") else response.get("comments") or []
+    for comment in comments:
+        print(
+            "[%s] %s at %s\n%s"
+            % (
+                comment["commentId"],
+                comment["author"]["name"],
+                comment["createdAt"],
+                comment["body"],
+            )
+        )
+    if not comments:
+        print("No visible comments.")
+    if cursor := response.get("nextCursor"):
+        print("Next page: --cursor %s" % cursor)
+
+
 SHOW = {
+    "operation.add-comment": show_discussion,
+    "operation.get-comment": show_discussion,
+    "operation.list-comments": show_discussion,
     "operation.record-the-pick": show_pick,
     "operation.record-the-choice": show_choice,
     "operation.list-trackers": show_trackers,
@@ -31510,6 +32325,8 @@ CREATE_SWITCHES = {"--json": "json", "-q": "quiet", "--quiet": "quiet", "--silen
 CREATE_USAGE = "%s create <title> [-p <0-4>] [--parent <id>] [-d <description>] [--json] [-q]"
 POUR_USAGE = "%s formula pour <formula> [--json]"
 CLAIM_USAGE = "%s claim <id> [label: value ...] [--json]"
+COMMENT_USAGE = "%s comment <id> <body> [--submission-id <id>] [--json]"
+COMMENTS_USAGE = "%s comments <id> [--comment <id> | --cursor <cursor> --limit <n>] [--json]"
 CHOICE_USAGE = "%s choice <id> [<outcome> | --reopen] [--basis <basis>] [--json]"
 PICK_USAGE = "%s pick <id> [<result> --basis <basis>] [--json]"
 INIT_USAGE = "%s init [--tracker <name>] [--prefix <prefix>]"
@@ -31524,6 +32341,11 @@ TRACKER_USAGE = (
 # What --help says of each command dotdiw parses itself: its usage and what it
 # does. Every other command is the tracker's, and the tracker's help answers.
 HELP = {
+    "comment": (
+        COMMENT_USAGE,
+        "Post a task comment and return its ID and author. Use - for standard input.",
+    ),
+    "comments": (COMMENTS_USAGE, "Read task discussion, or read one comment by its ID."),
     "pick": (
         PICK_USAGE,
         "Read an inline pick or a run's picks. Report pass, filter-out, or undetermined for "
@@ -31931,6 +32753,48 @@ def main() -> int:
 
     # The workspace this checkout is keyed to, when a tracker was opened in it.
     ws = workspace(root) if checkout_adopted(root) else None
+
+    if argv[0] in ("comment", "comments"):
+        writing = argv[0] == "comment" or argv[:2] == ["comments", "add"]
+        args = argv[2:] if argv[:2] == ["comments", "add"] else argv[1:]
+        comment_flags = (
+            {"--submission-id": "submissionId", "--body": "body"}
+            if writing
+            else {
+                "--cursor": "cursor",
+                "--limit": "limit",
+                "--comment": "commentId",
+            }
+        )
+        fields, words, refused = own_flags(
+            args, comment_flags, {"--json": "json"}, 2 if writing else 1
+        )
+        if writing:
+            if not words or (len(words) == 2) == ("body" in fields):
+                refused = refused or "name one task and supply one comment body"
+            usage = COMMENT_USAGE
+        else:
+            if not words or ("commentId" in fields and {"cursor", "limit"} & fields.keys()):
+                refused = refused or "name one task and select a comment or a page"
+            if "limit" in fields:
+                try:
+                    fields["limit"] = int(fields["limit"])
+                except ValueError:
+                    refused = refused or "--limit must be a number"
+            usage = COMMENTS_USAGE
+        if refused:
+            sys.stderr.write("%s: %s. %s\n" % (PROG, refused, usage % PROG))
+            return 2
+        if writing:
+            body = words[1] if len(words) == 2 else fields["body"]
+            fields["body"] = sys.stdin.read() if body == "-" and len(words) == 2 else body
+            fields.setdefault("submissionId", uuid.uuid4().hex)
+        comment_request = {"root": root, "tracker": tracker, "id": words[0], **fields}
+        if writing:
+            return int(invoke("operation.add-comment", comment_request)["exitCode"])
+        if "commentId" in fields:
+            return int(invoke("operation.get-comment", comment_request)["exitCode"])
+        return int(invoke("operation.list-comments", comment_request)["exitCode"])
 
     if argv[0] == "pick":
         fields, words, refused = own_flags(

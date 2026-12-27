@@ -557,12 +557,11 @@ formulas remain compatible. The starter leaves the capability off. Its optional
 stub can remain unimplemented until enabled. Add it with
 `operations["operation.record-choice"] = record_choice`.
 
-The shipped Beads adapter declares `choices=false` for formulas without picks.
-This applies to choices in the root and in called formulas. Its `picks`
-capability covers formulas that combine picks and choices. Existing
-choice owners continue to expose their records and accept checked decisions
-and explicit reopens. A missing owner or an ordinary issue cannot acquire
-a choice through this recovery path.
+The shipped Beads adapter reports `choices=true` when it verifies the pinned
+embedded store and matching checked writer. This applies to choices in the root
+and in called formulas. Without the writer, it refuses a new choice pour before
+allocation. Existing choice owners remain readable and retain their recovery
+path. Its `picks` capability covers formulas that combine picks and choices.
 Third-party adapters need both `picks=true` and `choices=true` to pour a
 combined formula. The choice write requires the same choice capability.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The tests, in suites by what they run beyond Python and git.
 
-    fast  nothing more
+    fast  CUE for the tracker contracts
     bd    the beads tracker's own binary, bd
     poa   POA, at DOTDIW_POA or ~/poa
     all   all three
@@ -311,6 +311,9 @@ class TheRamDisk(unittest.TestCase):
 def main(argv: list[str]) -> int:
     if len(argv) != 1 or argv[0] not in SUITES + ("all",):
         sys.stderr.write("usage: suites.py fast|bd|poa|all\n")
+        return 2
+    if argv[0] != "poa" and not (os.environ.get("DOTDIW_CUE") or shutil.which("cue")):
+        sys.stderr.write("suites.py: install CUE v0.11 or newer for the tracker contract tests.\n")
         return 2
     # A run stopped by SIGTERM takes its RAM disk away too, as one stopped by ^C.
     signal.signal(signal.SIGTERM, signal.default_int_handler)

@@ -24,4 +24,5 @@ cd "$build/beads"
 patch -f -p1 < "$here/selective-close.patch"
 mkdir cmd/dotdiw-beads-picks
 cp "$here/main.go" cmd/dotdiw-beads-picks/
+cp "$here/native-comments.go" internal/storage/embeddeddolt/dotdiw_comments.go
 CGO_ENABLED=1 go build -tags=gms_pure_go -o "$output" ./cmd/dotdiw-beads-picks

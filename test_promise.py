@@ -154,6 +154,7 @@ INFRASTRUCTURE = {
     "shown_for_a_word",
     "held_to_the_run",
     "git",
+    "configured_actor",
     "repo_root",
     "workspace",
     "checkout_config",
@@ -367,6 +368,11 @@ ADAPTERS = {
         "beads_label_kept",
         "beads_open",
         "beads_describe",
+        "beads_comment_writer",
+        "beads_comment",
+        "beads_reconcile_comment",
+        "beads_read_item_comments",
+        "beads_write_item_comment",
         "beads_create",
         "beads_create_item",
         "beads_need",
@@ -444,6 +450,10 @@ ADAPTERS = {
         "local_update",
         "local_ready",
         "local_record_values",
+        "local_open_needs",
+        "local_comment",
+        "local_write_item_comment",
+        "local_read_item_comments",
     },
 }
 
@@ -505,6 +515,7 @@ INTERFACE = {
     "show_new_tracker",
     "show_providers",
     "show_claim",
+    "show_discussion",
     "serve",
     "grpc_field",
     "grpc_kind",
@@ -3552,6 +3563,7 @@ class TheName(unittest.TestCase):
         "beads",
         "beads is not installed. See trackers/README.md for the supported setup.",
         "dotdiw-beads-picks",
+        "dotdiw-beads-comments-v1",
         "beads-1.4.0-rc.4-picks-v32",
         r"^bd version 1\.4\.0-rc\.4(?:\s|$)",
     }
@@ -3589,7 +3601,6 @@ class TheName(unittest.TestCase):
             text = node.value
             if node in guide_literals:
                 for phrase in (
-                    "Beads reports choices=false",
                     "An existing Beads choice",
                     "On bd 1.3.4,",
                     "embedded Beads 1.4.0-rc.4",
