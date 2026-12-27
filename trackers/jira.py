@@ -53,6 +53,7 @@ import http.client
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -604,6 +605,137 @@ def adf(text: str) -> dict[str, Any]:
         "version": 1,
         "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}],
     }
+
+
+DISCUSSION_PROPERTY = "dotdiw.discussion"
+CLOSE_COMMENT_PROPERTY = "dotdiw.close-reason"
+
+
+def comment_property(comment: Mapping[str, Any], key: str) -> Any:
+    return next(
+        (
+            prop.get("value")
+            for prop in comment.get("properties") or ()
+            if isinstance(prop, dict) and prop.get("key") == key
+        ),
+        None,
+    )
+
+
+def discussion_markup(body: str) -> dict[str, Any]:
+    doc = adf(body)
+    if "\n" in body:
+        inline = []
+        for index, line in enumerate(body.split("\n")):
+            if index:
+                inline.append({"type": "hardBreak"})
+            if line:
+                inline.append({"type": "text", "text": line})
+        doc["content"][0]["content"] = inline
+    # Issue field reads may omit comment properties. A quote is only a hint
+    # to verify the receipt and also keeps discussion out of legacy reasons.
+    doc["content"] = [{"type": "blockquote", "content": doc["content"]}]
+    return doc
+
+
+def discussion_quote(comment: Mapping[str, Any]) -> bool:
+    body = comment.get("body")
+    content = body.get("content") if isinstance(body, dict) else None
+    return bool(content and isinstance(content[0], dict) and content[0].get("type") == "blockquote")
+
+
+def close_reason_comment(reason: str) -> dict[str, Any]:
+    return {
+        "body": adf("closed: " + reason),
+        "properties": [{"key": CLOSE_COMMENT_PROPERTY, "value": True}],
+    }
+
+
+def lifecycle_comment(comment: Mapping[str, Any]) -> bool:
+    if comment_property(comment, DISCUSSION_PROPERTY) is not None or discussion_quote(comment):
+        return False
+    return comment_property(comment, CLOSE_COMMENT_PROPERTY) is True or plain(
+        comment.get("body")
+    ).startswith("closed: ")
+
+
+def discussion_work_signature(issue: Mapping[str, Any]) -> list[Any] | None:
+    history = issue.get("changelog")
+    if not isinstance(history, dict) or history.get("startAt") != 0:
+        return None
+    total, recent = history.get("total"), history.get("histories")
+    if type(total) is not int or not isinstance(recent, list) or not 0 <= len(recent) <= total:
+        return None
+    head = recent[0] if recent else {}
+    if total and (not isinstance(head, dict) or not isinstance(head.get("id"), str)):
+        return None
+    fields = {
+        name: (issue.get("fields") or {}).get(name)
+        for name in FIELDS.split(",")
+        if name not in {"comment", "updated"}
+    }
+    # Search and exact reads need not return links or labels in the same order.
+    for name in ("labels", "issuelinks"):
+        values = fields[name]
+        if isinstance(values, list):
+            fields[name] = sorted(values, key=lambda value: json.dumps(value, sort_keys=True))
+    digest = hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+    return [total, head.get("id"), head.get("created"), digest]
+
+
+def discussion_work_updated(issue: Mapping[str, Any]) -> str | None:
+    """A native discussion may advance activity time without revising work.
+
+    Only undo that advance when the exact comment's receipt, native history
+    head and current work fields all agree. Otherwise retain Jira's timestamp.
+    """
+    fields = issue.get("fields") or {}
+    raw = fields.get("updated")
+    updated = moment(raw)
+    if not updated:
+        return raw
+    candidates = [
+        comment
+        for comment in (fields.get("comment") or {}).get("comments") or []
+        if isinstance(comment, dict)
+        and moment(comment.get("created")) == updated
+        and isinstance(comment.get("id"), str)
+    ]
+    if len(candidates) != 1 or not issue.get("id"):
+        return raw
+    candidate = candidates[0]
+    signature = discussion_work_signature(issue)
+    if signature is None:
+        return raw
+    property_value = comment_property(candidate, DISCUSSION_PROPERTY)
+    if property_value is None:
+        if not discussion_quote(candidate):
+            return raw
+        context = globals().get("dotdiw_request_context")
+        state = context() if context else None
+        receipts = state.setdefault("discussionReceipts", {}) if state is not None else {}
+        key = issue["id"], candidate["id"], raw
+        if key not in receipts:
+            try:
+                exact = call(
+                    "GET",
+                    of(issue["id"], "comment", candidate["id"]),
+                    query={"expand": "properties"},
+                )
+            except JiraError:
+                return raw
+            if not isinstance(exact, dict) or (
+                exact.get("id") != candidate["id"] or moment(exact.get("created")) != updated
+            ):
+                return raw
+            receipts[key] = comment_property(exact, DISCUSSION_PROPERTY)
+        property_value = receipts[key]
+    if isinstance(property_value, dict) and property_value.get("workSignature") == signature:
+        previous = property_value.get("workUpdated")
+        stamped, head = moment(previous), moment(signature[2])
+        if stamped and stamped <= updated and (head is None or head <= stamped):
+            return previous
+    return raw
 
 
 LISTS = ("bulletList", "orderedList", "taskList", "decisionList")
@@ -2239,14 +2371,19 @@ def record(
     # to be done, where Jira says when that was, and none where it wrote none
     # since -- an earlier close's is not this one's.
     reason = None
+    typed_reason = None
     since = moment(f.get("statuscategorychangedate"))
     for comment in (f.get("comment") or {}).get("comments") or []:
+        if not lifecycle_comment(comment):
+            continue
         text = plain(comment.get("body"))
         made = moment(comment.get("created"))
         if since is not None and made is not None and made < since:
             continue
         if text.startswith("closed: "):
             reason = text[len("closed: ") :] or None
+            if comment_property(comment, CLOSE_COMMENT_PROPERTY) is True:
+                typed_reason = reason
     name = (f.get("priority") or {}).get("name")
     assignee = f.get("assignee") or {}
     out: Record = {
@@ -2257,10 +2394,10 @@ def record(
         "priority": PRIORITIES.index(name) if name in PRIORITIES else 2,
         "parent": (f.get("parent") or {}).get("key"),
         "assignee": assignee.get("displayName") or assignee.get("accountId"),
-        "reason": reason if status == "closed" else None,
+        "reason": (typed_reason or reason) if status == "closed" else None,
         "needs": sorted(needs),
         "createdAt": f.get("created"),
-        "updatedAt": f.get("updated"),
+        "updatedAt": discussion_work_updated(issue),
     }
     if isinstance(issue.get("id"), str):
         out["allocationIdentity"] = issue["id"]
@@ -4157,6 +4294,7 @@ def jira_describe(request: Request) -> Response:
             "version": version,
             "origin": "loaded",
             "nativeNeeds": True,
+            "comments": True,
             "nativeRelationshipIds": True,
             "nests": True,
             "choices": True,
@@ -10603,6 +10741,7 @@ class PickIssueRevision(NamedTuple):
     pick_properties: Record
     content_digest: str
     history: tuple[int, str] | None
+    work_updated: datetime.datetime
 
     @classmethod
     def from_issue(cls, issue: Mapping[str, Any]) -> "PickIssueRevision":
@@ -10703,6 +10842,7 @@ class PickIssueRevision(NamedTuple):
                 own_pick=isinstance(member := props.get(PICK_MEMBER), dict)
                 and "condition" in member,
             ),
+            moment(discussion_work_updated(issue)) or updated,
         )
 
     def expression_fields(self) -> Record:
@@ -10736,6 +10876,11 @@ def pick_revision_digest(
     rows = []
     for ident, revision in sorted(evidence.items()):
         row = dict(revision.expression_fields(), content=revision.content_digest)
+        row["updated"] = (
+            revision.work_updated.astimezone(datetime.UTC)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+        )
         if revision.history is not None:
             count, last_edit = revision.history
             row["history"] = last_edit if ident == closed_pick else count
@@ -13891,7 +14036,7 @@ def close_one(
             except JiraError as conflict:
                 raise saved_pick_transition(applied, conflict) from conflict
         if reason:
-            call("POST", of(target.native_id, "comment"), {"body": adf("closed: %s" % reason)})
+            call("POST", of(target.native_id, "comment"), close_reason_comment(reason))
     except JiraError as e:
         e.closed = target.key
         raise
@@ -14321,7 +14466,7 @@ def close_checked_issue(
                         raise CloseInputsChanged(issue)
                     if held := inherited_pick_hold(checkout, issue):
                         return UnverifiedPickWork(issue, held).response(closing=True)
-                    body = {"body": adf("closed: %s" % request["closeReason"])}
+                    body = close_reason_comment(request["closeReason"])
                     call("POST", of(target.native_id, "comment"), body)
                     issue = target.read(observations)
                     item = record(issue)
@@ -14821,6 +14966,286 @@ def visible_children(
         parent=parent_issue,
     )
     return rows
+
+
+def jira_comment_failure(error: JiraError) -> Response:
+    reason = {401: "permission-denied", 403: "permission-denied", 404: "item-not-found"}.get(
+        error.status, "adapter-failed"
+    )
+    return {"status": "failed", "reason": reason, "exitCode": 1, "summary": str(error)}
+
+
+def jira_comment_record(comment: Mapping[str, Any], issue: Mapping[str, Any]) -> Record:
+    ident, created = comment.get("id"), moment(comment.get("created"))
+    if not isinstance(ident, str) or not ident or created is None or "body" not in comment:
+        raise JiraError(0, "Jira did not identify a complete comment.")
+    author = comment.get("author") or {}
+    account = author.get("accountId")
+    attributed = {
+        "name": author.get("displayName") or account or "Unknown Jira author",
+        "verified": bool(account),
+    }
+    if account:
+        attributed["id"] = account
+    return {
+        "commentId": ident,
+        "itemId": issue["key"],
+        "body": plain(comment["body"]),
+        "author": attributed,
+        "createdAt": created.astimezone(datetime.UTC).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def jira_comment_pages(native: str) -> list[Record]:
+    results: dict[str, Record] = {}
+    expected = None
+    while True:
+        start = len(results)
+        page = call(
+            "GET",
+            of(native, "comment"),
+            query={
+                "startAt": start,
+                "maxResults": 100,
+                "orderBy": "created",
+                "expand": "properties",
+            },
+        )
+        if not isinstance(page, dict):
+            raise JiraError(0, "Jira did not return a comment page.")
+        total, rows = page.get("total"), page.get("comments")
+        if (
+            not isinstance(total, int)
+            or total < start
+            or page.get("startAt") != start
+            or not isinstance(rows, list)
+            or start + len(rows) > total
+            or expected is not None
+            and total != expected
+            or not rows
+            and start != total
+        ):
+            raise JiraError(0, "Jira's comment listing changed or was incomplete.")
+        expected = total
+        for row in rows:
+            if (
+                not isinstance(row, dict)
+                or not isinstance(row.get("id"), str)
+                or row["id"] in results
+            ):
+                raise JiraError(0, "Jira's comment listing did not identify each comment once.")
+            results[row["id"]] = row
+        if len(results) == total:
+            return list(results.values())
+
+
+@journey("journey.answer-through-the-tracker")
+def jira_read_item_comments(request: Request) -> Response:
+    cfg = config()
+    if cfg is None:
+        return dict(NOT_CONFIGURED)
+    project, refused = opened(request.get("root"))
+    if refused or not project:
+        return refused or dict(NO_WORKSPACE)
+    try:
+        issue = fetch_here(request["id"], project)
+        if issue is None:
+            raise JiraError(404, "No visible task has that address.")
+        native = issue["id"]
+        if ident := request.get("commentId"):
+            try:
+                one = call("GET", of(native, "comment", ident), query={"expand": "properties"})
+            except JiraError as error:
+                if error.status != 404:
+                    raise
+                rows = []
+            else:
+                if not isinstance(one, dict) or one.get("id") != ident:
+                    raise JiraError(0, "Jira returned a different comment.")
+                rows = [one]
+        else:
+            rows = jira_comment_pages(native)
+        current = fetch_here(native, project)
+        if current is None or current["id"] != native:
+            raise JiraError(404, "The task could not be verified after the comment read.")
+        return {
+            "status": "completed",
+            "summary": "Read the Jira discussion.",
+            "exitCode": 0,
+            "threadId": hashlib.sha256(json.dumps([cfg[0], native]).encode()).hexdigest(),
+            "comments": [
+                jira_comment_record(row, current) for row in rows if not lifecycle_comment(row)
+            ],
+        }
+    except JiraError as error:
+        return jira_comment_failure(error)
+
+
+def jira_comment_reservation(path: str, key: str, issue: str, body: str) -> tuple[bool, str | None]:
+    """Reserve before dispatch; only the process that inserts may send a POST."""
+    with contextlib.closing(sqlite3.connect(path)) as journal, journal:
+        journal.execute("""
+            CREATE TABLE IF NOT EXISTS comment_submissions (
+                submission TEXT PRIMARY KEY, issue TEXT NOT NULL,
+                body_digest TEXT NOT NULL, comment TEXT
+            )
+        """)
+        inserted = (
+            journal.execute(
+                "INSERT OR IGNORE INTO comment_submissions VALUES (?, ?, ?, NULL)",
+                (key, issue, body),
+            ).rowcount
+            == 1
+        )
+        held = journal.execute(
+            "SELECT issue, body_digest, comment FROM comment_submissions WHERE submission = ?",
+            (key,),
+        ).fetchone()
+        if held[:2] != (issue, body):
+            raise JiraError(409, "That submission belongs to a different comment.")
+        return inserted, held[2]
+
+
+def jira_find_submission(native: str, submission: str, account: str, digest: str) -> Record | None:
+    matches = [
+        row
+        for row in jira_comment_pages(native)
+        if isinstance(prop := comment_property(row, DISCUSSION_PROPERTY), dict)
+        and prop.get("submissionId") == submission
+        and (row.get("author") or {}).get("accountId") == account
+    ]
+    if (
+        len(matches) > 1
+        or matches
+        and comment_property(matches[0], DISCUSSION_PROPERTY).get("digest") != digest
+    ):
+        raise JiraError(409, "That submission does not identify one comment with this body.")
+    return matches[0] if matches else None
+
+
+@journey("journey.answer-through-the-tracker")
+def jira_write_item_comment(request: Request) -> Response:
+    cfg = config()
+    if cfg is None:
+        return dict(NOT_CONFIGURED)
+    root = request.get("root")
+    project, refused = opened(root)
+    workspace_file = store(root)
+    if refused or not project or workspace_file is None:
+        return refused or dict(NO_WORKSPACE)
+    submission, body = request["submissionId"], request["body"]
+    digest = hashlib.sha256(body.encode()).hexdigest()
+    recovering = False
+    try:
+        issue = fetch_here(request["id"], project)
+        if issue is None:
+            raise JiraError(404, "No visible task has that address.")
+        native = issue["id"]
+        account = myself().get("accountId")
+        if not isinstance(account, str) or not account:
+            raise JiraError(401, "Jira did not identify the posting account.")
+        path = os.path.join(os.path.dirname(workspace_file), "jira-comment-submissions.sqlite")
+        key = hashlib.sha256(json.dumps([cfg[0], account, submission]).encode()).hexdigest()
+        new, known = jira_comment_reservation(path, key, native, digest)
+        recovering = not new
+        # A saved native ID is authoritative even if Jira search or an edit
+        # changes the current body. An uncertain acknowledgement uses the
+        # property that was submitted in the very same native POST.
+        if known:
+            saved = call("GET", of(native, "comment", known), query={"expand": "properties"})
+            if not isinstance(saved, dict) or saved.get("id") != known:
+                raise JiraError(0, "Jira could not confirm the recorded comment ID.")
+        else:
+            try:
+                saved = jira_find_submission(native, submission, account, digest)
+                if saved is None and new:
+                    current = fetch_here(native, project)
+                    if current is None or current["id"] != native:
+                        raise JiraError(404, "The task could not be verified before posting.")
+                    property_value = {"submissionId": submission, "digest": digest}
+                    if signature := discussion_work_signature(current):
+                        property_value.update(
+                            workSignature=signature, workUpdated=discussion_work_updated(current)
+                        )
+                    recovering = True
+                    saved = call(
+                        "POST",
+                        of(native, "comment"),
+                        {
+                            "body": discussion_markup(body),
+                            "properties": [
+                                {
+                                    "key": DISCUSSION_PROPERTY,
+                                    "value": property_value,
+                                }
+                            ],
+                        },
+                    )
+            except JiraError as error:
+                if not new:
+                    raise
+                if not recovering or error.status in (400, 401, 403, 404, 413, 422):
+                    with contextlib.closing(sqlite3.connect(path)) as journal, journal:
+                        journal.execute(
+                            "DELETE FROM comment_submissions WHERE submission = ?", (key,)
+                        )
+                    recovering = False
+                    raise
+                saved = jira_find_submission(native, submission, account, digest)
+        if not isinstance(saved, dict) or not saved.get("id"):
+            raise JiraError(0, "Jira has not confirmed the submitted comment.")
+        recovering = True
+        if (saved.get("author") or {}).get("accountId") != account:
+            raise JiraError(0, "The acknowledged comment did not identify the posting account.")
+        with contextlib.closing(sqlite3.connect(path)) as journal, journal:
+            journal.execute(
+                "UPDATE comment_submissions SET comment = ? WHERE submission = ?",
+                (saved["id"], key),
+            )
+        current = fetch_here(native, project)
+        if current is None or current["id"] != native:
+            return {
+                "status": "failed",
+                "exitCode": 1,
+                "reason": "changed-since-read",
+                "summary": "Jira saved the comment. The task's current address is unverified.",
+                "submissionId": submission,
+                "comment": jira_comment_record(saved, {"key": native}),
+            }
+        if plain(saved.get("body")) != body:
+            return {
+                "status": "failed",
+                "exitCode": 1,
+                "reason": "changed-since-read",
+                "summary": "The submitted comment exists, but its body has since changed.",
+                "submissionId": submission,
+                "comment": jira_comment_record(saved, current),
+            }
+        return {
+            "status": "completed",
+            "exitCode": 0,
+            "summary": "Confirmed the comment.",
+            "submissionId": submission,
+            "comment": jira_comment_record(saved, current),
+        }
+    except (JiraError, sqlite3.Error) as error:
+        if isinstance(error, JiraError) and error.status == 409:
+            reason = "submission-conflict"
+        elif recovering:
+            reason = "outcome-unknown"
+        else:
+            reason = (
+                jira_comment_failure(error)["reason"]
+                if isinstance(error, JiraError)
+                else "adapter-failed"
+            )
+        return {
+            "status": "failed",
+            "exitCode": 1,
+            "reason": reason,
+            "summary": str(error),
+            "submissionId": submission,
+        }
 
 
 @journey("journey.answer-through-the-tracker")
@@ -17273,6 +17698,7 @@ TRACKER: dict[str, Any] = {
         "interface": 4,
         "origin": "loaded",
         "nativeNeeds": True,
+        "comments": True,
         "nativeRelationshipIds": True,
         "nests": True,
         "choices": True,
@@ -17295,6 +17721,8 @@ TRACKER: dict[str, Any] = {
         "operation.update-item": jira_update,
         "operation.ready-items": jira_ready,
         "operation.record-values": jira_record_values,
+        "operation.write-item-comment": jira_write_item_comment,
+        "operation.read-item-comments": jira_read_item_comments,
         "operation.record-choice": jira_record_choice,
         "operation.record-pick": jira_record_pick,
     },

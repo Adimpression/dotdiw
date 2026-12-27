@@ -1,0 +1,41 @@
+formula = "mol-validate-even-major"
+description = "Validate an unstable pull request under an even major tag. The parent pull request formula selects this path. Run essential tests for the changed public surface and high-level Product, Praxis, POA and CESC validation."
+examples = [
+  "Validate an unstable pull request under an even major tag",
+  "Run essential surface tests for the even major release pull request",
+  "Check the Product, Praxis, POA and CESC for the even major release",
+]
+version = 1
+type = "workflow"
+
+[[steps]]
+id = "surface"
+title = "Run the essential tests for the public surface changed by the PR"
+description = "Run focused smoke and regression cases for the changed command, API or tracker behavior on the tree to be committed. Name the commands and results in the PR. For a formula-only change, verify discovery and the selected route. A reproducible failure goes back to mol-answer-a-review."
+
+[[steps]]
+id = "product"
+title = "Validate the Product model"
+description = "Run `~/pd validate model --product product.yaml --json`."
+
+[[steps]]
+id = "praxis"
+title = "Validate the Praxis source against its published schema"
+description = "Extract the current Praxis schema from `~/px learn` and validate praxis.yaml against it with a Draft 2020-12 JSON Schema validator."
+
+[[steps]]
+id = "poa"
+title = "Validate the POA model and check the submitted IDL"
+description = 'Run POA `validate --model poa/product-model.yaml` and `check --idl operation-idl.json --product-model poa/product-model.yaml` using DOTDIW_POA or ~/poa.'
+
+[[steps]]
+id = "cesc"
+title = "Validate the CESC witness contract"
+description = 'Run POA `validate cesc --contract contracts/named-work-found-its-procedure.cesc.yaml`.'
+needs = ["poa"]
+
+[[steps]]
+id = "finish"
+title = "Finish the even-major pull request after the essential checks pass"
+formula = "mol-publish-after-validation"
+needs = ["surface", "product", "praxis", "poa", "cesc"]
