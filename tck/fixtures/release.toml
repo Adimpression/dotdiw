@@ -1,0 +1,19 @@
+formula = "mol-tck-release"
+description = "Prepare a reproducible release and verify what was prepared before shipping the result."
+examples = ["Prepare the TCK release", "Verify the release for TCK", "Ship a tested TCK release"]
+version = 1
+type = "workflow"
+verify-using = ["run:verify {{ prepare.result }}"]
+
+[[steps]]
+id = "prepare"
+title = "Prepare"
+description = "Leave the exact result of the preparation."
+[steps.claim]
+statement = "Prepared {{ result }}."
+"result:" = {}
+
+[[steps]]
+id = "ship"
+title = "Ship"
+needs = ["prepare"]

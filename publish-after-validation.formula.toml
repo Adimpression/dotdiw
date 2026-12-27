@@ -5,7 +5,7 @@ examples = [
   "Verify the staged commit after the pull request validation checks",
   "Check the authorized push destination after the pull request validation",
 ]
-version = 2
+version = 3
 type = "workflow"
 
 [[steps]]
@@ -29,7 +29,7 @@ needs = ["asked"]
 
 [[steps]]
 id = "irreversible"
-title = "Before pushing to a public remote, sweep the change again and recheck any proposed release tag. A pushed commit remains reachable by SHA after a force-push."
+title = "Before pushing to a public remote, sweep the change again and recheck that the exact target release tag from the parent run is available on origin. A pushed commit remains reachable by SHA after a force-push."
 needs = ["where"]
 
 [[steps]]
@@ -45,7 +45,7 @@ needs = ["push"]
 [[steps]]
 id = "pull-request"
 title = "Open or update the pull request from the pushed branch"
-description = "Use the reviewed commit subject and body. For a release, verify the PR description contains `Target release: vX.Y.Z` with the exact available tag recorded in the parent run."
+description = "Use the reviewed commit subject and body. Before opening or updating the PR, verify that its description contains `Target release: vX.Y.Z` with the exact available tag recorded in the parent run."
 needs = ["landed"]
 
 [[steps]]

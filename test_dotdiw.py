@@ -7090,7 +7090,7 @@ class ThePlacesAModuleIsFound(PrefixCase):
         )
         code, out = self.run_tool("tracker", "use", "acme")
         self.assertEqual(code, 1, out)
-        self.assertIn("written for tracker interface 99; this dotdiw supports interface 4", out)
+        self.assertIn("written for tracker interface 99; this dotdiw supports interface 5", out)
         self.assertNotIn("Traceback", out)
         self.assertEqual(len([s for s in out.splitlines() if s.strip()]), 1, out)
         code, out = self.run_tool("tracker", "list")
@@ -7495,7 +7495,7 @@ class TheFileATrackerStartsFrom(PrefixCase):
         self.assertEqual(os.listdir(self.repo).count("acme.py"), 1)
         text = self.written("acme.py")
         self.assertIn('"name": "acme"', text)
-        self.assertIn('"interface": 4', text)
+        self.assertIn('"interface": 5', text)
         self.assertNotIn("<NAME>", text)
         for internal in ("correlationId", "trackerRef", "terminal", "printed", "resultRefs"):
             self.assertNotIn(internal, text)
@@ -8138,7 +8138,7 @@ class WhatAModuleGetsWrong(PrefixCase):
         )
         code, out = self.run_tool("tracker", "check", path)
         self.assertEqual(code, 1, out)
-        self.assertIn("written for tracker interface '1'; this dotdiw supports interface 4", out)
+        self.assertIn("written for tracker interface '1'; this dotdiw supports interface 5", out)
         self.assertNotIn("DoorError", out)
 
     @uses("bd")
@@ -29631,6 +29631,97 @@ class ServedOverGrpcUnderBeads(ServedOverGrpc):
         self.assertEqual(self.run_command("show", ident).items[0].title, "count 1")
 
 
+@unittest.skipUnless(shutil.which("cue"), "PR release profiles need CUE")
+class PRReleaseTag(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo(tracker="local")
+        self.addCleanup(self.repo.close)
+        self.repo.env["DOTDIW_NO_HINTS"] = "1"
+        self.run_pr("init", "--tracker", "local", "--prefix", "pr")
+        self.git("init", "--bare", "upstream")
+        self.git("remote", "add", "origin", "upstream")
+        for rel in (
+            "make-pull-request.formula.toml",
+            "validate-even-major.formula.toml",
+            "validate-odd-major.formula.toml",
+            "publish-after-validation.formula.toml",
+            "contracts/pr-profile.cue",
+        ):
+            self.repo.write(rel, (Path(DOTDIW).parent / rel).read_text(encoding="utf-8"))
+
+    def run_pr(self, *args):
+        code, out = self.repo.dotdiw(*args)
+        self.assertEqual(code, 0, out)
+        return out
+
+    def git(self, *args):
+        code, out, err = self.repo.git(*args)
+        self.assertEqual(code, 0, err)
+        return out
+
+    def poured(self):
+        root = json.loads(self.run_pr("formula", "pour", "mol-make-pull-request", "--json"))[
+            "rootId"
+        ]
+        rows = json.loads(self.run_pr("show", root, "--json"))["children"]
+        return root, {row["step"]: row["id"] for row in rows}
+
+    def vote(self, root, outcome):
+        choice = json.loads(self.run_pr("choice", root, "--json"))["choice"]
+        return self.repo.dotdiw("choice", root, outcome, "--basis", choice["basis"], "--json")
+
+    def test_required_tag_and_its_verified_profile_gate_the_pr(self):
+        for tag in ("", "unversioned", "v6.2.0"):
+            with self.subTest(tag=tag):
+                root, steps = self.poured()
+                for step in ("branch", "scope"):
+                    self.run_pr("close", steps[step])
+                if tag:
+                    self.run_pr("claim", steps["version"], "tag: " + tag)
+                for step in ("version", "version-files"):
+                    self.run_pr("close", steps[step])
+                code, out = self.vote(root, "essential" if tag == "v6.2.0" else "full")
+                self.assertEqual(code, 1, out)
+                self.assertIn(
+                    "Could not read the release version"
+                    if tag == "v6.2.0"
+                    else "Every PR requires a target release tag",
+                    out,
+                )
+        self.repo.write("dotdiw", 'VERSION = "6.2.0"\n')
+        self.repo.write("pyproject.toml", '[project]\nname = "dotdiw"\nversion = "6.2.0"\n')
+        self.repo.write("uv.lock", '[[package]]\nname = "dotdiw"\nversion = "6.2.0"\n')
+        code, out = self.vote(root, "full")
+        self.assertEqual(code, 1, out)
+        self.assertIn("requires the essential profile", out)
+        code, out = self.vote(root, "essential")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(json.loads(out)["choice"]["outcome"], "essential")
+        self.git("commit", "--allow-empty", "-qm", "Fixture")
+        self.git("tag", "v6.2.0")
+        self.git("push", "origin", "refs/tags/v6.2.0")
+        code, out = self.vote(root, "essential")
+        self.assertEqual(code, 1, out)
+        self.assertIn("already exists", out)
+
+    def test_an_old_pour_without_the_required_check_cannot_select_a_profile(self):
+        self.repo.write(
+            "make-pull-request.formula.toml",
+            (
+                'formula = "mol-make-pull-request"\n'
+                'description = "Open the reviewed branch as a pull request."\n'
+                '[choice]\noptions = ["full", "essential"]\nchooser = "map"\nneeds = ["version"]\n'
+                '[[steps]]\nid = "version"\ntitle = "Prepare a version"\n'
+                '[[steps]]\nid = "publish"\ntitle = "Publish"\nwhen-choice = "full"\n'
+            ),
+        )
+        root, steps = self.poured()
+        self.run_pr("close", steps["version"])
+        code, out = self.vote(root, "full")
+        self.assertEqual(code, 1, out)
+        self.assertIn("Pour the current PR formula", out)
+
+
 class CommentScenario(_TestBase):
     workspace: "Repo | Home"
     verified_author = False
@@ -29639,6 +29730,53 @@ class CommentScenario(_TestBase):
         code, output = self.workspace.dotdiw(*args, "--json")
         self.assertEqual(code, 0, output)
         return json.loads(output)
+
+    def test_new_message_pages_acknowledge_exactly_across_scopes(self):
+        root = self.comments_call("create", "Message tree")["id"]
+        child = self.comments_call("create", "Child", "--parent", root)["id"]
+        leaf = self.comments_call("create", "Grandchild", "--parent", child)["id"]
+        other = self.comments_call("create", "Outside the tree")["id"]
+        original = {
+            item: self.comments_call("message", item, "Message for " + item)["message"]
+            for item in (root, child, leaf, other)
+        }
+        code, output = self.workspace.dotdiw("close", other)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.comments_call("messages", root)["messages"], [original[root]])
+        self.assertEqual(self.comments_call("messages", "--author", "Unknown")["messages"], [])
+        author = original[root]["author"]
+        filtered = ("--from", author.get("id") or author["name"])
+        page = self.comments_call("messages", root, "--tree", *filtered, "--limit", "1")
+        self.assertEqual(len(page["messages"]), 1)
+        self.assertEqual(
+            self.comments_call("messages", root, "--tree", *filtered, "--limit", "1"), page
+        )
+        rest = self.comments_call(
+            "messages", root, "--tree", *filtered, "--cursor", page["nextCursor"]
+        )
+        self.assertCountEqual(
+            page["messages"] + rest["messages"], [original[root], original[child], original[leaf]]
+        )
+        code, output = self.workspace.dotdiw("messages", "--cursor", page["nextCursor"], "--json")
+        self.assertEqual(code, 1, output)
+        self.assertEqual(json.JSONDecoder().raw_decode(output)[0]["reason"], "invalid-cursor")
+
+        marked = self.comments_call("messages", "read", root, "--tree", *filtered, "--limit", "1")
+        self.assertEqual(marked["markedCount"], 1)
+        self.assertEqual(marked["messages"], page["messages"])
+        item = page["messages"][0]["itemId"]
+        history = self.comments_call("messages", item, "--all")["messages"]
+        self.assertEqual(history[0], original[item])
+        self.assertEqual(history[1]["body"].splitlines()[0], "read")
+        self.assertIn(original[item]["messageId"], history[1]["body"])
+        self.assertEqual(self.comments_call("messages", "read", item)["markedCount"], 0)
+        new = self.comments_call("message", item, "Arrived after the read")["message"]
+        self.assertCountEqual(
+            self.comments_call("messages")["messages"], [new, original[other], *rest["messages"]]
+        )
+        self.assertEqual(
+            self.comments_call("messages", item, "--message", new["messageId"])["message"], new
+        )
 
     def test_comment_contract_across_retries_pages_and_closed_work(self):
         task = self.comments_call("create", "Discussion")["id"]
@@ -29688,6 +29826,25 @@ class LocalTaskComments(CommentScenario, unittest.TestCase):
         self.addCleanup(self.workspace.close)
         code, output = self.workspace.dotdiw("init", "--tracker", "local")
         self.assertEqual(code, 0, output)
+
+    def test_author_filtered_marker_and_reader_identity_are_independent(self):
+        item = self.comments_call("create", "Two authors")["id"]
+        self.workspace.git("config", "user.name", "Bob")
+        bob = self.comments_call("message", item, "Bob before Alice")["message"]
+        self.workspace.git("config", "user.name", "Alice")
+        alice = self.comments_call("message", item, "Alice")["message"]
+        page = self.comments_call("messages", item, "--from", "Alice")
+        self.assertEqual(page["messages"], [alice])
+        self.assertEqual(self.comments_call("messages", item, "--author", "Alice"), page)
+        self.assertEqual(
+            self.comments_call("messages", "read", item, "--from", "Alice")["markedCount"], 1
+        )
+        self.assertEqual(self.comments_call("messages", item)["messages"], [bob])
+        self.workspace.git("config", "user.name", "Bob")
+        self.assertCountEqual(self.comments_call("messages", item)["messages"], [alice, bob])
+        directory = Path(self.workspace.workspace())
+        self.assertFalse((directory / "messages.sqlite").exists())
+        self.assertFalse((directory / "message-receipt.key").exists())
 
     def test_reusing_local_id_does_not_inherit_the_original_thread(self):
         record = self.comments_call("create", "Original task")

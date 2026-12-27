@@ -899,14 +899,14 @@
       }
     },
     {
-      "bindingId": "binding.cli-add-comment",
+      "bindingId": "binding.cli-add-message",
       "interfaceKind": "cli",
       "interfaceName": "dotdiw",
-      "operationId": "operation.add-comment",
+      "operationId": "operation.add-message",
       "affordance": {
-        "label": "dotdiw comment",
-        "shape": "Post a comment on the addressed task.",
-        "command": "dotdiw comment <id> <body> [--submission-id <id>] [--json]",
+        "label": "dotdiw message",
+        "shape": "Post a message on the addressed task.",
+        "command": "dotdiw message <id> <body> [--submission-id <id>] [--json]",
         "inputMapping": [
           {
             "from": "<id>",
@@ -935,28 +935,28 @@
           "journey.run-a-tracker-command"
         ],
         "stepIds": [
-          "step.add-comment"
+          "step.add-message"
         ],
         "explanation": "The command line projects the typed discussion operation."
       }
     },
     {
-      "bindingId": "binding.cli-get-comment",
+      "bindingId": "binding.cli-get-message",
       "interfaceKind": "cli",
       "interfaceName": "dotdiw",
-      "operationId": "operation.get-comment",
+      "operationId": "operation.get-message",
       "affordance": {
-        "label": "dotdiw comments",
-        "shape": "Read one visible comment on the addressed task.",
-        "command": "dotdiw comments <id> --comment <commentId> [--json]",
+        "label": "dotdiw messages",
+        "shape": "Read one visible message on the addressed task.",
+        "command": "dotdiw messages <id> --message <messageId> [--json]",
         "inputMapping": [
           {
             "from": "<id>",
             "to": "id"
           },
           {
-            "from": "--comment",
-            "to": "commentId"
+            "from": "--message",
+            "to": "messageId"
           },
           {
             "from": "--json",
@@ -973,20 +973,20 @@
           "journey.run-a-tracker-command"
         ],
         "stepIds": [
-          "step.get-comment"
+          "step.get-message"
         ],
         "explanation": "The command line projects the typed discussion operation."
       }
     },
     {
-      "bindingId": "binding.cli-list-comments",
+      "bindingId": "binding.cli-list-messages",
       "interfaceKind": "cli",
       "interfaceName": "dotdiw",
-      "operationId": "operation.list-comments",
+      "operationId": "operation.list-messages",
       "affordance": {
-        "label": "dotdiw comments",
-        "shape": "Page through visible comments on the addressed task.",
-        "command": "dotdiw comments <id> [--cursor <cursor>] [--limit <n>] [--json]",
+        "label": "dotdiw messages",
+        "shape": "Page through visible messages on the addressed task.",
+        "command": "dotdiw messages <id> --all [--cursor <cursor>] [--limit <n>] [--json]",
         "inputMapping": [
           {
             "from": "<id>",
@@ -1015,9 +1015,109 @@
           "journey.run-a-tracker-command"
         ],
         "stepIds": [
-          "step.list-comments"
+          "step.list-messages"
         ],
         "explanation": "The command line projects the typed discussion operation."
+      }
+    },
+    {
+      "bindingId": "binding.cli-read-new-messages",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.read-new-messages",
+      "affordance": {
+        "label": "dotdiw messages",
+        "shape": "Read new messages without changing read state.",
+        "command": "dotdiw messages [<id>] [--tree] [--from <sender>] [--cursor <cursor>] [--limit <n>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "--tree",
+            "to": "tree"
+          },
+          {
+            "from": "--from",
+            "to": "author"
+          },
+          {
+            "from": "--cursor",
+            "to": "cursor"
+          },
+          {
+            "from": "--limit",
+            "to": "limit"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.read-new-messages"
+        ],
+        "explanation": "The command line projects the typed message operation."
+      }
+    },
+    {
+      "bindingId": "binding.cli-mark-messages-read",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.mark-messages-read",
+      "affordance": {
+        "label": "dotdiw messages read",
+        "shape": "Show unread messages and mark the displayed page as read.",
+        "command": "dotdiw messages read [<id>] [--tree] [--from <sender>] [--cursor <cursor>] [--limit <n>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "--tree",
+            "to": "tree"
+          },
+          {
+            "from": "--from",
+            "to": "author"
+          },
+          {
+            "from": "--cursor",
+            "to": "cursor"
+          },
+          {
+            "from": "--limit",
+            "to": "limit"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.mark-messages-read"
+        ],
+        "explanation": "The command line projects the typed message operation."
       }
     }
   ]
