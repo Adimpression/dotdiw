@@ -485,7 +485,7 @@ owns only what is its own.
 - `poa/product-model.yaml` and `operation-idl.json` -- the governed source and
   the operation algebra derived from it: each operation is traced
   to its source duty, journey or step, with changes bound to lawful lifecycle
-  transitions. Eleven required operations plus optional choice, pick, and comment operations form the
+  transitions. Eleven required operations plus optional choice, pick, and message operations form the
   tracker interface an adapter answers. Its gRPC projection is what
   `dotdiw serve` serves, and `test_promise.py` holds the descriptor served
   to the proto POA generates, field for field, and to
@@ -774,26 +774,48 @@ Earlier work stays recorded and skipped tasks stay unperformed. Read the root
 to see the exact pick responsible. Capture and migration refuse pick runs until
 they can preserve both their order and result history.
 
-## Task comments
+## Task messages
 
-Post a comment on any task you can access, including a closed task.
+See what you haven't read across the workspace, on one task, or in its tree.
 
 ```sh
-dotdiw comment TASK-ID "Waiting on review"
-dotdiw comments TASK-ID --json
-dotdiw comments TASK-ID --comment COMMENT-ID
+dotdiw messages
+dotdiw messages TASK-ID
+dotdiw messages TASK-ID --tree
 ```
 
-Comments carry a stable ID within their tracker, the posting author, and the
-creation time. Jira identifies the authenticated Jira account. Local and Beads
-record the configured author name. Use `--limit` and the returned
-`nextCursor` with `--cursor` to page through a discussion.
+The workspace view covers visible work in the selected tracker, including closed
+tasks. The tree view includes the task and its native descendants.
 
-For automation, pass `--submission-id` with a unique value per post and reuse
-it on retry. If a Jira reply is lost, retry from the same Dotdiw workspace
-so it can reconcile the original write. Beads posting requires the pinned
-embedded CLI and matching companion. Existing native Beads comments remain
-readable. Comments stay with their original tracker when you migrate tasks.
+Show a page and mark it read in the same command.
+
+```sh
+dotdiw messages read TASK-ID
+```
+
+Omit the task for the workspace, or add `--tree` for the task and its
+descendants. Dotdiw adds a `read` comment to each affected task's discussion,
+anchored to the last message it showed you there. The tracker records who
+read the messages. Skipped messages and later arrivals stay unread. Read
+comments stay out of the unread view.
+
+The optional `--from` filter matches the sender's exact display name or native
+account ID.
+
+Post a message or read a task's history.
+
+```sh
+dotdiw message TASK-ID "Verified against the final report."
+dotdiw messages TASK-ID --all
+dotdiw messages TASK-ID --message MESSAGE-ID
+```
+
+For automation, pass a unique `--submission-id` per post and reuse it if you
+retry. Retry an uncertain Jira post from the same Dotdiw workspace. On Beads,
+posting and marking messages read require the pinned embedded CLI and matching
+companion. Messages
+remain on their original tracker when you migrate tasks. The earlier
+`comment` and `comments` commands remain available for existing scripts.
 
 ## Choosing a tracker
 

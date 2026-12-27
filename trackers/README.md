@@ -19,7 +19,8 @@ imports nothing from dotdiw, and dotdiw reads nothing from it but the table.
 
 ## How dotdiw holds a tracker
 
-**Registered, three ways.** Every one declares interface 4.
+**Registered, three ways.** New adapters declare interface 5. Dotdiw also
+accepts interface 4 and translates its discussion operations and fields.
 
 - In the home: `~/.dotdiw/trackers/<name>.py`, looked in first.
 - From a package: `share/dotdiw/trackers/<name>.py` beside the `bin/` dotdiw
@@ -75,7 +76,7 @@ still raises `NotImplementedError` does not establish an implementation.
 **2. Fill the table.**
 
     TRACKER = {
-        "info": {"name": "<name>", "version": "0.1.0", "interface": 4,
+        "info": {"name": "<name>", "version": "0.1.0", "interface": 5,
                  "nativeNeeds": True, "checkTarget": "scratch", "extras": []},
         "operations": {
             "operation.open-tracker": open_tracker,

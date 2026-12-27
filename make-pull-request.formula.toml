@@ -1,5 +1,5 @@
 formula = "mol-make-pull-request"
-description = "Create the PR, open a pull request, commit these changes, or get this onto the remote. Confirm the target release tag and use its major number to choose validation. Even major releases are unstable and use essential surface tests and high-level Product, Praxis, POA and CESC validation. Odd major releases and unversioned work keep the full promise, tests and mutation checks. Both paths review and commit the scoped change and push only on request to a named destination. Use when committing a change, preparing a version bump, writing a pull request message or opening a pull request."
+description = "Create the PR, open a pull request, commit these changes, or get this onto the remote. Every PR requires a verified target release tag. Use its major number to choose validation. Even major releases are unstable and use essential surface tests and high-level Product, Praxis, POA and CESC validation. Odd major releases keep the full promise, tests and mutation checks. Both paths review and commit the scoped change and push only on request to a named destination. Use when committing a change, preparing a version bump, writing a pull request message or opening a pull request."
 examples = [
   "Commit what I just changed",
   "Write the commit message for this change",
@@ -16,10 +16,8 @@ examples = [
   "Create a PR for the changes on this branch",
   "Open a pull request for this change",
 ]
-verify-using = [
-  "run:(tag='{{ version.tag }}'; profile=$(cue export contracts/pr-profile.cue -t \"tag=$tag\" -e release.profile --out text) || exit; if [ \"$tag\" != unversioned ]; then rc=0; git ls-remote --exit-code --refs origin \"refs/tags/$tag\" >/dev/null || rc=$?; [ \"$rc\" -eq 2 ] || { printf 'Cannot verify that %s is unused on origin.\\n' \"$tag\" >&2; exit 1; }; fi; printf '%s\\n' \"$profile\")",
-]
-version = 13
+verify-using = ["require:pr-release-profile {{ version.tag }}"]
+version = 14
 type = "workflow"
 
 [choice]
@@ -49,14 +47,14 @@ needs = ["scope"]
 [[steps]]
 id = "message"
 title = "Write the commit message and pull request description"
-description = "Describe the change and its verification in plain sentences. For a release, include `Target release: vX.Y.Z` using the exact tag recorded by the version step. Mark an even-major release unstable."
+description = "Describe the change and its verification in plain sentences. Include `Target release: vX.Y.Z` using the exact tag recorded by the version step. Mark an even-major release unstable."
 needs = ["version"]
 
 [[steps]]
 id = "version"
 title = "Confirm and record the intended release tag"
 description = """
-Use the requested Git tag, with a `v` prefix when the requester gives a bare version. If the requester specifies a major, minor, or patch bump, fetch the base branch and tags from origin. Use `git tag --merged origin/main --sort=-version:refname` (substitute the requested base branch), and take the highest numeric `vMAJOR.MINOR.PATCH` tag that exists on origin. Restrict to a release line only when the requester specified one. Increment the requested component and reset any lower components to zero. If a release was requested without an exact tag or bump, confirm which version or bump the requester wants before proceeding. Use `unversioned` for a PR without a release target.
+Use the requested Git tag, with a `v` prefix when the requester gives a bare version. If the requester specifies a major, minor, or patch bump, fetch the base branch and tags from origin. Use `git tag --merged origin/main --sort=-version:refname` (substitute the requested base branch), and take the highest numeric `vMAJOR.MINOR.PATCH` tag that exists on origin. Restrict to a release line only when the requester specified one. Increment the requested component and reset any lower components to zero. If the requester has given neither an exact tag nor a bump, confirm the target before proceeding.
 Check the candidate using `git ls-remote --exit-code --refs origin "refs/tags/<tag>"`. Exit 2 means the tag is free. An existing tag requires resolving the conflict with the requester. Resolve other lookup failures before testing. Record the available candidate in the claim.
 """
 needs = ["scope"]
@@ -68,7 +66,7 @@ statement = "The target release tag is {{ tag }}."
 [[steps]]
 id = "version-files"
 title = "Keep all release version declarations in sync"
-description = "For a release, set dotdiw, pyproject.toml and uv.lock to the recorded tag's version without its v prefix, and verify all three match before closing this step. If the feature already merged with a published version, put the new number in a release-preparation PR. Then run the parent verify-using command and record its outcome with the current choice basis. If the target changes, reopen the choice and validate the new path."
+description = "Set dotdiw, pyproject.toml and uv.lock to the recorded tag's version without its v prefix, and verify all three match before closing this step. If the feature already merged with a published version, put the new number in a release-preparation PR. Record the expected profile with the current choice basis. Dotdiw checks the exact tag, its availability on origin, the version files and the CUE profile before accepting it. If the target changes, reopen the choice and validate the new path."
 needs = ["version"]
 
 [[steps]]
@@ -84,7 +82,7 @@ needs = ["review"]
 [[steps]]
 id = "odd-major"
 title = "PR under an odd major tag"
-description = "Use the full validation path when the parent verification command returns full. This also covers work with no release tag."
+description = "Use the full validation path when the parent verification command returns full. Use the odd major tag you verified in the parent run."
 formula = "mol-validate-odd-major"
 when-choice = "full"
 needs = ["sweep", "conventions", "version-files", "single"]

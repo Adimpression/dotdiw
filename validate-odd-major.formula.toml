@@ -1,11 +1,11 @@
 formula = "mol-validate-odd-major"
-description = "Validate a pull request under an odd major tag or an unversioned pull request. The parent pull request formula selects this path. Run the promise check, the full test suite and the mutation campaign before committing."
+description = "Validate a pull request under a verified odd major tag. The parent pull request formula selects this path. Run the promise check, the full test suite and the mutation campaign before committing."
 examples = [
   "Validate the pull request under an odd major tag",
-  "Run the full pull request validation for an unversioned change",
+  "Run the full pull request validation for a tagged odd-major release",
   "Run the mutation campaign and all suites for the odd major release",
 ]
-version = 1
+version = 2
 type = "workflow"
 
 [[steps]]

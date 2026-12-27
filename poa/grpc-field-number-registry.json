@@ -1,11 +1,11 @@
 {
   "messages": {
-    "AddCommentRequest": {
+    "AddMessageRequest": {
       "fields": {
         "correlationId": 1,
         "sourceRefs": 2,
         "workRef": 3,
-        "taskCommentRef": 4,
+        "taskMessageRef": 4,
         "root": 5,
         "tracker": 6,
         "id": 7,
@@ -15,7 +15,7 @@
       },
       "reserved": []
     },
-    "AddCommentResponse": {
+    "AddMessageResponse": {
       "fields": {
         "status": 1,
         "summary": 2,
@@ -23,7 +23,7 @@
         "openQuestionRefs": 4,
         "reason": 5,
         "exitCode": 6,
-        "comment": 7,
+        "message": 7,
         "submissionId": 8
       },
       "reserved": []
@@ -625,21 +625,21 @@
       },
       "reserved": []
     },
-    "GetCommentRequest": {
+    "GetMessageRequest": {
       "fields": {
         "correlationId": 1,
         "sourceRefs": 2,
         "workRef": 3,
-        "taskCommentRef": 4,
+        "taskMessageRef": 4,
         "root": 5,
         "tracker": 6,
         "id": 7,
-        "commentId": 8,
+        "messageId": 8,
         "json": 9
       },
       "reserved": []
     },
-    "GetCommentResponse": {
+    "GetMessageResponse": {
       "fields": {
         "status": 1,
         "summary": 2,
@@ -647,7 +647,7 @@
         "openQuestionRefs": 4,
         "reason": 5,
         "exitCode": 6,
-        "comment": 7
+        "message": 7
       },
       "reserved": []
     },
@@ -721,34 +721,6 @@
       },
       "reserved": []
     },
-    "ListCommentsRequest": {
-      "fields": {
-        "correlationId": 1,
-        "sourceRefs": 2,
-        "workRef": 3,
-        "taskCommentRef": 4,
-        "root": 5,
-        "tracker": 6,
-        "id": 7,
-        "cursor": 8,
-        "limit": 9,
-        "json": 10
-      },
-      "reserved": []
-    },
-    "ListCommentsResponse": {
-      "fields": {
-        "status": 1,
-        "summary": 2,
-        "resultRefs": 3,
-        "openQuestionRefs": 4,
-        "reason": 5,
-        "exitCode": 6,
-        "comments": 7,
-        "nextCursor": 8
-      },
-      "reserved": []
-    },
     "ListFormulasRequest": {
       "fields": {
         "correlationId": 1,
@@ -807,6 +779,34 @@
       },
       "reserved": []
     },
+    "ListMessagesRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "taskMessageRef": 4,
+        "root": 5,
+        "tracker": 6,
+        "id": 7,
+        "cursor": 8,
+        "limit": 9,
+        "json": 10
+      },
+      "reserved": []
+    },
+    "ListMessagesResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "reason": 5,
+        "exitCode": 6,
+        "messages": 7,
+        "nextCursor": 8
+      },
+      "reserved": []
+    },
     "ListProviderFormulasRequest": {
       "fields": {
         "correlationId": 1,
@@ -847,6 +847,38 @@
         "trackers": 5,
         "chosen": 6,
         "exitCode": 7
+      },
+      "reserved": []
+    },
+    "MarkMessagesReadRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "taskMessageRef": 4,
+        "messageReadMarkerRef": 5,
+        "root": 6,
+        "tracker": 7,
+        "id": 8,
+        "tree": 9,
+        "author": 10,
+        "cursor": 11,
+        "limit": 12,
+        "json": 13
+      },
+      "reserved": []
+    },
+    "MarkMessagesReadResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "reason": 5,
+        "exitCode": 6,
+        "markedCount": 7,
+        "messages": 8,
+        "nextCursor": 9
       },
       "reserved": []
     },
@@ -1165,20 +1197,20 @@
       },
       "reserved": []
     },
-    "ReadItemCommentsRequest": {
+    "ReadItemMessagesRequest": {
       "fields": {
         "correlationId": 1,
         "sourceRefs": 2,
         "workRef": 3,
-        "taskCommentRef": 4,
+        "taskMessageRef": 4,
         "root": 5,
         "tracker": 6,
         "id": 7,
-        "commentId": 8
+        "messageId": 8
       },
       "reserved": []
     },
-    "ReadItemCommentsResponse": {
+    "ReadItemMessagesResponse": {
       "fields": {
         "status": 1,
         "summary": 2,
@@ -1187,8 +1219,41 @@
         "reason": 5,
         "exitCode": 6,
         "tracker": 7,
-        "comments": 8,
-        "threadId": 9
+        "messages": 8,
+        "threadId": 9,
+        "allocationIdentity": 10
+      },
+      "reserved": []
+    },
+    "ReadNewMessagesRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "taskMessageRef": 4,
+        "messageReadMarkerRef": 5,
+        "root": 6,
+        "tracker": 7,
+        "id": 8,
+        "tree": 9,
+        "author": 10,
+        "cursor": 11,
+        "limit": 12,
+        "json": 13
+      },
+      "reserved": []
+    },
+    "ReadNewMessagesResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "reason": 5,
+        "exitCode": 6,
+        "messages": 7,
+        "reader": 8,
+        "nextCursor": 9
       },
       "reserved": []
     },
@@ -1759,9 +1824,9 @@
       },
       "reserved": []
     },
-    "TaskComment": {
+    "TaskMessage": {
       "fields": {
-        "commentId": 1,
+        "messageId": 1,
         "itemId": 2,
         "body": 3,
         "author": 4,
@@ -1827,7 +1892,7 @@
         "picks": 13,
         "publishesRunInventory": 14,
         "nativeRelationshipIds": 15,
-        "comments": 16
+        "messages": 16
       },
       "reserved": []
     },
@@ -2076,21 +2141,23 @@
       },
       "reserved": []
     },
-    "WriteItemCommentRequest": {
+    "WriteItemMessageRequest": {
       "fields": {
         "correlationId": 1,
         "sourceRefs": 2,
         "workRef": 3,
-        "taskCommentRef": 4,
+        "taskMessageRef": 4,
         "root": 5,
         "tracker": 6,
         "id": 7,
         "body": 8,
-        "submissionId": 9
+        "submissionId": 9,
+        "afterMessageId": 10,
+        "readBy": 11
       },
       "reserved": []
     },
-    "WriteItemCommentResponse": {
+    "WriteItemMessageResponse": {
       "fields": {
         "status": 1,
         "summary": 2,
@@ -2099,7 +2166,7 @@
         "reason": 5,
         "exitCode": 6,
         "tracker": 7,
-        "comment": 8,
+        "message": 8,
         "submissionId": 9
       },
       "reserved": []
