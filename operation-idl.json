@@ -464,9 +464,11 @@
         "stepIds": [
           "step.forward-to-the-tracker",
           "step.compare-what-was-read",
-          "step.add-comment",
-          "step.get-comment",
-          "step.list-comments"
+          "step.add-message",
+          "step.get-message",
+          "step.list-messages",
+          "step.read-new-messages",
+          "step.mark-messages-read"
         ],
         "sliIds": [],
         "sloIds": [],
@@ -783,8 +785,8 @@
           "step.record-values",
           "step.record-choice",
           "step.record-pick",
-          "step.write-item-comment",
-          "step.read-item-comments"
+          "step.write-item-message",
+          "step.read-item-messages"
         ],
         "sliIds": [],
         "sloIds": [],
@@ -912,13 +914,13 @@
           "failurePropagation": "propagate"
         },
         {
-          "operationId": "operation.write-item-comment",
-          "callPurpose": "Post or recover a comment on the addressed task.",
+          "operationId": "operation.write-item-message",
+          "callPurpose": "Post or recover a message on the addressed task.",
           "required": true,
           "failurePropagation": "propagate"
         },
         {
-          "operationId": "operation.read-item-comments",
+          "operationId": "operation.read-item-messages",
           "callPurpose": "Read the verified discussion thread.",
           "required": true,
           "failurePropagation": "propagate"
@@ -4459,7 +4461,7 @@
         "An already-closed managed Beads aggregate with outstanding required work is reopened under the native writer gate. A settled filter remains not-applicable on retry, skips its excluded work, and reports current blockers among retained obligations. An ordinary unstamped member needs corroborating native membership before the adapter closes its aggregate.",
         "The checked Beads writer verifies a conditional close's original issue identity and revision inside the transaction. A replacement receives no write and produces no closure receipt. Ordinary checked closes can use current relationships before any pick history is installed. Pick evidence still requires the native history triggers as well as retained journal settings.",
         "Beads resolves an omitted native parent or prerequisite by its exact ID. A relationship that cannot be verified holds dependent work. A native close that selects the next item is refused before closing anything while that selection could take held work.",
-        "Jira checks the native children of a standalone issue both when closing it and when retrying an already closed issue. An open required child blocks both operations and neither certifies a closure. A submitted or acknowledged native move holds the destination while the child is unreadable, even in a checkout that last saw its former parent, until the move is settled or superseded. An inactive branch can excuse a native receipt only for the same child and the same native run that owns its choice. For readable sign-offs and for recorded moves of hidden sign-offs, the exclusion requires the original native run and matching branch role in both close and downstream choice checks. Before adding a missing reason on repeat close, Jira checks completion and rereads the issue by native ID to confirm its project, closed status and absent reason. A change to the target key or to the closure evidence on that read requires another completion check before the comment. Migration alone requests restoration of a missing source reason on an already closed ordinary copy. On retry the verified ordinary copy's identity, closed status and matching reason settle it, including when both reasons are absent and when Jira lost the response to the close or reason write. A reason already saved on the target remains there if the source later closes with a different reason, and migration reports the retained reason.",
+        "Jira checks the native children of a standalone issue both when closing it and when retrying an already closed issue. An open required child blocks both operations and neither certifies a closure. A submitted or acknowledged native move holds the destination while the child is unreadable, even in a checkout that last saw its former parent, until the move is settled or superseded. An inactive branch can excuse a native receipt only for the same child and the same native run that owns its choice. For readable sign-offs and for recorded moves of hidden sign-offs, the exclusion requires the original native run and matching branch role in both close and downstream choice checks. Before adding a missing reason on repeat close, Jira checks completion and rereads the issue by native ID to confirm its project, closed status and absent reason. A change to the target key or to the closure evidence on that read requires another completion check before the message. Migration alone requests restoration of a missing source reason on an already closed ordinary copy. On retry the verified ordinary copy's identity, closed status and matching reason settle it, including when both reasons are absent and when Jira lost the response to the close or reason write. A reason already saved on the target remains there if the source later closes with a different reason, and migration reports the retained reason.",
         "Jira distinguishes the verified containing run from the current native parent even when they share a historical key. Each eligible root in this project can close once. A local step can finish independently of a verified foreign owner's rename; automatic transitions remain in the checkout project. Resolve each keepOpen reference once at request entry and retain that native identity across internal retries. A key reused by another root protects only the named native issue. After workflow lookup, recheck blocking children on standalone issues as well as active membership and completion evidence on runs before the Done transition. Close and repeat-close return the same public item projection as ShowItem.",
         "For a run owner or a member of a run, a repeated close checks active native children and required run members just as the first close does. This includes a selected delivery step. Before a Done transition and on a repeat close, Jira confirms children named by parent search or recent writes against their exact issue records. A child still named by search whose exact issue is unavailable holds closure even if search reports Done. The separately recorded, released guard of a whole run retains its housekeeping exception. An exact issue moved to a different parent releases its former parent unless it still belongs to the work required there.",
         "Jira verifies the issue's project before retaining identities from a scoped read. CloseItem addresses the transition, revision and close reason by the native ID of the issue it checked. After reading the available transition and before submitting it, Jira checks the target's native ID, current key and project. A changed key, changed dependency evidence, or loss of a native parent ID used in the check requires a fresh blocker check before the Done transition. Unrelated Jira app properties do not affect this check. Leaving the project prevents submission. The checkout retains native parent identities from this last issue read. Automatic closure follows a parent identified on the child by its native ID. A stored run key needs membership attestation from its candidate owner when the native parent ID is absent or identifies a different issue. Jira verifies the containing run by its recorded native ID when available, including after reparenting or key reuse. A redirect corroborated by the native parent also requires the owner's membership record. Verified members anywhere in the project remain obligations of the run. Ready and CloseItem evaluate a step against this same owner. Automatic closure of a calling step through a Blocks link requires that same link on the caller at each attempt, including after a changed pre-transition read. Its former within key cannot independently authorize another closure. Confirmation reads the target by native ID even when the former key is forbidden.",
@@ -4879,7 +4881,7 @@
         "A parent that waits on the item to close -- through its needs, its children, the items poured in its run or those poured within it -- or is the item itself may be refused as cycle; the local adapter refuses it under its write lock, so that two writers at once cannot each pass the check.",
         "An id the tracker holds no more is not found, nothing written. Under beads every public update reads and checks its target first, including a status given alone, and refuses a guard. A status change requires the checked writer to confirm the target's identity and revision inside the native transaction. A build without that capability refuses before changing status. Another update reads the id as bd reads it, a short one as the full one. A direct field edit uses bd's update of the full id, which writes all of it or none and holds bd's own rules -- a parent it holds nothing of, or one that would make a cycle, is refused with nothing written -- and a parent given takes every parent the item had away in the same write, so that two given at once leave the item under one. bd's update reads an id it holds nothing of as the one item whose id begins with it, so an item deleted between the read and bd's update may have the update written to another in its place; bd names the item it wrote, and the update fails, naming it. An update held to the item read is not offered for those other updates under beads. The item is read back after, and a priority outside 0 to 4 is refused.",
         "Beads combines the native issue revision with its metadata receipt. List, show, children and ready hydrate the same choice-relevant native records so they expose consistent revisions; unrelated ordinary history keeps its metadata receipt and needs no detailed hydration. Run and call membership are indexed once rather than rescanning every record per choice owner. Filters are applied to hydrated records as well, so an open listing includes no newly closed row and a parent's children have that parent in their own records. Limits follow reconciliation; later candidates fill vacancies left by moved or closed items. A checked status change reports its acknowledged revision and fields. A native write without an acknowledged revision returns its acknowledged fields without an ETag. Forwarding's recovery from a failed close uses a separate exact-ID restoration extra from its observed non-guard item record, including a new parent found after the close, never the public update-item path. Its read-for-recovery extra can expose closure facts without native revision receipts; that snapshot can repair invalid closures but cannot prove a successful close.",
-        "Jira retains acknowledgements from the first native write, including a Done transition whose reason comment fails and a parent removal whose immediate read-back fails. Later failures name those accepted effects; any item returned on failure is read afresh after the failure. A pre-repair record is never exposed as the current item after repair may have changed it. An ordinary downstream issue with no choice is not hydrated merely for consumer discovery.",
+        "Jira retains acknowledgements from the first native write, including a Done transition whose reason message fails and a parent removal whose immediate read-back fails. Later failures name those accepted effects; any item returned on failure is read afresh after the failure. A pre-repair record is never exposed as the current item after repair may have changed it. An ordinary downstream issue with no choice is not hydrated merely for consumer discovery.",
         "Beads serializes public reparent, dependency admission and dependency removal on the workspace graph. Contending removals check actual membership inside the lock. It checks ordinary completion dependencies and virtual choice waits. Fields supported by the native batch commit with blocking-edge removals and a combined parent move. A failed batch preserves other writers' titles and relationships. A subsequent field failure identifies the committed changes.",
         "Jira registers a proposed child on its destination before its final cycle check. A concurrent dependency check reads the destination directly, including across workspaces. Parent recovery files are scoped to the normalized Jira site and child key. Only the individual parent write can retire its in-flight reservation. A retry from the originating home can settle a stopped move of the child at any destination. Each accepted move retires superseded reservations so its former parent can be used independently. Every parent sent on a workflow transition has the same protection, including a value matching the original read. A durable phase precedes submission. An unacknowledged submitted parent write is preserved through detach and other moves until its exact Jira acknowledgement is visible. A pre-submit cancellation has a separate remote marker that wins over a late PUT. Each dependency writer publishes its own proposed edge on the waiting issue before its final cycle check and native POST. Other dotdiw writers see the reservation across homes. A check from the originating home can retire a stopped request only when its durable local phase proves no native POST began. Failures before submission release the proposal. Once submitted, an unacknowledged request retains its reservation even after the client process exits, since Jira may still be handling it. Settlement is recorded independently of deleting a reservation, so a late PUT cannot revive a cancelled proposal and failed cleanup can be retried after an acknowledged write. Known settled proposals delete their temporary properties and originating lease, including on retry after any cleanup failure. Only an unknown late publication retains its cancellation barrier until its outcome is visible. Jira also acknowledges duplicate links. If a native writer introduces a cycle, the refusal names the existing link ID and preserves it for explicit removal. Post-write native cycle diagnostics exclude uncommitted proposals. Search children are confirmed by key before participating in admission. Every visible incoming native blocking link contributes its ID to the revision before any proposal metadata is published. An addition saves that ID durably before completing. An empty read-back after acknowledgement fails and retires the pre-request basis, without claiming an identified addition. Concurrent duplicate POSTs contribute the same ID, preserving a newer valid choice. An external removal cannot restore the basis from before a successful addition. Existing-link retries check committed relationships. A legacy selection stays accepted only where its existing basis already authenticates the current native link identities. Matching endpoints alone cannot establish that an unseen link is the one checked. A work-basis upgrade receipt must preserve the native link identities the vote authenticated. Pending and conflicting legacy records retain their refusal semantics through a read projection; selecting another outcome still requires explicit reopening. Later prerequisite edits cannot release those refusal states. Writable migration records the withdrawal of an observed stale legacy decision even if every affected item is already open. Native repair is tied to that withdrawal. A later choice waits for any submitted repair transition until Jira confirms its outcome. An unfinished blocked branch does not trigger another reopening. A workflow or permission refusal on one item leaves reads usable and permits repair of the other items. Read-only users see factual statuses and the current choice without Edit Issues. Reopening a required step also opens its aggregate while preserving an otherwise valid selection. Refreshing native records after repair reprojects ancestor choice barriers. A confirmed later legacy outcome on a different basis supersedes older attempts on the former basis. Repair of a dependent run is fenced by that run's own decision. Failed registration of a repair ticket submits no transition and releases its local lease. The originating home can recognize and settle delayed registration of the same ticket. A proposed dependency is excluded from the evidence revision. While its native edge is absent and the request remains unresolved, recording an outcome against an affected input waits. A stopped preflight can be recovered on choice retry. Before submitting a native link write, the adapter makes that phase visible to other workers. While a submitted link is absent and unsettled, an affected choice exposes evidencePending and authorizes no work. Ready, close, repeated selection and publication read-back all honor the same evidence hold. Proposing a link cannot withdraw a verified selection. A failed detail read after acknowledgement retains recovery for retry; only a successful exact read establishes absence. Recovery preserves native link identities or records acknowledged absence before releasing the reservation. A duplicate request for the same visible native link preserves the decision checked against it. Lease recovery tolerates concurrent cleanup. Recovering a previous-format lease retains its Jira site, issue and native identities across retries, including after deletion of its original intent. Retrying applies the same rule and repairs stale choice work. A field edit publishes its revision with that edit once. Its subsequent repair does not publish another revision or reopen a valid selection made against the accepted fields. A failed update never restores a stale title.",
         "For a formula with a choice, only currently selected conditional branches are completion obligations. Unselected branches remain uncompleted and are excluded from aggregate root/call completion; ordinary authored needs still require their referenced steps to finish. An unresolved, stale, pending or conflicting choice enables no conditional branch and holds its owner open.",
@@ -5598,13 +5600,13 @@
           "failurePropagation": "propagate"
         },
         {
-          "operationId": "operation.write-item-comment",
-          "callPurpose": "Post or recover a comment on the addressed task.",
+          "operationId": "operation.write-item-message",
+          "callPurpose": "Post or recover a message on the addressed task.",
           "required": true,
           "failurePropagation": "propagate"
         },
         {
-          "operationId": "operation.read-item-comments",
+          "operationId": "operation.read-item-messages",
           "callPurpose": "Read the verified discussion thread.",
           "required": true,
           "failurePropagation": "propagate"
@@ -6636,6 +6638,7 @@
       "postconditions": [
         "For a choice on a calling step, RecordChoice checks the basis and publishes the decision in the same verified containing run as ReadRun, including after the root is renamed. Jira binds pending, staged, confirmed and admitted vote writes to the verified choice owner's native ID. A reused key cannot receive the vote. Read-back verifies the same owner before reporting success.",
         "The choice options are nonempty unique strings, its chooser is human, ai or map, and its needs name steps of its own formula. A prerequisite cannot depend on the choice it gates.",
+        "The project's pull request choice requires a target release tag. The built-in PR check verifies the tag in CUE, its availability on origin, the three version files, and the selected validation profile before recording a choice. A previously poured PR formula without the required check needs a fresh pour.",
         "Every prerequisite must be closed. The supplied basis must match the current prerequisite revision; a stale basis, unknown outcome or unknown choice writes nothing. Jira confirms the evidence used together before writing a pending vote or acknowledging a repeat selection. Every prerequisite run, including an ordinary flat run and a migrated root represented as a task, includes required calls added after pouring. An item can own a run while belonging to another run. Its own ID identifies the calls in its owned run. A calling step also requires the appropriate members of its call in its containing run. An open active member of a prerequisite run, ordinary step or call, prevents downstream selection and closure. A completed ordinary member still requires its own dependencies and their approvals. The choice basis covers the identities and revisions of active required members, including ordinary members that are already closed. An inspection added and completed between reads changes the basis before the first vote and after a selection. Completing the inspection allows a fresh choice. Any prior approval that lacks verifiable evidence of the required work needs a fresh check. This includes an audit owned by an unconditional step in the prerequisite run. Where a legacy root names a member without a stored role, an exact issue naming a different run or no run leaves membership unverified and holds dependent decisions.",
         "An outcome never completes its enabled steps. Unselected steps stay uncompleted and do not prevent a completed selected path from completing the run on an adapter advertising choices. Ordinary dependencies are still required. Existing Beads choice owners remain readable and accept checked outcomes and explicit reopening. A native Beads parent can remain open after the selected step finishes.",
         "Reopening preparation invalidates its previous choice. Reopening the choice or selecting against a revised prerequisite basis reopens the conditional work and downstream dependants in the same run, before the new outcome is published.",
@@ -6643,7 +6646,7 @@
         "A Jira choice basis binds the site and native issue identity of its owner. Selection and read-back address that same native owner even if its key is reassigned.",
         "Concurrent incompatible records for one basis leave the choice conflicted and enable no branch. When another writer advances publication on that basis, reconcile the original staged vote against its native owner and current evidence. Matching callers report the recorded outcome and opposing callers report the conflict. Retry of the same outcome is idempotent.",
         "A partial pour or partial reopening publishes no new outcome. Confirmed writes remain identifiable and the choice stays open.",
-        "The map format, map execution, AI judgment, human identity verification and execution of verify-using are outside dotdiw. The chooser field declares who supplies the outcome.",
+        "The chooser field declares who supplies the outcome. Manual verification remains the chooser's work. Dotdiw runs the built-in PR release check on PR choice submission.",
         "Prerequisite and verification-input write revisions are bound before the first outcome. Equal timestamps or returning to earlier values do not restore a previously read basis. The checked Beads writer verifies both endpoints, enforces a single parent on attachment and commits parent-child dependency edits, including update with a parent change, with affected choice revisions. It records the requested actor and may adopt an unstamped endpoint with a conditional native revision write. Help, read-only commands, rejected edits and unchanged dependency edits preserve approval revisions. A sign-off creation commits its approval revision with the child allocation. An issue with conflicting native parents holds each affected prerequisite and leaves independent work available. Quick capture checks whether choice repair is available before revising the prerequisite or allocating the child. Native updates that leave effective values unchanged preserve a current decision and can retry outstanding repair.",
         "A choice basis retains the revision of its authorizing relationships after the last pick requirement is removed. Pick-capable adapters also bind the current bases of required picks. Removing or replacing a required link, or passing a pick on revised evidence, requires a fresh choice basis. Adding an existing link leaves the basis unchanged. The adapter's declared capability governs the same proof on read and write under any registered name.",
         "Read and write withhold an inner choice until its enclosing branch is authorized. The inner choice basis covers that authorization, so a token read while the enclosing branch is held cannot authorize a later vote.",
@@ -6862,9 +6865,9 @@
       ]
     },
     {
-      "operationId": "operation.add-comment",
-      "name": "AddComment",
-      "summary": "Post a comment on the addressed task: Post a comment on the addressed task.",
+      "operationId": "operation.add-message",
+      "name": "AddMessage",
+      "summary": "Post a message on the addressed task: Post a message on the addressed task.",
       "kind": "command",
       "status": "active",
       "visibility": "external-facing",
@@ -6877,7 +6880,7 @@
           "journey.run-a-tracker-command"
         ],
         "stepIds": [
-          "step.add-comment"
+          "step.add-message"
         ],
         "invariantIds": [
           "invariant.one-door",
@@ -6885,7 +6888,7 @@
         ],
         "objectIds": [
           "object.work",
-          "object.task-comment"
+          "object.task-message"
         ],
         "interactionIds": [
           "interaction.answer-through-adapter"
@@ -6900,8 +6903,8 @@
         "networkSeparationAllowed": true,
         "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
       },
-      "requestType": "type.add-comment-request",
-      "responseType": "type.add-comment-response",
+      "requestType": "type.add-message-request",
+      "responseType": "type.add-message-response",
       "failureTypes": [
         "type.artifact-not-found-error",
         "type.open-question-blocked-error"
@@ -6916,11 +6919,11 @@
       ],
       "postconditions": [
         "Discussion can be posted to an open or closed task subject to tracker permissions.",
-        "Only a confirmed post returns completion. An uncertain outcome returns the submission ID for recovery. - Discussion does not change task status, claims, picks, choices or closure reasons. - Jira may advance its activity timestamp when a comment is added. Preserve the work revision only while the comment receipt and current native work history agree."
+        "Only a confirmed post returns completion. An uncertain outcome returns the submission ID for recovery. - Discussion does not change task status, claims, picks, choices or closure reasons. - Jira may advance its activity timestamp when a message is added. Preserve the work revision only while the message receipt and current native work history agree."
       ],
       "calls": [
         {
-          "operationId": "operation.write-item-comment",
+          "operationId": "operation.write-item-message",
           "callPurpose": "Ask the selected adapter for the typed discussion operation.",
           "required": true,
           "failurePropagation": "propagate"
@@ -6929,12 +6932,12 @@
       "derivedFrom": [
         {
           "sourceKind": "gwt-step",
-          "sourceRef": "step.add-comment",
+          "sourceRef": "step.add-message",
           "reason": "Derived from a product-visible GWT step."
         },
         {
           "sourceKind": "manual-decision",
-          "sourceRef": "step.add-comment",
+          "sourceRef": "step.add-message",
           "reason": "Explicit operation contract declared in the governed source model."
         }
       ],
@@ -6960,9 +6963,9 @@
       ]
     },
     {
-      "operationId": "operation.get-comment",
-      "name": "GetComment",
-      "summary": "Read one visible comment on the addressed task: Read one visible comment on the addressed task.",
+      "operationId": "operation.get-message",
+      "name": "GetMessage",
+      "summary": "Read one visible message on the addressed task: Read one visible message on the addressed task.",
       "kind": "query",
       "status": "active",
       "visibility": "external-facing",
@@ -6975,7 +6978,7 @@
           "journey.run-a-tracker-command"
         ],
         "stepIds": [
-          "step.get-comment"
+          "step.get-message"
         ],
         "invariantIds": [
           "invariant.one-door",
@@ -6983,7 +6986,7 @@
         ],
         "objectIds": [
           "object.work",
-          "object.task-comment"
+          "object.task-message"
         ],
         "interactionIds": [
           "interaction.answer-through-adapter"
@@ -6998,8 +7001,8 @@
         "networkSeparationAllowed": true,
         "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
       },
-      "requestType": "type.get-comment-request",
-      "responseType": "type.get-comment-response",
+      "requestType": "type.get-message-request",
+      "responseType": "type.get-message-response",
       "failureTypes": [
         "type.artifact-not-found-error",
         "type.open-question-blocked-error"
@@ -7013,12 +7016,12 @@
         "An addressed tracker task."
       ],
       "postconditions": [
-        "The ID refers to the same comment across reads and task renames. A different allocation at the former task key cannot expose the original discussion.",
-        "Return only comments visible to this reader under the native tracker permissions."
+        "The ID refers to the same message across reads and task renames. A different allocation at the former task key cannot expose the original discussion.",
+        "Return only messages visible to this reader under the native tracker permissions."
       ],
       "calls": [
         {
-          "operationId": "operation.read-item-comments",
+          "operationId": "operation.read-item-messages",
           "callPurpose": "Ask the selected adapter for the typed discussion operation.",
           "required": true,
           "failurePropagation": "propagate"
@@ -7027,12 +7030,12 @@
       "derivedFrom": [
         {
           "sourceKind": "gwt-step",
-          "sourceRef": "step.get-comment",
+          "sourceRef": "step.get-message",
           "reason": "Derived from a product-visible GWT step."
         },
         {
           "sourceKind": "manual-decision",
-          "sourceRef": "step.get-comment",
+          "sourceRef": "step.get-message",
           "reason": "Explicit operation contract declared in the governed source model."
         }
       ],
@@ -7058,9 +7061,9 @@
       ]
     },
     {
-      "operationId": "operation.list-comments",
-      "name": "ListComments",
-      "summary": "Page through visible comments on the addressed task: Page through visible comments on the addressed task.",
+      "operationId": "operation.list-messages",
+      "name": "ListMessages",
+      "summary": "Page through visible messages on the addressed task: Page through visible messages on the addressed task.",
       "kind": "query",
       "status": "active",
       "visibility": "external-facing",
@@ -7073,7 +7076,7 @@
           "journey.run-a-tracker-command"
         ],
         "stepIds": [
-          "step.list-comments"
+          "step.list-messages"
         ],
         "invariantIds": [
           "invariant.one-door",
@@ -7081,7 +7084,7 @@
         ],
         "objectIds": [
           "object.work",
-          "object.task-comment"
+          "object.task-message"
         ],
         "interactionIds": [
           "interaction.answer-through-adapter"
@@ -7096,8 +7099,8 @@
         "networkSeparationAllowed": true,
         "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
       },
-      "requestType": "type.list-comments-request",
-      "responseType": "type.list-comments-response",
+      "requestType": "type.list-messages-request",
+      "responseType": "type.list-messages-response",
       "failureTypes": [
         "type.artifact-not-found-error",
         "type.open-question-blocked-error"
@@ -7111,12 +7114,12 @@
         "An addressed tracker task."
       ],
       "postconditions": [
-        "Return visible comments ordered by creation time, then by opaque comment ID. The cursor is bound to the addressed task.",
+        "Return visible messages ordered by creation time, then by opaque message ID. The cursor is bound to the addressed task.",
         "An unavailable or incomplete native read cannot be reported as an empty successful thread."
       ],
       "calls": [
         {
-          "operationId": "operation.read-item-comments",
+          "operationId": "operation.read-item-messages",
           "callPurpose": "Ask the selected adapter for the typed discussion operation.",
           "required": true,
           "failurePropagation": "propagate"
@@ -7125,12 +7128,12 @@
       "derivedFrom": [
         {
           "sourceKind": "gwt-step",
-          "sourceRef": "step.list-comments",
+          "sourceRef": "step.list-messages",
           "reason": "Derived from a product-visible GWT step."
         },
         {
           "sourceKind": "manual-decision",
-          "sourceRef": "step.list-comments",
+          "sourceRef": "step.list-messages",
           "reason": "Explicit operation contract declared in the governed source model."
         }
       ],
@@ -7156,9 +7159,236 @@
       ]
     },
     {
-      "operationId": "operation.write-item-comment",
-      "name": "WriteItemComment",
-      "summary": "Write or reconcile a comment against the exact task allocation: Write or reconcile a comment against the exact task allocation.",
+      "operationId": "operation.read-new-messages",
+      "name": "ReadNewMessages",
+      "summary": "Read a page of new messages: Return the next page of messages not marked read by the current reader.",
+      "kind": "query",
+      "status": "active",
+      "visibility": "external-facing",
+      "criticality": "high",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.read-new-messages"
+        ],
+        "invariantIds": [
+          "invariant.one-door",
+          "invariant.one-tracker-door"
+        ],
+        "objectIds": [
+          "object.work",
+          "object.task-message",
+          "object.message-read-marker"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "mixed",
+        "networkSeparationAllowed": true,
+        "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
+      },
+      "requestType": "type.read-new-messages-request",
+      "responseType": "type.read-new-messages-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "stateTransitions": [],
+      "idempotency": {
+        "idempotencyClass": "query-only",
+        "explanation": "Browsing the feed leaves read state unchanged."
+      },
+      "preconditions": [
+        "A workspace, its selected tracker, and the current reader."
+      ],
+      "postconditions": [
+        "With no task, search visible tasks in the selected workspace, including closed tasks. With a task, search its discussion; the tree option includes its visible native descendants. Needs and formula membership are separate from the native task tree.",
+        "Match the sender by native account ID or exact display name before applying the page limit.",
+        "Order by creation time and stable discussion and message IDs. Bind a cursor to the reader and the requested scope. A cursor never marks any message read.",
+        "A new message is a visible discussion entry absent from the current reader's read markers in that task's discussion. Read markers themselves are excluded from the unread view.",
+        "A missing or failed required discussion read returns a failure. Peeking does not mark messages read."
+      ],
+      "calls": [
+        {
+          "operationId": "operation.describe-tracker",
+          "callPurpose": "Identify the reader and its selected store.",
+          "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.show-item",
+          "callPurpose": "Resolve the scope root and discover exact native descendants.",
+          "required": false,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.list-items",
+          "callPurpose": "Discover visible workspace tasks.",
+          "required": false,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.read-item-messages",
+          "callPurpose": "Read the visible messages and stable discussion identity.",
+          "required": true,
+          "failurePropagation": "propagate"
+        }
+      ],
+      "derivedFrom": [
+        {
+          "sourceKind": "gwt-step",
+          "sourceRef": "step.read-new-messages",
+          "reason": "Derived from a product-visible GWT step."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "step.read-new-messages",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::rev-parse --show-toplevel",
+          "callPurpose": "Identify the checkout when the request supplies none.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.workspace",
+          "callPurpose": "Resolve the checkout's selected tracker workspace.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.tracker",
+          "callPurpose": "Resolve the checkout's selected tracker.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config user.name",
+          "callPurpose": "Identify a local reader when the tracker supplies no native actor.",
+          "failurePropagation": "propagate"
+        }
+      ]
+    },
+    {
+      "operationId": "operation.mark-messages-read",
+      "name": "MarkMessagesRead",
+      "summary": "Read a page and mark its messages read: Return the selected messages and record each task's read marker in its native discussion.",
+      "kind": "command",
+      "status": "active",
+      "visibility": "external-facing",
+      "criticality": "high",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.mark-messages-read"
+        ],
+        "invariantIds": [
+          "invariant.one-door",
+          "invariant.one-tracker-door"
+        ],
+        "objectIds": [
+          "object.work",
+          "object.task-message",
+          "object.message-read-marker"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "mixed",
+        "networkSeparationAllowed": true,
+        "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
+      },
+      "requestType": "type.mark-messages-read-request",
+      "responseType": "type.mark-messages-read-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "stateTransitions": [],
+      "idempotency": {
+        "idempotencyClass": "naturally-idempotent",
+        "explanation": "Given the same source artifacts, the product-visible result is deterministic."
+      },
+      "preconditions": [
+        "A selected tracker, a reader and an optional message scope."
+      ],
+      "postconditions": [
+        "Use the same workspace, task, tree and author filters as the read-only feed.",
+        "For each task on the page, append a read comment anchored to its latest displayed message. The tracker supplies the marker's author. Store the exact message IDs from the displayed page.",
+        "A marker changes no task status and acknowledges messages only for its author. Earlier filtered messages, later arrivals and messages outside the page remain unread.",
+        "Verify the anchor belongs to the addressed discussion before appending. A changed reader or a replacement task cannot receive the mark. Reconcile an uncertain acknowledgement against the native discussion. If only some tasks were marked, report the confirmed count and the failure."
+      ],
+      "calls": [
+        {
+          "operationId": "operation.read-new-messages",
+          "callPurpose": "Select the exact unread page to show and acknowledge.",
+          "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.write-item-message",
+          "callPurpose": "Append each task's read comment after verifying its native anchor.",
+          "required": false,
+          "failurePropagation": "propagate"
+        }
+      ],
+      "derivedFrom": [
+        {
+          "sourceKind": "gwt-step",
+          "sourceRef": "step.mark-messages-read",
+          "reason": "Derived from a product-visible GWT step."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "step.mark-messages-read",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::rev-parse --show-toplevel",
+          "callPurpose": "Resolve the checkout when the request supplies none.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.tracker",
+          "callPurpose": "Resolve the checkout's selected tracker.",
+          "failurePropagation": "propagate"
+        }
+      ]
+    },
+    {
+      "operationId": "operation.write-item-message",
+      "name": "WriteItemMessage",
+      "summary": "Write or reconcile a message against the exact task allocation: Write or reconcile a message against the exact task allocation.",
       "kind": "command",
       "status": "active",
       "visibility": "internal-only",
@@ -7171,7 +7401,7 @@
           "journey.answer-through-the-tracker"
         ],
         "stepIds": [
-          "step.write-item-comment"
+          "step.write-item-message"
         ],
         "invariantIds": [
           "invariant.one-door",
@@ -7179,7 +7409,7 @@
         ],
         "objectIds": [
           "object.work",
-          "object.task-comment"
+          "object.task-message"
         ],
         "interactionIds": [
           "interaction.answer-through-adapter"
@@ -7194,8 +7424,8 @@
         "networkSeparationAllowed": true,
         "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
       },
-      "requestType": "type.write-item-comment-request",
-      "responseType": "type.write-item-comment-response",
+      "requestType": "type.write-item-message-request",
+      "responseType": "type.write-item-message-response",
       "failureTypes": [
         "type.artifact-not-found-error",
         "type.open-question-blocked-error"
@@ -7209,21 +7439,21 @@
         "An addressed tracker task."
       ],
       "postconditions": [
-        "The adapter addresses the verified allocation at the write. The author comes from the native account or configured tracker actor, never from the comment request.",
-        "The same submission and body return the same comment; a changed body for the same submission is refused.",
+        "The adapter addresses the verified allocation at the write. The author comes from the native account or configured tracker actor, never from the message request.",
+        "The same submission and body return the same message; a changed body for the same submission is refused.",
         "If native acknowledgement is uncertain, reconcile using an exact submission receipt. A missing read-back cannot justify dispatching the same submission again.",
-        "Jira serializes attempts from one Dotdiw workspace and marks the native comment with the submission. Jira provides no atomic duplicate check for independent first submissions from different write journals."
+        "Jira serializes attempts from one Dotdiw workspace and marks the native message with the submission. Jira provides no atomic duplicate check for independent first submissions from different write journals."
       ],
       "calls": [],
       "derivedFrom": [
         {
           "sourceKind": "gwt-step",
-          "sourceRef": "step.write-item-comment",
+          "sourceRef": "step.write-item-message",
           "reason": "Derived from a product-visible GWT step."
         },
         {
           "sourceKind": "manual-decision",
-          "sourceRef": "step.write-item-comment",
+          "sourceRef": "step.write-item-message",
           "reason": "Explicit operation contract declared in the governed source model."
         }
       ],
@@ -7243,13 +7473,13 @@
         {
           "dependencyId": "dependency.beads",
           "operationRef": "product.beads::show",
-          "callPurpose": "Verify the native task when reconciling an uncertain comment.",
+          "callPurpose": "Verify the native task when reconciling an uncertain message.",
           "failurePropagation": "propagate"
         },
         {
           "dependencyId": "dependency.beads",
           "operationRef": "product.beads::comments",
-          "callPurpose": "Look up the reserved native comment ID after a lost reply.",
+          "callPurpose": "Look up the reserved native message ID after a lost reply.",
           "failurePropagation": "propagate"
         },
         {
@@ -7267,8 +7497,8 @@
       ]
     },
     {
-      "operationId": "operation.read-item-comments",
-      "name": "ReadItemComments",
+      "operationId": "operation.read-item-messages",
+      "name": "ReadItemMessages",
       "summary": "Read the visible discussion from the exact task allocation: Read the visible discussion from the exact task allocation.",
       "kind": "query",
       "status": "active",
@@ -7282,7 +7512,7 @@
           "journey.answer-through-the-tracker"
         ],
         "stepIds": [
-          "step.read-item-comments"
+          "step.read-item-messages"
         ],
         "invariantIds": [
           "invariant.one-door",
@@ -7290,7 +7520,7 @@
         ],
         "objectIds": [
           "object.work",
-          "object.task-comment"
+          "object.task-message"
         ],
         "interactionIds": [
           "interaction.answer-through-adapter"
@@ -7305,8 +7535,8 @@
         "networkSeparationAllowed": true,
         "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
       },
-      "requestType": "type.read-item-comments-request",
-      "responseType": "type.read-item-comments-response",
+      "requestType": "type.read-item-messages-request",
+      "responseType": "type.read-item-messages-response",
       "failureTypes": [
         "type.artifact-not-found-error",
         "type.open-question-blocked-error"
@@ -7320,19 +7550,19 @@
         "An addressed tracker task."
       ],
       "postconditions": [
-        "Read native discussion by the exact task allocation. Include native author and stable comment ID.",
-        "Keep Jira lifecycle comments distinct from discussion. A discussion body beginning with closed: cannot supply the task's close reason."
+        "Read native discussion by the exact task allocation. Include native author and stable message ID.",
+        "Keep Jira lifecycle entries distinct from messages. A discussion body beginning with closed: cannot supply the task's close reason."
       ],
       "calls": [],
       "derivedFrom": [
         {
           "sourceKind": "gwt-step",
-          "sourceRef": "step.read-item-comments",
+          "sourceRef": "step.read-item-messages",
           "reason": "Derived from a product-visible GWT step."
         },
         {
           "sourceKind": "manual-decision",
-          "sourceRef": "step.read-item-comments",
+          "sourceRef": "step.read-item-messages",
           "reason": "Explicit operation contract declared in the governed source model."
         }
       ],
@@ -7352,7 +7582,7 @@
         {
           "dependencyId": "dependency.beads",
           "operationRef": "product.beads::comments",
-          "callPurpose": "Read the visible native comments.",
+          "callPurpose": "Read native discussion entries.",
           "failurePropagation": "propagate"
         }
       ]
@@ -16246,10 +16476,10 @@
       ]
     },
     {
-      "typeId": "type.add-comment-request",
-      "name": "AddCommentRequest",
+      "typeId": "type.add-message-request",
+      "name": "AddMessageRequest",
       "kind": "record",
-      "description": "Request for AddComment.",
+      "description": "Request for AddMessage.",
       "fields": [
         {
           "name": "correlationId",
@@ -16286,15 +16516,15 @@
           ]
         },
         {
-          "name": "taskCommentRef",
+          "name": "taskMessageRef",
           "valueType": {
             "kind": "reference",
-            "targetRef": "object.task-comment"
+            "targetRef": "object.task-message"
           },
           "required": false,
-          "summary": "Reference to object.task-comment.",
+          "summary": "Reference to object.task-message.",
           "semanticSourceRefs": [
-            "object.task-comment"
+            "object.task-message"
           ]
         },
         {
@@ -16350,10 +16580,10 @@
       ]
     },
     {
-      "typeId": "type.add-comment-response",
-      "name": "AddCommentResponse",
+      "typeId": "type.add-message-response",
+      "name": "AddMessageResponse",
       "kind": "record",
-      "description": "Response for AddComment.",
+      "description": "Response for AddMessage.",
       "fields": [
         {
           "name": "status",
@@ -16415,8 +16645,8 @@
               "not-installed",
               "no-workspace",
               "item-not-found",
-              "comment-not-found",
-              "invalid-comment",
+              "message-not-found",
+              "invalid-message",
               "invalid-cursor",
               "permission-denied",
               "submission-conflict",
@@ -16435,10 +16665,10 @@
           "required": false
         },
         {
-          "name": "comment",
+          "name": "message",
           "valueType": {
             "kind": "type-ref",
-            "typeId": "type.task-comment"
+            "typeId": "type.task-message"
           },
           "required": false
         },
@@ -16453,10 +16683,10 @@
       ]
     },
     {
-      "typeId": "type.get-comment-request",
-      "name": "GetCommentRequest",
+      "typeId": "type.get-message-request",
+      "name": "GetMessageRequest",
       "kind": "record",
-      "description": "Request for GetComment.",
+      "description": "Request for GetMessage.",
       "fields": [
         {
           "name": "correlationId",
@@ -16493,15 +16723,15 @@
           ]
         },
         {
-          "name": "taskCommentRef",
+          "name": "taskMessageRef",
           "valueType": {
             "kind": "reference",
-            "targetRef": "object.task-comment"
+            "targetRef": "object.task-message"
           },
           "required": false,
-          "summary": "Reference to object.task-comment.",
+          "summary": "Reference to object.task-message.",
           "semanticSourceRefs": [
-            "object.task-comment"
+            "object.task-message"
           ]
         },
         {
@@ -16530,7 +16760,7 @@
           "summary": "Native task address or accepted shorthand."
         },
         {
-          "name": "commentId",
+          "name": "messageId",
           "valueType": {
             "kind": "scalar",
             "scalar": "string"
@@ -16548,10 +16778,10 @@
       ]
     },
     {
-      "typeId": "type.get-comment-response",
-      "name": "GetCommentResponse",
+      "typeId": "type.get-message-response",
+      "name": "GetMessageResponse",
       "kind": "record",
-      "description": "Response for GetComment.",
+      "description": "Response for GetMessage.",
       "fields": [
         {
           "name": "status",
@@ -16613,8 +16843,8 @@
               "not-installed",
               "no-workspace",
               "item-not-found",
-              "comment-not-found",
-              "invalid-comment",
+              "message-not-found",
+              "invalid-message",
               "invalid-cursor",
               "permission-denied",
               "submission-conflict",
@@ -16633,20 +16863,20 @@
           "required": false
         },
         {
-          "name": "comment",
+          "name": "message",
           "valueType": {
             "kind": "type-ref",
-            "typeId": "type.task-comment"
+            "typeId": "type.task-message"
           },
           "required": false
         }
       ]
     },
     {
-      "typeId": "type.list-comments-request",
-      "name": "ListCommentsRequest",
+      "typeId": "type.list-messages-request",
+      "name": "ListMessagesRequest",
       "kind": "record",
-      "description": "Request for ListComments.",
+      "description": "Request for ListMessages.",
       "fields": [
         {
           "name": "correlationId",
@@ -16683,15 +16913,15 @@
           ]
         },
         {
-          "name": "taskCommentRef",
+          "name": "taskMessageRef",
           "valueType": {
             "kind": "reference",
-            "targetRef": "object.task-comment"
+            "targetRef": "object.task-message"
           },
           "required": false,
-          "summary": "Reference to object.task-comment.",
+          "summary": "Reference to object.task-message.",
           "semanticSourceRefs": [
-            "object.task-comment"
+            "object.task-message"
           ]
         },
         {
@@ -16747,10 +16977,10 @@
       ]
     },
     {
-      "typeId": "type.list-comments-response",
-      "name": "ListCommentsResponse",
+      "typeId": "type.list-messages-response",
+      "name": "ListMessagesResponse",
       "kind": "record",
-      "description": "Response for ListComments.",
+      "description": "Response for ListMessages.",
       "fields": [
         {
           "name": "status",
@@ -16812,8 +17042,8 @@
               "not-installed",
               "no-workspace",
               "item-not-found",
-              "comment-not-found",
-              "invalid-comment",
+              "message-not-found",
+              "invalid-message",
               "invalid-cursor",
               "permission-denied",
               "submission-conflict",
@@ -16832,12 +17062,12 @@
           "required": false
         },
         {
-          "name": "comments",
+          "name": "messages",
           "valueType": {
             "kind": "list",
             "itemType": {
               "kind": "type-ref",
-              "typeId": "type.task-comment"
+              "typeId": "type.task-message"
             }
           },
           "required": false,
@@ -16854,10 +17084,10 @@
       ]
     },
     {
-      "typeId": "type.write-item-comment-request",
-      "name": "WriteItemCommentRequest",
+      "typeId": "type.read-new-messages-request",
+      "name": "ReadNewMessagesRequest",
       "kind": "record",
-      "description": "Request for WriteItemComment.",
+      "description": "Request for ReadNewMessages.",
       "fields": [
         {
           "name": "correlationId",
@@ -16894,15 +17124,517 @@
           ]
         },
         {
-          "name": "taskCommentRef",
+          "name": "taskMessageRef",
           "valueType": {
             "kind": "reference",
-            "targetRef": "object.task-comment"
+            "targetRef": "object.task-message"
           },
           "required": false,
-          "summary": "Reference to object.task-comment.",
+          "summary": "Reference to object.task-message.",
           "semanticSourceRefs": [
-            "object.task-comment"
+            "object.task-message"
+          ]
+        },
+        {
+          "name": "messageReadMarkerRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.message-read-marker"
+          },
+          "required": false,
+          "summary": "Reference to object.message-read-marker.",
+          "semanticSourceRefs": [
+            "object.message-read-marker"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Omit for all visible workspace tasks."
+        },
+        {
+          "name": "tree",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "Include native descendants of the addressed task."
+        },
+        {
+          "name": "author",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The sender's native account ID or exact display name."
+        },
+        {
+          "name": "cursor",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The next page cursor from the same reader and scope."
+        },
+        {
+          "name": "limit",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false,
+          "summary": "Page size from 1 to 100. Default 50."
+        },
+        {
+          "name": "json",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.read-new-messages-response",
+      "name": "ReadNewMessagesResponse",
+      "kind": "record",
+      "description": "Response for ReadNewMessages.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "unsupported",
+              "not-installed",
+              "no-workspace",
+              "item-not-found",
+              "no-reader",
+              "invalid-scope",
+              "invalid-cursor",
+              "outcome-unknown",
+              "permission-denied",
+              "changed-since-read"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "messages",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "type-ref",
+              "typeId": "type.task-message"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        },
+        {
+          "name": "reader",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The tracker account ID or configured author name used to evaluate read markers."
+        },
+        {
+          "name": "nextCursor",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Position after the last message on this page."
+        }
+      ]
+    },
+    {
+      "typeId": "type.mark-messages-read-request",
+      "name": "MarkMessagesReadRequest",
+      "kind": "record",
+      "description": "Request for MarkMessagesRead.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "taskMessageRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.task-message"
+          },
+          "required": false,
+          "summary": "Reference to object.task-message.",
+          "semanticSourceRefs": [
+            "object.task-message"
+          ]
+        },
+        {
+          "name": "messageReadMarkerRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.message-read-marker"
+          },
+          "required": false,
+          "summary": "Reference to object.message-read-marker.",
+          "semanticSourceRefs": [
+            "object.message-read-marker"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Omit for all visible workspace tasks."
+        },
+        {
+          "name": "tree",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "Include native descendants of the addressed task."
+        },
+        {
+          "name": "author",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The sender's native account ID or exact display name."
+        },
+        {
+          "name": "cursor",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The next page cursor from the same reader and scope."
+        },
+        {
+          "name": "limit",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false,
+          "summary": "Page size from 1 to 100. Default 50."
+        },
+        {
+          "name": "json",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.mark-messages-read-response",
+      "name": "MarkMessagesReadResponse",
+      "kind": "record",
+      "description": "Response for MarkMessagesRead.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "unsupported",
+              "not-installed",
+              "no-workspace",
+              "item-not-found",
+              "no-reader",
+              "invalid-scope",
+              "invalid-cursor",
+              "outcome-unknown",
+              "permission-denied",
+              "changed-since-read"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "markedCount",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false,
+          "summary": "The number of messages confirmed read by this command."
+        },
+        {
+          "name": "messages",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "type-ref",
+              "typeId": "type.task-message"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        },
+        {
+          "name": "nextCursor",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Position after the last message on this page."
+        }
+      ]
+    },
+    {
+      "typeId": "type.write-item-message-request",
+      "name": "WriteItemMessageRequest",
+      "kind": "record",
+      "description": "Request for WriteItemMessage.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "taskMessageRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.task-message"
+          },
+          "required": false,
+          "summary": "Reference to object.task-message.",
+          "semanticSourceRefs": [
+            "object.task-message"
           ]
         },
         {
@@ -16946,14 +17678,32 @@
           },
           "required": true,
           "summary": "Opaque retry identifier, reused for the same post."
+        },
+        {
+          "name": "afterMessageId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The stable message ID the tracker must verify in this discussion before appending a read comment."
+        },
+        {
+          "name": "readBy",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The reader expected to author the read comment."
         }
       ]
     },
     {
-      "typeId": "type.write-item-comment-response",
-      "name": "WriteItemCommentResponse",
+      "typeId": "type.write-item-message-response",
+      "name": "WriteItemMessageResponse",
       "kind": "record",
-      "description": "Response for WriteItemComment.",
+      "description": "Response for WriteItemMessage.",
       "fields": [
         {
           "name": "status",
@@ -17015,8 +17765,8 @@
               "not-installed",
               "no-workspace",
               "item-not-found",
-              "comment-not-found",
-              "invalid-comment",
+              "message-not-found",
+              "invalid-message",
               "invalid-cursor",
               "permission-denied",
               "submission-conflict",
@@ -17043,10 +17793,10 @@
           "required": false
         },
         {
-          "name": "comment",
+          "name": "message",
           "valueType": {
             "kind": "type-ref",
-            "typeId": "type.task-comment"
+            "typeId": "type.task-message"
           },
           "required": false
         },
@@ -17061,10 +17811,10 @@
       ]
     },
     {
-      "typeId": "type.read-item-comments-request",
-      "name": "ReadItemCommentsRequest",
+      "typeId": "type.read-item-messages-request",
+      "name": "ReadItemMessagesRequest",
       "kind": "record",
-      "description": "Request for ReadItemComments.",
+      "description": "Request for ReadItemMessages.",
       "fields": [
         {
           "name": "correlationId",
@@ -17101,15 +17851,15 @@
           ]
         },
         {
-          "name": "taskCommentRef",
+          "name": "taskMessageRef",
           "valueType": {
             "kind": "reference",
-            "targetRef": "object.task-comment"
+            "targetRef": "object.task-message"
           },
           "required": false,
-          "summary": "Reference to object.task-comment.",
+          "summary": "Reference to object.task-message.",
           "semanticSourceRefs": [
-            "object.task-comment"
+            "object.task-message"
           ]
         },
         {
@@ -17138,21 +17888,21 @@
           "summary": "Native task address or accepted shorthand."
         },
         {
-          "name": "commentId",
+          "name": "messageId",
           "valueType": {
             "kind": "scalar",
             "scalar": "string"
           },
           "required": false,
-          "summary": "If provided, return only the exact visible comment."
+          "summary": "If provided, return only the exact visible message."
         }
       ]
     },
     {
-      "typeId": "type.read-item-comments-response",
-      "name": "ReadItemCommentsResponse",
+      "typeId": "type.read-item-messages-response",
+      "name": "ReadItemMessagesResponse",
       "kind": "record",
-      "description": "Response for ReadItemComments.",
+      "description": "Response for ReadItemMessages.",
       "fields": [
         {
           "name": "status",
@@ -17214,8 +17964,8 @@
               "not-installed",
               "no-workspace",
               "item-not-found",
-              "comment-not-found",
-              "invalid-comment",
+              "message-not-found",
+              "invalid-message",
               "invalid-cursor",
               "permission-denied",
               "submission-conflict",
@@ -17242,12 +17992,12 @@
           "required": false
         },
         {
-          "name": "comments",
+          "name": "messages",
           "valueType": {
             "kind": "list",
             "itemType": {
               "kind": "type-ref",
-              "typeId": "type.task-comment"
+              "typeId": "type.task-message"
             }
           },
           "required": false,
@@ -17261,6 +18011,15 @@
           },
           "required": false,
           "summary": "The verified task allocation to which the cursor is bound."
+        },
+        {
+          "name": "allocationIdentity",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Native allocation identity of the discussion just read, when supplied by the tracker."
         }
       ]
     },
@@ -22211,7 +22970,7 @@
           "summary": "Exact migration reads return native parent and prerequisite IDs in the same identity space as allocationIdentity. Missing evidence for a retained relationship blocks the move."
         },
         {
-          "name": "comments",
+          "name": "messages",
           "valueType": {
             "kind": "scalar",
             "scalar": "boolean"
@@ -22257,19 +23016,19 @@
       ]
     },
     {
-      "typeId": "type.task-comment",
-      "name": "TaskComment",
+      "typeId": "type.task-message",
+      "name": "TaskMessage",
       "kind": "record",
       "description": "A visible discussion entry with a tracker-scoped stable identity.",
       "fields": [
         {
-          "name": "commentId",
+          "name": "messageId",
           "valueType": {
             "kind": "scalar",
             "scalar": "string"
           },
           "required": true,
-          "summary": "Opaque persistent identity of the comment."
+          "summary": "Opaque persistent identity of the message."
         },
         {
           "name": "itemId",
@@ -23031,13 +23790,13 @@
     },
     {
       "fromOperationId": "operation.check-tracker",
-      "toOperationId": "operation.write-item-comment",
+      "toOperationId": "operation.write-item-message",
       "callKind": "synchronous",
-      "reason": "Post or recover a comment on the addressed task."
+      "reason": "Post or recover a message on the addressed task."
     },
     {
       "fromOperationId": "operation.check-tracker",
-      "toOperationId": "operation.read-item-comments",
+      "toOperationId": "operation.read-item-messages",
       "callKind": "synchronous",
       "reason": "Read the verified discussion thread."
     },
@@ -23144,22 +23903,58 @@
       "reason": "The steps poured in the run, wherever each stands now, each with its step, claim and values."
     },
     {
-      "fromOperationId": "operation.add-comment",
-      "toOperationId": "operation.write-item-comment",
+      "fromOperationId": "operation.add-message",
+      "toOperationId": "operation.write-item-message",
       "callKind": "synchronous",
       "reason": "Ask the selected adapter for the typed discussion operation."
     },
     {
-      "fromOperationId": "operation.get-comment",
-      "toOperationId": "operation.read-item-comments",
+      "fromOperationId": "operation.get-message",
+      "toOperationId": "operation.read-item-messages",
       "callKind": "synchronous",
       "reason": "Ask the selected adapter for the typed discussion operation."
     },
     {
-      "fromOperationId": "operation.list-comments",
-      "toOperationId": "operation.read-item-comments",
+      "fromOperationId": "operation.list-messages",
+      "toOperationId": "operation.read-item-messages",
       "callKind": "synchronous",
       "reason": "Ask the selected adapter for the typed discussion operation."
+    },
+    {
+      "fromOperationId": "operation.read-new-messages",
+      "toOperationId": "operation.describe-tracker",
+      "callKind": "synchronous",
+      "reason": "Identify the reader and its selected store."
+    },
+    {
+      "fromOperationId": "operation.read-new-messages",
+      "toOperationId": "operation.show-item",
+      "callKind": "synchronous",
+      "reason": "Resolve the scope root and discover exact native descendants."
+    },
+    {
+      "fromOperationId": "operation.read-new-messages",
+      "toOperationId": "operation.list-items",
+      "callKind": "synchronous",
+      "reason": "Discover visible workspace tasks."
+    },
+    {
+      "fromOperationId": "operation.read-new-messages",
+      "toOperationId": "operation.read-item-messages",
+      "callKind": "synchronous",
+      "reason": "Read the visible messages and stable discussion identity."
+    },
+    {
+      "fromOperationId": "operation.mark-messages-read",
+      "toOperationId": "operation.read-new-messages",
+      "callKind": "synchronous",
+      "reason": "Select the exact unread page to show and acknowledge."
+    },
+    {
+      "fromOperationId": "operation.mark-messages-read",
+      "toOperationId": "operation.write-item-message",
+      "callKind": "synchronous",
+      "reason": "Append each task's read comment after verifying its native anchor."
     },
     {
       "fromOperationId": "operation.start-named-work",
@@ -23397,13 +24192,13 @@
     },
     {
       "fromOperationId": "operation.answer-through-the-tracker",
-      "toOperationId": "operation.write-item-comment",
+      "toOperationId": "operation.write-item-message",
       "callKind": "synchronous",
-      "reason": "Post or recover a comment on the addressed task."
+      "reason": "Post or recover a message on the addressed task."
     },
     {
       "fromOperationId": "operation.answer-through-the-tracker",
-      "toOperationId": "operation.read-item-comments",
+      "toOperationId": "operation.read-item-messages",
       "callKind": "synchronous",
       "reason": "Read the verified discussion thread."
     },
@@ -24590,14 +25385,14 @@
       }
     },
     {
-      "bindingId": "binding.cli-add-comment",
+      "bindingId": "binding.cli-add-message",
       "interfaceKind": "cli",
       "interfaceName": "dotdiw",
-      "operationId": "operation.add-comment",
+      "operationId": "operation.add-message",
       "affordance": {
-        "label": "dotdiw comment",
-        "shape": "Post a comment on the addressed task.",
-        "command": "dotdiw comment <id> <body> [--submission-id <id>] [--json]",
+        "label": "dotdiw message",
+        "shape": "Post a message on the addressed task.",
+        "command": "dotdiw message <id> <body> [--submission-id <id>] [--json]",
         "inputMapping": [
           {
             "from": "<id>",
@@ -24626,28 +25421,28 @@
           "journey.run-a-tracker-command"
         ],
         "stepIds": [
-          "step.add-comment"
+          "step.add-message"
         ],
         "explanation": "The command line projects the typed discussion operation."
       }
     },
     {
-      "bindingId": "binding.cli-get-comment",
+      "bindingId": "binding.cli-get-message",
       "interfaceKind": "cli",
       "interfaceName": "dotdiw",
-      "operationId": "operation.get-comment",
+      "operationId": "operation.get-message",
       "affordance": {
-        "label": "dotdiw comments",
-        "shape": "Read one visible comment on the addressed task.",
-        "command": "dotdiw comments <id> --comment <commentId> [--json]",
+        "label": "dotdiw messages",
+        "shape": "Read one visible message on the addressed task.",
+        "command": "dotdiw messages <id> --message <messageId> [--json]",
         "inputMapping": [
           {
             "from": "<id>",
             "to": "id"
           },
           {
-            "from": "--comment",
-            "to": "commentId"
+            "from": "--message",
+            "to": "messageId"
           },
           {
             "from": "--json",
@@ -24664,20 +25459,20 @@
           "journey.run-a-tracker-command"
         ],
         "stepIds": [
-          "step.get-comment"
+          "step.get-message"
         ],
         "explanation": "The command line projects the typed discussion operation."
       }
     },
     {
-      "bindingId": "binding.cli-list-comments",
+      "bindingId": "binding.cli-list-messages",
       "interfaceKind": "cli",
       "interfaceName": "dotdiw",
-      "operationId": "operation.list-comments",
+      "operationId": "operation.list-messages",
       "affordance": {
-        "label": "dotdiw comments",
-        "shape": "Page through visible comments on the addressed task.",
-        "command": "dotdiw comments <id> [--cursor <cursor>] [--limit <n>] [--json]",
+        "label": "dotdiw messages",
+        "shape": "Page through visible messages on the addressed task.",
+        "command": "dotdiw messages <id> --all [--cursor <cursor>] [--limit <n>] [--json]",
         "inputMapping": [
           {
             "from": "<id>",
@@ -24706,9 +25501,109 @@
           "journey.run-a-tracker-command"
         ],
         "stepIds": [
-          "step.list-comments"
+          "step.list-messages"
         ],
         "explanation": "The command line projects the typed discussion operation."
+      }
+    },
+    {
+      "bindingId": "binding.cli-read-new-messages",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.read-new-messages",
+      "affordance": {
+        "label": "dotdiw messages",
+        "shape": "Read new messages without changing read state.",
+        "command": "dotdiw messages [<id>] [--tree] [--from <sender>] [--cursor <cursor>] [--limit <n>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "--tree",
+            "to": "tree"
+          },
+          {
+            "from": "--from",
+            "to": "author"
+          },
+          {
+            "from": "--cursor",
+            "to": "cursor"
+          },
+          {
+            "from": "--limit",
+            "to": "limit"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.read-new-messages"
+        ],
+        "explanation": "The command line projects the typed message operation."
+      }
+    },
+    {
+      "bindingId": "binding.cli-mark-messages-read",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.mark-messages-read",
+      "affordance": {
+        "label": "dotdiw messages read",
+        "shape": "Show unread messages and mark the displayed page as read.",
+        "command": "dotdiw messages read [<id>] [--tree] [--from <sender>] [--cursor <cursor>] [--limit <n>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "--tree",
+            "to": "tree"
+          },
+          {
+            "from": "--from",
+            "to": "author"
+          },
+          {
+            "from": "--cursor",
+            "to": "cursor"
+          },
+          {
+            "from": "--limit",
+            "to": "limit"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.mark-messages-read"
+        ],
+        "explanation": "The command line projects the typed message operation."
       }
     }
   ],
@@ -24819,8 +25714,8 @@
         "operation.record-values",
         "operation.record-choice",
         "operation.record-pick",
-        "operation.write-item-comment",
-        "operation.read-item-comments"
+        "operation.write-item-message",
+        "operation.read-item-messages"
       ],
       "notes": "The body is dotdiw::AnswerThroughTheTracker, reached only through the door, invoke, by this operation's id; promise_bindings.py asks the door for it under this name, which is how the conformance harness calls it. test_promise.py holds the body to the calls declared here and to the door."
     },
@@ -25368,8 +26263,8 @@
         "operation.record-values",
         "operation.record-choice",
         "operation.record-pick",
-        "operation.write-item-comment",
-        "operation.read-item-comments"
+        "operation.write-item-message",
+        "operation.read-item-messages"
       ],
       "notes": "The body is dotdiw::CheckTracker, reached only through the door, invoke, by this operation's id; promise_bindings.py asks the door for it under this name, which is how the conformance harness calls it. test_promise.py holds the body to the calls declared here and to the door."
     },
@@ -25525,70 +26420,94 @@
       "notes": "The callable dotdiw::TRACKERS[local][operations][operation.record-pick] records and settles the report in one SQLite transaction."
     },
     {
-      "bindingId": "impl.add-comment",
-      "operationId": "operation.add-comment",
-      "implementationUnit": "promise_bindings::AddComment",
+      "bindingId": "impl.add-message",
+      "operationId": "operation.add-message",
+      "implementationUnit": "promise_bindings::AddMessage",
       "implementationMode": "inline-body",
       "privateHelpersUsed": false,
       "calledOperationIds": [
-        "operation.write-item-comment"
+        "operation.write-item-message"
       ]
     },
     {
-      "bindingId": "impl.get-comment",
-      "operationId": "operation.get-comment",
-      "implementationUnit": "promise_bindings::GetComment",
+      "bindingId": "impl.get-message",
+      "operationId": "operation.get-message",
+      "implementationUnit": "promise_bindings::GetMessage",
       "implementationMode": "inline-body",
       "privateHelpersUsed": false,
       "calledOperationIds": [
-        "operation.read-item-comments"
+        "operation.read-item-messages"
       ]
     },
     {
-      "bindingId": "impl.list-comments",
-      "operationId": "operation.list-comments",
-      "implementationUnit": "promise_bindings::ListComments",
+      "bindingId": "impl.list-messages",
+      "operationId": "operation.list-messages",
+      "implementationUnit": "promise_bindings::ListMessages",
       "implementationMode": "inline-body",
       "privateHelpersUsed": false,
       "calledOperationIds": [
-        "operation.read-item-comments"
+        "operation.read-item-messages"
       ]
     },
     {
-      "bindingId": "impl.beads-write-item-comment",
-      "operationId": "operation.write-item-comment",
-      "implementationUnit": "promise_bindings::BeadsWriteItemComment",
+      "bindingId": "impl.beads-write-item-message",
+      "operationId": "operation.write-item-message",
+      "implementationUnit": "promise_bindings::BeadsWriteItemMessage",
       "implementationMode": "external-product-call-only",
       "privateHelpersUsed": false,
       "calledOperationIds": [],
-      "notes": "The tracker answers through dotdiw::TRACKERS[beads][operations][operation.write-item-comment]."
+      "notes": "The tracker answers through dotdiw::TRACKERS[beads][operations][operation.write-item-message]."
     },
     {
-      "bindingId": "impl.local-write-item-comment",
-      "operationId": "operation.write-item-comment",
-      "implementationUnit": "promise_bindings::LocalWriteItemComment",
+      "bindingId": "impl.local-write-item-message",
+      "operationId": "operation.write-item-message",
+      "implementationUnit": "promise_bindings::LocalWriteItemMessage",
       "implementationMode": "inline-body",
       "privateHelpersUsed": false,
       "calledOperationIds": [],
-      "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.write-item-comment]."
+      "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.write-item-message]."
     },
     {
-      "bindingId": "impl.beads-read-item-comments",
-      "operationId": "operation.read-item-comments",
-      "implementationUnit": "promise_bindings::BeadsReadItemComments",
+      "bindingId": "impl.beads-read-item-messages",
+      "operationId": "operation.read-item-messages",
+      "implementationUnit": "promise_bindings::BeadsReadItemMessages",
       "implementationMode": "external-product-call-only",
       "privateHelpersUsed": false,
       "calledOperationIds": [],
-      "notes": "The tracker answers through dotdiw::TRACKERS[beads][operations][operation.read-item-comments]."
+      "notes": "The tracker answers through dotdiw::TRACKERS[beads][operations][operation.read-item-messages]."
     },
     {
-      "bindingId": "impl.local-read-item-comments",
-      "operationId": "operation.read-item-comments",
-      "implementationUnit": "promise_bindings::LocalReadItemComments",
+      "bindingId": "impl.local-read-item-messages",
+      "operationId": "operation.read-item-messages",
+      "implementationUnit": "promise_bindings::LocalReadItemMessages",
       "implementationMode": "inline-body",
       "privateHelpersUsed": false,
       "calledOperationIds": [],
-      "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.read-item-comments]."
+      "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.read-item-messages]."
+    },
+    {
+      "bindingId": "impl.read-new-messages",
+      "operationId": "operation.read-new-messages",
+      "implementationUnit": "promise_bindings::ReadNewMessages",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [
+        "operation.describe-tracker",
+        "operation.show-item",
+        "operation.list-items",
+        "operation.read-item-messages"
+      ]
+    },
+    {
+      "bindingId": "impl.mark-messages-read",
+      "operationId": "operation.mark-messages-read",
+      "implementationUnit": "promise_bindings::MarkMessagesRead",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [
+        "operation.read-new-messages",
+        "operation.write-item-message"
+      ]
     }
   ],
   "projections": [

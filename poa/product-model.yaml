@@ -97,8 +97,8 @@ lexicon:
       The means to prove that a formula's run did what the formula claims: a
       list of one-line strings in the formula, each a command after run:, a
       file in a repository as a git+https:// or git+ssh:// URL with its path
-      after #, or a link. Whoever proves the run uses them; dotdiw shows them
-      and checks that each is well formed.
+      after #, a link, or the built-in required PR release check. Dotdiw shows
+      the manual instructions and evaluates the required PR check on choice submission.
     allowedAliases:
       - the means to prove
     forbiddenAliases:
@@ -186,8 +186,8 @@ realWorldModel:
         - done
       ownedByDutyIds:
         - duty.surface-procedures-when-work-starts
-    - objectId: object.task-comment
-      name: Task Comment
+    - objectId: object.task-message
+      name: Task Message
       definition: A discussion entry attached to one tracker allocation, with a persistent identity, original author and
         creation time.
       lifecycleStates:
@@ -195,6 +195,14 @@ realWorldModel:
       ownedByDutyIds:
       - duty.put-all-four-under-one-name
 
+    - objectId: object.message-read-marker
+      name: Message Read Marker
+      definition: A native read comment in a task's discussion, authored by the reader and anchored
+        to the latest message it acknowledges. It names the exact messages shown to that reader.
+      lifecycleStates:
+      - acknowledged
+      ownedByDutyIds:
+      - duty.put-all-four-under-one-name
     - objectId: object.formula
       name: Formula
       definition: A procedure written as a formula file.
@@ -1750,9 +1758,11 @@ journeys:
     stepIds:
       - step.forward-to-the-tracker
       - step.compare-what-was-read
-      - step.add-comment
-      - step.get-comment
-      - step.list-comments
+      - step.add-message
+      - step.get-message
+      - step.list-messages
+      - step.read-new-messages
+      - step.mark-messages-read
     sliIds: []
     sloIds: []
     goldenTraceIds:
@@ -1921,8 +1931,8 @@ journeys:
       - step.record-values
       - step.record-choice
       - step.record-pick
-      - step.write-item-comment
-      - step.read-item-comments
+      - step.write-item-message
+      - step.read-item-messages
     sliIds: []
     sloIds: []
     goldenTraceIds: []
@@ -2193,7 +2203,7 @@ journeys:
       - The run or nested call declares a choice.
     primaryFlow:
       - Read the completed prerequisite items and the basis to check.
-      - Evaluate the resolved verify-using outside dotdiw, then supply the selected outcome and that basis.
+      - Check the resolved verification instructions, then submit the outcome and basis. Dotdiw also checks the required release tag and profile on a PR choice.
       - Record the outcome and read the run; completing the enabled step remains separate.
       - Reopen preparation and the choice in the same run for a revised draft.
     completionCriteria:
@@ -3104,7 +3114,7 @@ steps:
       - An already-closed managed Beads aggregate with outstanding required work is reopened under the native writer gate. A settled filter remains not-applicable on retry, skips its excluded work, and reports current blockers among retained obligations. An ordinary unstamped member needs corroborating native membership before the adapter closes its aggregate.
       - The checked Beads writer verifies a conditional close's original issue identity and revision inside the transaction. A replacement receives no write and produces no closure receipt. Ordinary checked closes can use current relationships before any pick history is installed. Pick evidence still requires the native history triggers as well as retained journal settings.
       - Beads resolves an omitted native parent or prerequisite by its exact ID. A relationship that cannot be verified holds dependent work. A native close that selects the next item is refused before closing anything while that selection could take held work.
-      - Jira checks the native children of a standalone issue both when closing it and when retrying an already closed issue. An open required child blocks both operations and neither certifies a closure. A submitted or acknowledged native move holds the destination while the child is unreadable, even in a checkout that last saw its former parent, until the move is settled or superseded. An inactive branch can excuse a native receipt only for the same child and the same native run that owns its choice. For readable sign-offs and for recorded moves of hidden sign-offs, the exclusion requires the original native run and matching branch role in both close and downstream choice checks. Before adding a missing reason on repeat close, Jira checks completion and rereads the issue by native ID to confirm its project, closed status and absent reason. A change to the target key or to the closure evidence on that read requires another completion check before the comment. Migration alone requests restoration of a missing source reason on an already closed ordinary copy. On retry the verified ordinary copy's identity, closed status and matching reason settle it, including when both reasons are absent and when Jira lost the response to the close or reason write. A reason already saved on the target remains there if the source later closes with a different reason, and migration reports the retained reason.
+      - Jira checks the native children of a standalone issue both when closing it and when retrying an already closed issue. An open required child blocks both operations and neither certifies a closure. A submitted or acknowledged native move holds the destination while the child is unreadable, even in a checkout that last saw its former parent, until the move is settled or superseded. An inactive branch can excuse a native receipt only for the same child and the same native run that owns its choice. For readable sign-offs and for recorded moves of hidden sign-offs, the exclusion requires the original native run and matching branch role in both close and downstream choice checks. Before adding a missing reason on repeat close, Jira checks completion and rereads the issue by native ID to confirm its project, closed status and absent reason. A change to the target key or to the closure evidence on that read requires another completion check before the message. Migration alone requests restoration of a missing source reason on an already closed ordinary copy. On retry the verified ordinary copy's identity, closed status and matching reason settle it, including when both reasons are absent and when Jira lost the response to the close or reason write. A reason already saved on the target remains there if the source later closes with a different reason, and migration reports the retained reason.
       - Jira distinguishes the verified containing run from the current native parent even when they share a historical key. Each eligible root in this project can close once. A local step can finish independently of a verified foreign owner's rename; automatic transitions remain in the checkout project. Resolve each keepOpen reference once at request entry and retain that native identity across internal retries. A key reused by another root protects only the named native issue. After workflow lookup, recheck blocking children on standalone issues as well as active membership and completion evidence on runs before the Done transition. Close and repeat-close return the same public item projection as ShowItem.
       - For a run owner or a member of a run, a repeated close checks active native children and required run members just as the first close does. This includes a selected delivery step. Before a Done transition and on a repeat close, Jira confirms children named by parent search or recent writes against their exact issue records. A child still named by search whose exact issue is unavailable holds closure even if search reports Done. The separately recorded, released guard of a whole run retains its housekeeping exception. An exact issue moved to a different parent releases its former parent unless it still belongs to the work required there.
       - Jira verifies the issue's project before retaining identities from a scoped read. CloseItem addresses the transition, revision and close reason by the native ID of the issue it checked. After reading the available transition and before submitting it, Jira checks the target's native ID, current key and project. A changed key, changed dependency evidence, or loss of a native parent ID used in the check requires a fresh blocker check before the Done transition. Unrelated Jira app properties do not affect this check. Leaving the project prevents submission. The checkout retains native parent identities from this last issue read. Automatic closure follows a parent identified on the child by its native ID. A stored run key needs membership attestation from its candidate owner when the native parent ID is absent or identifies a different issue. Jira verifies the containing run by its recorded native ID when available, including after reparenting or key reuse. A redirect corroborated by the native parent also requires the owner's membership record. Verified members anywhere in the project remain obligations of the run. Ready and CloseItem evaluate a step against this same owner. Automatic closure of a calling step through a Blocks link requires that same link on the caller at each attempt, including after a changed pre-transition read. Its former within key cannot independently authorize another closure. Confirmation reads the target by native ID even when the former key is forbidden.
@@ -3329,7 +3339,7 @@ steps:
         public update-item path. Its read-for-recovery extra can expose closure facts without native
         revision receipts; that snapshot can repair invalid closures but cannot prove a successful close.
       - Jira retains acknowledgements from the first native write, including a Done transition whose
-        reason comment fails and a parent removal whose immediate read-back fails. Later failures name
+        reason message fails and a parent removal whose immediate read-back fails. Later failures name
         those accepted effects; any item returned on failure is read afresh after the failure. A
         pre-repair record is never exposed as the current item after repair may have changed it.
         An ordinary downstream issue with no choice is not hydrated merely for consumer discovery.
@@ -3955,6 +3965,10 @@ steps:
       - For a choice on a calling step, RecordChoice checks the basis and publishes the decision in the same verified containing run as ReadRun, including after the root is renamed. Jira binds pending, staged, confirmed and admitted vote writes to the verified choice owner's native ID. A reused key cannot receive the vote. Read-back verifies the same owner before reporting success.
       - The choice options are nonempty unique strings, its chooser is human, ai or map, and its needs
         name steps of its own formula. A prerequisite cannot depend on the choice it gates.
+      - The project's pull request choice requires a target release tag. The built-in PR check
+        verifies the tag in CUE, its availability on origin, the three version files, and the selected
+        validation profile before recording a choice. A previously poured PR formula without the
+        required check needs a fresh pour.
       - Every prerequisite must be closed. The supplied basis must match the current prerequisite revision;
         a stale basis, unknown outcome or unknown choice writes nothing. Jira confirms the evidence used together before writing a pending vote or acknowledging a repeat selection. Every prerequisite run, including an ordinary flat run and a migrated root represented as a task, includes required calls added after pouring. An item can own a run while belonging to another run. Its own ID identifies the calls in its owned run. A calling step also requires the appropriate members of its call in its containing run. An open active member of a prerequisite run, ordinary step or call, prevents downstream selection and closure. A completed ordinary member still requires its own dependencies and their approvals. The choice basis covers the identities and revisions of active required members, including ordinary members that are already closed. An inspection added and completed between reads changes the basis before the first vote and after a selection. Completing the inspection allows a fresh choice. Any prior approval that lacks verifiable evidence of the required work needs a fresh check. This includes an audit owned by an unconditional step in the prerequisite run. Where a legacy root names a member without a stored role, an exact issue naming a different run or no run leaves membership unverified and holds dependent decisions.
       - An outcome never completes its enabled steps. Unselected steps stay uncompleted and do not prevent
@@ -3970,8 +3984,8 @@ steps:
         Retry of the same outcome is idempotent.
       - A partial pour or partial reopening publishes no new outcome. Confirmed writes remain identifiable
         and the choice stays open.
-      - The map format, map execution, AI judgment, human identity verification and execution of verify-using
-        are outside dotdiw. The chooser field declares who supplies the outcome.
+      - The chooser field declares who supplies the outcome. Manual verification remains the chooser's work.
+        Dotdiw runs the built-in PR release check on PR choice submission.
       - Prerequisite and verification-input write revisions are bound before the first outcome. Equal timestamps or returning to earlier values do not restore a previously read basis. The checked Beads writer verifies both endpoints, enforces a single parent on attachment and commits parent-child dependency edits, including update with a parent change, with affected choice revisions. It records the requested actor and may adopt an unstamped endpoint with a conditional native revision write. Help, read-only commands, rejected edits and unchanged dependency edits preserve approval revisions. A sign-off creation commits its approval revision with the child allocation. An issue with conflicting native parents holds each affected prerequisite and leaves independent work available. Quick capture checks whether choice repair is available before revising the prerequisite or allocating the child. Native updates that leave effective values unchanged preserve a current decision and can retry outstanding repair.
       - A choice basis retains the revision of its authorizing relationships after the last pick requirement is removed. Pick-capable adapters also bind the current bases of required picks. Removing or replacing a required link, or passing a pick on revised evidence, requires a fresh choice basis. Adding an existing link leaves the basis unchanged. The adapter's declared capability governs the same proof on read and write under any registered name.
       - Read and write withhold an inner choice until its enclosing branch is authorized. The inner choice basis covers that authorization, so a token read while the enclosing branch is held cannot authorize a later vote.
@@ -4095,104 +4109,163 @@ steps:
     networkBoundaryIds:
     - boundary.dotdiw-to-tracker
 
-  - stepId: step.add-comment
+  - stepId: step.add-message
     journeyId: journey.run-a-tracker-command
     sequence: 3
-    title: Post a comment on the addressed task
+    title: Post a message on the addressed task
     given: An addressed tracker task.
-    when: The worker requests a comment operation.
-    then: Post a comment on the addressed task.
+    when: The worker requests a message operation.
+    then: Post a message on the addressed task.
     thenAssertions:
     - Discussion can be posted to an open or closed task subject to tracker permissions.
     - Only a confirmed post returns completion. An uncertain outcome returns the submission ID for recovery.
       - Discussion does not change task status, claims, picks, choices or closure reasons.
-      - Jira may advance its activity timestamp when a comment is added. Preserve the work revision only while the comment receipt and current native work history agree.
+      - Jira may advance its activity timestamp when a message is added. Preserve the work revision only while the message receipt and current native work history agree.
     relatedObjectIds:
     - object.work
-    - object.task-comment
+    - object.task-message
     relatedInteractionIds:
     - interaction.answer-through-adapter
     relatedInvariantIds:
     - invariant.one-door
     - invariant.one-tracker-door
-    expectedUserVisibleOutcome: Post a comment on the addressed task.
+    expectedUserVisibleOutcome: Post a message on the addressed task.
     status: active
     networkBoundaryIds:
     - boundary.dotdiw-to-tracker
-  - stepId: step.get-comment
+  - stepId: step.get-message
     journeyId: journey.run-a-tracker-command
     sequence: 4
-    title: Read one visible comment on the addressed task
+    title: Read one visible message on the addressed task
     given: An addressed tracker task.
-    when: The worker requests a comment operation.
-    then: Read one visible comment on the addressed task.
+    when: The worker requests a message operation.
+    then: Read one visible message on the addressed task.
     thenAssertions:
-    - The ID refers to the same comment across reads and task renames. A different allocation at the former task key cannot
+    - The ID refers to the same message across reads and task renames. A different allocation at the former task key cannot
       expose the original discussion.
-    - Return only comments visible to this reader under the native tracker permissions.
+    - Return only messages visible to this reader under the native tracker permissions.
     relatedObjectIds:
     - object.work
-    - object.task-comment
+    - object.task-message
     relatedInteractionIds:
     - interaction.answer-through-adapter
     relatedInvariantIds:
     - invariant.one-door
     - invariant.one-tracker-door
-    expectedUserVisibleOutcome: Read one visible comment on the addressed task.
+    expectedUserVisibleOutcome: Read one visible message on the addressed task.
     status: active
     networkBoundaryIds:
     - boundary.dotdiw-to-tracker
-  - stepId: step.list-comments
+  - stepId: step.list-messages
     journeyId: journey.run-a-tracker-command
     sequence: 5
-    title: Page through visible comments on the addressed task
+    title: Page through visible messages on the addressed task
     given: An addressed tracker task.
-    when: The worker requests a comment operation.
-    then: Page through visible comments on the addressed task.
+    when: The worker requests a message operation.
+    then: Page through visible messages on the addressed task.
     thenAssertions:
-    - Return visible comments ordered by creation time, then by opaque comment ID. The cursor is bound to the addressed
+    - Return visible messages ordered by creation time, then by opaque message ID. The cursor is bound to the addressed
       task.
     - An unavailable or incomplete native read cannot be reported as an empty successful thread.
     relatedObjectIds:
     - object.work
-    - object.task-comment
+    - object.task-message
     relatedInteractionIds:
     - interaction.answer-through-adapter
     relatedInvariantIds:
     - invariant.one-door
     - invariant.one-tracker-door
-    expectedUserVisibleOutcome: Page through visible comments on the addressed task.
+    expectedUserVisibleOutcome: Page through visible messages on the addressed task.
     status: active
     networkBoundaryIds:
     - boundary.dotdiw-to-tracker
-  - stepId: step.write-item-comment
+  - stepId: step.read-new-messages
+    journeyId: journey.run-a-tracker-command
+    sequence: 6
+    title: Read a page of new messages
+    given: A workspace, its selected tracker, and the current reader.
+    when: The reader requests unseen task messages.
+    then: Return the next page of messages not marked read by the current reader.
+    thenAssertions:
+    - With no task, search visible tasks in the selected workspace, including closed tasks.
+      With a task, search its discussion; the tree option includes its visible native descendants.
+      Needs and formula membership are separate from the native task tree.
+    - Match the sender by native account ID or exact display name before applying the page limit.
+    - Order by creation time and stable discussion and message IDs. Bind a cursor to the reader and the
+      requested scope. A cursor never marks any message read.
+    - A new message is a visible discussion entry absent from the current reader's read markers
+      in that task's discussion. Read markers themselves are excluded from the unread view.
+    - A missing or failed required discussion read returns a failure. Peeking does not mark messages read.
+    relatedObjectIds:
+    - object.work
+    - object.task-message
+    - object.message-read-marker
+    relatedInteractionIds:
+    - interaction.answer-through-adapter
+    relatedInvariantIds:
+    - invariant.one-door
+    - invariant.one-tracker-door
+    expectedUserVisibleOutcome: See unseen messages in the requested scope.
+    status: active
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
+  - stepId: step.mark-messages-read
+    journeyId: journey.run-a-tracker-command
+    sequence: 7
+    title: Read a page and mark its messages read
+    given: A selected tracker, a reader and an optional message scope.
+    when: The reader requests to read and mark one page.
+    then: Return the selected messages and record each task's read marker in its native discussion.
+    thenAssertions:
+    - Use the same workspace, task, tree and author filters as the read-only feed.
+    - For each task on the page, append a read comment anchored to its latest displayed message.
+      The tracker supplies the marker's author. Store the exact message IDs from the displayed page.
+    - A marker changes no task status and acknowledges messages only for its author. Earlier filtered
+      messages, later arrivals and messages outside the page remain unread.
+    - Verify the anchor belongs to the addressed discussion before appending. A changed reader or a
+      replacement task cannot receive the mark. Reconcile an uncertain acknowledgement against
+      the native discussion. If only some tasks were marked, report the confirmed count and the failure.
+    relatedObjectIds:
+    - object.work
+    - object.task-message
+    - object.message-read-marker
+    relatedInteractionIds:
+    - interaction.answer-through-adapter
+    relatedInvariantIds:
+    - invariant.one-door
+    - invariant.one-tracker-door
+    expectedUserVisibleOutcome: The selected messages are seen in every scope for this reader.
+    status: active
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
+  - stepId: step.write-item-message
     journeyId: journey.answer-through-the-tracker
     sequence: 14
-    title: Write or reconcile a comment against the exact task allocation
+    title: Write or reconcile a message against the exact task allocation
     given: An addressed tracker task.
     when: The configured adapter receives the typed request.
-    then: Write or reconcile a comment against the exact task allocation.
+    then: Write or reconcile a message against the exact task allocation.
     thenAssertions:
     - The adapter addresses the verified allocation at the write. The author comes from the native account or configured
-      tracker actor, never from the comment request.
-    - The same submission and body return the same comment; a changed body for the same submission is refused.
+      tracker actor, never from the message request.
+    - The same submission and body return the same message; a changed body for the same submission is refused.
     - If native acknowledgement is uncertain, reconcile using an exact submission receipt. A missing read-back cannot justify
       dispatching the same submission again.
-    - Jira serializes attempts from one Dotdiw workspace and marks the native comment with the submission. Jira provides
+    - Jira serializes attempts from one Dotdiw workspace and marks the native message with the submission. Jira provides
       no atomic duplicate check for independent first submissions from different write journals.
     relatedObjectIds:
     - object.work
-    - object.task-comment
+    - object.task-message
     relatedInteractionIds:
     - interaction.answer-through-adapter
     relatedInvariantIds:
     - invariant.one-door
     - invariant.one-tracker-door
-    expectedUserVisibleOutcome: Write or reconcile a comment against the exact task allocation.
+    expectedUserVisibleOutcome: Write or reconcile a message against the exact task allocation.
     status: active
     networkBoundaryIds:
     - boundary.dotdiw-to-tracker
-  - stepId: step.read-item-comments
+  - stepId: step.read-item-messages
     journeyId: journey.answer-through-the-tracker
     sequence: 14
     title: Read the visible discussion from the exact task allocation
@@ -4200,12 +4273,12 @@ steps:
     when: The configured adapter receives the typed request.
     then: Read the visible discussion from the exact task allocation.
     thenAssertions:
-    - Read native discussion by the exact task allocation. Include native author and stable comment ID.
-    - 'Keep Jira lifecycle comments distinct from discussion. A discussion body beginning with closed: cannot supply the
+    - Read native discussion by the exact task allocation. Include native author and stable message ID.
+    - 'Keep Jira lifecycle entries distinct from messages. A discussion body beginning with closed: cannot supply the
       task''s close reason.'
     relatedObjectIds:
     - object.work
-    - object.task-comment
+    - object.task-message
     relatedInteractionIds:
     - interaction.answer-through-adapter
     relatedInvariantIds:
@@ -6142,11 +6215,11 @@ operationContracts:
         callPurpose: Exercise the optional checked-report operation of the tracker interface.
         required: true
         failurePropagation: propagate
-      - operationId: operation.write-item-comment
-        callPurpose: Post or recover a comment on the addressed task.
+      - operationId: operation.write-item-message
+        callPurpose: Post or recover a message on the addressed task.
         required: true
         failurePropagation: propagate
-      - operationId: operation.read-item-comments
+      - operationId: operation.read-item-messages
         callPurpose: Read the verified discussion thread.
         required: true
         failurePropagation: propagate
@@ -10713,11 +10786,11 @@ operationContracts:
         callPurpose: Exercise the optional checked-report operation of the tracker interface.
         required: true
         failurePropagation: propagate
-      - operationId: operation.write-item-comment
-        callPurpose: Post or recover a comment on the addressed task.
+      - operationId: operation.write-item-message
+        callPurpose: Post or recover a message on the addressed task.
         required: true
         failurePropagation: propagate
-      - operationId: operation.read-item-comments
+      - operationId: operation.read-item-messages
         callPurpose: Read the verified discussion thread.
         required: true
         failurePropagation: propagate
@@ -11586,7 +11659,7 @@ operationContracts:
           tracker or the operation failed.
     visibility: supporting
 
-  - operationId: operation.add-comment
+  - operationId: operation.add-message
     kind: command
     visibility: external-facing
     idempotency:
@@ -11629,15 +11702,15 @@ operationContracts:
     - name: reason
       valueType:
         kind: enum-inline
-        values: &commentReasons
+        values: &discussionReasons
         - tracker-unknown
         - adapter-failed
         - unsupported
         - not-installed
         - no-workspace
         - item-not-found
-        - comment-not-found
-        - invalid-comment
+        - message-not-found
+        - invalid-message
         - invalid-cursor
         - permission-denied
         - submission-conflict
@@ -11649,10 +11722,10 @@ operationContracts:
         kind: scalar
         scalar: integer
       required: false
-    - name: comment
+    - name: message
       valueType:
         kind: type-ref
-        typeId: type.task-comment
+        typeId: type.task-message
       required: false
     - name: submissionId
       valueType:
@@ -11660,7 +11733,7 @@ operationContracts:
         scalar: string
       required: false
     calls:
-    - operationId: operation.write-item-comment
+    - operationId: operation.write-item-message
       callPurpose: Ask the selected adapter for the typed discussion operation.
       required: true
       failurePropagation: propagate
@@ -11679,7 +11752,7 @@ operationContracts:
       operationRef: "product.git::config --local --get dotdiw.tracker"
       callPurpose: Resolve the checkout and its configured tracker.
       failurePropagation: propagate
-  - operationId: operation.get-comment
+  - operationId: operation.get-message
     kind: query
     visibility: external-facing
     idempotency:
@@ -11702,7 +11775,7 @@ operationContracts:
         scalar: string
       required: true
       summary: Native task address or accepted shorthand.
-    - name: commentId
+    - name: messageId
       valueType:
         kind: scalar
         scalar: string
@@ -11716,20 +11789,20 @@ operationContracts:
     - name: reason
       valueType:
         kind: enum-inline
-        values: *commentReasons
+        values: *discussionReasons
       required: false
     - name: exitCode
       valueType:
         kind: scalar
         scalar: integer
       required: false
-    - name: comment
+    - name: message
       valueType:
         kind: type-ref
-        typeId: type.task-comment
+        typeId: type.task-message
       required: false
     calls:
-    - operationId: operation.read-item-comments
+    - operationId: operation.read-item-messages
       callPurpose: Ask the selected adapter for the typed discussion operation.
       required: true
       failurePropagation: propagate
@@ -11748,7 +11821,7 @@ operationContracts:
       operationRef: "product.git::config --local --get dotdiw.tracker"
       callPurpose: Resolve the checkout and its configured tracker.
       failurePropagation: propagate
-  - operationId: operation.list-comments
+  - operationId: operation.list-messages
     kind: query
     visibility: external-facing
     idempotency:
@@ -11791,19 +11864,19 @@ operationContracts:
     - name: reason
       valueType:
         kind: enum-inline
-        values: *commentReasons
+        values: *discussionReasons
       required: false
     - name: exitCode
       valueType:
         kind: scalar
         scalar: integer
       required: false
-    - name: comments
+    - name: messages
       valueType:
         kind: list
         itemType:
           kind: type-ref
-          typeId: type.task-comment
+          typeId: type.task-message
       required: false
       cardinality: many
     - name: nextCursor
@@ -11812,7 +11885,7 @@ operationContracts:
         scalar: string
       required: false
     calls:
-    - operationId: operation.read-item-comments
+    - operationId: operation.read-item-messages
       callPurpose: Ask the selected adapter for the typed discussion operation.
       required: true
       failurePropagation: propagate
@@ -11831,7 +11904,234 @@ operationContracts:
       operationRef: "product.git::config --local --get dotdiw.tracker"
       callPurpose: Resolve the checkout and its configured tracker.
       failurePropagation: propagate
-  - operationId: operation.write-item-comment
+  - operationId: operation.read-new-messages
+    kind: query
+    visibility: external-facing
+    idempotency:
+      idempotencyClass: query-only
+      explanation: Browsing the feed leaves read state unchanged.
+    requestFields:
+    - name: root
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: id
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: Omit for all visible workspace tasks.
+    - name: tree
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: false
+      summary: Include native descendants of the addressed task.
+    - name: author
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The sender's native account ID or exact display name.
+    - name: cursor
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The next page cursor from the same reader and scope.
+    - name: limit
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+      summary: Page size from 1 to 100. Default 50.
+    - name: json
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: false
+    responseFields:
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values: &messageReasons
+        - tracker-unknown
+        - adapter-failed
+        - unsupported
+        - not-installed
+        - no-workspace
+        - item-not-found
+        - no-reader
+        - invalid-scope
+        - invalid-cursor
+        - outcome-unknown
+        - permission-denied
+        - changed-since-read
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    - name: messages
+      valueType:
+        kind: list
+        itemType:
+          kind: type-ref
+          typeId: type.task-message
+      required: false
+      cardinality: many
+    - name: reader
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The tracker account ID or configured author name used to evaluate read markers.
+    - name: nextCursor
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: Position after the last message on this page.
+    calls:
+    - operationId: operation.describe-tracker
+      callPurpose: Identify the reader and its selected store.
+      required: true
+      failurePropagation: propagate
+    - operationId: operation.show-item
+      callPurpose: Resolve the scope root and discover exact native descendants.
+      required: false
+      failurePropagation: propagate
+    - operationId: operation.list-items
+      callPurpose: Discover visible workspace tasks.
+      required: false
+      failurePropagation: propagate
+    - operationId: operation.read-item-messages
+      callPurpose: Read the visible messages and stable discussion identity.
+      required: true
+      failurePropagation: propagate
+    externalCalls:
+    - dependencyId: dependency.git
+      operationRef: "product.git::rev-parse --show-toplevel"
+      callPurpose: Identify the checkout when the request supplies none.
+      failurePropagation: propagate
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.workspace"
+      callPurpose: Resolve the checkout's selected tracker workspace.
+      failurePropagation: propagate
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.tracker"
+      callPurpose: Resolve the checkout's selected tracker.
+      failurePropagation: propagate
+    - dependencyId: dependency.git
+      operationRef: "product.git::config user.name"
+      callPurpose: Identify a local reader when the tracker supplies no native actor.
+      failurePropagation: propagate
+  - operationId: operation.mark-messages-read
+    kind: command
+    visibility: external-facing
+    requestFields:
+    - name: root
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: id
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: Omit for all visible workspace tasks.
+    - name: tree
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: false
+      summary: Include native descendants of the addressed task.
+    - name: author
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The sender's native account ID or exact display name.
+    - name: cursor
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The next page cursor from the same reader and scope.
+    - name: limit
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+      summary: Page size from 1 to 100. Default 50.
+    - name: json
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: false
+    responseFields:
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values: *messageReasons
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    - name: markedCount
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+      summary: The number of messages confirmed read by this command.
+    - name: messages
+      valueType:
+        kind: list
+        itemType:
+          kind: type-ref
+          typeId: type.task-message
+      required: false
+      cardinality: many
+    - name: nextCursor
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: Position after the last message on this page.
+    calls:
+    - operationId: operation.read-new-messages
+      callPurpose: Select the exact unread page to show and acknowledge.
+      required: true
+      failurePropagation: propagate
+    - operationId: operation.write-item-message
+      callPurpose: Append each task's read comment after verifying its native anchor.
+      required: false
+      failurePropagation: propagate
+    externalCalls:
+    - dependencyId: dependency.git
+      operationRef: "product.git::rev-parse --show-toplevel"
+      callPurpose: Resolve the checkout when the request supplies none.
+      failurePropagation: propagate
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.tracker"
+      callPurpose: Resolve the checkout's selected tracker.
+      failurePropagation: propagate
+  - operationId: operation.write-item-message
     kind: command
     visibility: internal-only
     idempotency:
@@ -11865,11 +12165,23 @@ operationContracts:
         scalar: string
       required: true
       summary: Opaque retry identifier, reused for the same post.
+    - name: afterMessageId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The stable message ID the tracker must verify in this discussion before appending a read comment.
+    - name: readBy
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The reader expected to author the read comment.
     responseFields:
     - name: reason
       valueType:
         kind: enum-inline
-        values: *commentReasons
+        values: *discussionReasons
       required: false
     - name: exitCode
       valueType:
@@ -11881,10 +12193,10 @@ operationContracts:
         kind: scalar
         scalar: string
       required: false
-    - name: comment
+    - name: message
       valueType:
         kind: type-ref
-        typeId: type.task-comment
+        typeId: type.task-message
       required: false
     - name: submissionId
       valueType:
@@ -11903,12 +12215,12 @@ operationContracts:
       failurePropagation: translate
     - dependencyId: dependency.beads
       operationRef: "product.beads::show"
-      callPurpose: Verify the native task when reconciling an uncertain comment.
+      callPurpose: Verify the native task when reconciling an uncertain message.
       failurePropagation: propagate
 
     - dependencyId: dependency.beads
       operationRef: "product.beads::comments"
-      callPurpose: Look up the reserved native comment ID after a lost reply.
+      callPurpose: Look up the reserved native message ID after a lost reply.
       failurePropagation: propagate
 
     - dependencyId: dependency.beads
@@ -11921,7 +12233,7 @@ operationContracts:
       callPurpose: Resolve the checkout's local tracker store.
       failurePropagation: propagate
 
-  - operationId: operation.read-item-comments
+  - operationId: operation.read-item-messages
     kind: query
     visibility: internal-only
     idempotency:
@@ -11944,17 +12256,17 @@ operationContracts:
         scalar: string
       required: true
       summary: Native task address or accepted shorthand.
-    - name: commentId
+    - name: messageId
       valueType:
         kind: scalar
         scalar: string
       required: false
-      summary: If provided, return only the exact visible comment.
+      summary: If provided, return only the exact visible message.
     responseFields:
     - name: reason
       valueType:
         kind: enum-inline
-        values: *commentReasons
+        values: *discussionReasons
       required: false
     - name: exitCode
       valueType:
@@ -11966,12 +12278,12 @@ operationContracts:
         kind: scalar
         scalar: string
       required: false
-    - name: comments
+    - name: messages
       valueType:
         kind: list
         itemType:
           kind: type-ref
-          typeId: type.task-comment
+          typeId: type.task-message
       required: false
       cardinality: many
     - name: threadId
@@ -11980,6 +12292,12 @@ operationContracts:
         scalar: string
       required: false
       summary: The verified task allocation to which the cursor is bound.
+    - name: allocationIdentity
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: Native allocation identity of the discussion just read, when supplied by the tracker.
     calls: []
     externalCalls:
     - dependencyId: dependency.git
@@ -11992,7 +12310,7 @@ operationContracts:
       failurePropagation: propagate
     - dependencyId: dependency.beads
       operationRef: "product.beads::comments"
-      callPurpose: Read the visible native comments.
+      callPurpose: Read native discussion entries.
       failurePropagation: propagate
 
 operationContractTypes:
@@ -13564,7 +13882,7 @@ operationContractTypes:
         summary: >-
           Exact migration reads return native parent and prerequisite IDs in the same identity
           space as allocationIdentity. Missing evidence for a retained relationship blocks the move.
-      - name: comments
+      - name: messages
         valueType:
           kind: scalar
           scalar: boolean
@@ -13597,17 +13915,17 @@ operationContractTypes:
         summary: >-
           True only where the tracker checked credentials; false for a name
           anyone could give.
-  - typeId: type.task-comment
-    name: TaskComment
+  - typeId: type.task-message
+    name: TaskMessage
     kind: record
     description: A visible discussion entry with a tracker-scoped stable identity.
     fields:
-    - name: commentId
+    - name: messageId
       valueType:
         kind: scalar
         scalar: string
       required: true
-      summary: Opaque persistent identity of the comment.
+      summary: Opaque persistent identity of the message.
     - name: itemId
       valueType:
         kind: scalar

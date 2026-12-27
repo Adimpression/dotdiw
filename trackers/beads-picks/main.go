@@ -2570,7 +2570,7 @@ func publishMigratedRun(dir, actor string, input io.Reader) error {
 }
 
 type commentTransaction interface {
-	DotdiwComment(context.Context, *beads.Issue, string, string, string) (*types.Comment, bool, error)
+	DotdiwComment(context.Context, *beads.Issue, string, string, string, string) (*types.Comment, string, error)
 }
 
 func writeComment(dir, actor string, input io.Reader, output io.Writer) error {
@@ -2578,6 +2578,7 @@ func writeComment(dir, actor string, input io.Reader, output io.Writer) error {
 		Item       string
 		Submission string
 		Body       string
+		After      string
 	}
 	if err := json.NewDecoder(input).Decode(&request); err != nil {
 		return err
@@ -2619,12 +2620,8 @@ func writeComment(dir, actor string, input io.Reader, output io.Writer) error {
 				reply.Reason = "item-not-found"
 				return nil
 			}
-			comment, conflict, err := writer.DotdiwComment(ctx, issue, commentID, actor, request.Body)
-			if conflict {
-				reply.Reason = "submission-conflict"
-			} else {
-				reply.Comment = comment
-			}
+			comment, reason, err := writer.DotdiwComment(ctx, issue, commentID, actor, request.Body, request.After)
+			reply.Comment, reply.Reason = comment, reason
 			return err
 		})
 	})
@@ -2638,7 +2635,7 @@ func main() {
 	var err error
 	switch {
 	case len(os.Args) == 2 && os.Args[1] == "comment-probe":
-		fmt.Println("dotdiw-beads-comments-v1")
+		fmt.Println("dotdiw-beads-comments-v3")
 	case len(os.Args) == 4 && os.Args[1] == "comments" && os.Args[3] != "":
 		err = writeComment(os.Args[2], os.Args[3], os.Stdin, os.Stdout)
 	case len(os.Args) == 4 && os.Args[1] == "retire-pour":

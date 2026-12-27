@@ -254,8 +254,8 @@ class EveryAdapterPresent(unittest.TestCase):
                             "operation.record-values",
                             "operation.record-choice",
                             "operation.record-pick",
-                            "operation.write-item-comment",
-                            "operation.read-item-comments",
+                            "operation.write-item-message",
+                            "operation.read-item-messages",
                         ].index(op),
                     ),
                 )

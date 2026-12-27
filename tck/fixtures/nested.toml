@@ -1,0 +1,10 @@
+formula = "mol-tck-nested"
+description = "Run the release as a nested call and keep the outer and inner records distinct."
+examples = ["Audit a nested TCK release", "Call the release steps", "Exercise a nested formula"]
+version = 1
+type = "workflow"
+
+[[steps]]
+id = "audit"
+title = "Audit"
+formula = "mol-tck-release"
