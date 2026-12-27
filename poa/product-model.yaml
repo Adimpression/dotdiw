@@ -186,6 +186,15 @@ realWorldModel:
         - done
       ownedByDutyIds:
         - duty.surface-procedures-when-work-starts
+    - objectId: object.task-comment
+      name: Task Comment
+      definition: A discussion entry attached to one tracker allocation, with a persistent identity, original author and
+        creation time.
+      lifecycleStates:
+      - posted
+      ownedByDutyIds:
+      - duty.put-all-four-under-one-name
+
     - objectId: object.formula
       name: Formula
       definition: A procedure written as a formula file.
@@ -1741,6 +1750,9 @@ journeys:
     stepIds:
       - step.forward-to-the-tracker
       - step.compare-what-was-read
+      - step.add-comment
+      - step.get-comment
+      - step.list-comments
     sliIds: []
     sloIds: []
     goldenTraceIds:
@@ -1909,6 +1921,8 @@ journeys:
       - step.record-values
       - step.record-choice
       - step.record-pick
+      - step.write-item-comment
+      - step.read-item-comments
     sliIds: []
     sloIds: []
     goldenTraceIds: []
@@ -2898,7 +2912,7 @@ steps:
     thenAssertions:
       - The record never carries a credential.
       - The capabilities say whether needs are native or kept in a sidecar.
-      - The shipped Beads adapter reports choices=false for choice pours without picks. The picks capability includes combined pick and choice pours.
+      - Beads advertises ordinary choice pours only with a verified embedded checked writer. The picks capability includes combined pick and choice pours.
       - Third-party adapters must advertise both capabilities before a combined pick and choice pour can allocate work.
       - An adapter that can say who it acts as names them and says whether the tracker checked; never with an email address.
       - An adapter that can say where it keeps the checkout's items names that store (storeId), as two checkouts name it alike only when they reach the same items, so that what a move into one store left unfinished holds nothing in another of the same tracker; and by an id it reads and writes only the items of that store, as Jira's reaches only its project's issues, a value handed in that it puts into a query being that one value and never more of the query, so that an item a move into another store left unfinished, which nothing here holds, nothing here writes either; it makes no item under a parent, or in a run, of another store, which a close there would not see stand open; and what holds a close it reads wherever the tracker keeps it, an open child or need of another store holding it, and a need there closed being closed for ready. Where the tracker's own search may be without a write for a while after it, as Jira's is, what holds a close, what a listing of every item and ready give, the children show gives and what a cycle check follows are not left to the search -- Jira's adapter keeps by key what was written through the dotdiw home within ten minutes, and reads by key each of those that stood under the item or in its run, or that the search lacks, so that a child made a moment ago holds its parent's close, and a step its root's, a child taken from under an item a moment ago neither holds its close nor closes a cycle through it, a need written a moment ago keeps its item out of ready, and a listing, ready and show have each such issue as it stands; and one the search has open under an item that no lookup reads -- deleted, or no longer the token's to see, which Jira's answer does not tell apart -- holds the item's close as the search has it. It takes an issue's key as Jira gives it, which reads one in any case, so that what holds a close is found under the key however it was typed; puts each part of a request's path quoted, as it does each value of a query; and closing an issue that stands closed without the reason it was to keep, as a close cut short once the issue was done leaves it, writes the reason, and closes what that close would have closed in its wake, a root whose last step it was. The reason an issue shows is that of its latest close, written since Jira says it last came to be done, so that an earlier close's is not taken for it. One site is one store however it is spelled, its scheme and host read in any case. The project's record beside the workspace is written whole and put in its place, and only where it changes, so that a reader finds the project at every moment; and the file of what was written of late is written whole beside itself and put in its place under a lock of its own, so that a write cut short loses at most its own entry. A need is refused as a cycle where what it needs waits on the item through its needs, its children or the issues poured in its run, as the local adapter refuses one. A claim's values a make is given are each kept as a write of their own, so that no one property holds more than Jira lets it. A description Jira's own editor wrote reads with its paragraphs apart, its line breaks kept and each item of a list on a line of its own.
@@ -2993,7 +3007,7 @@ steps:
     then: A root of kind root names the formula and carries its description and its verify-using, and one item of kind task per step exists under it with its needs as edges.
     thenAssertions:
       - The order is enforced by the edges, not hoped for.
-      - For formulas without picks, Beads refuses a new choice in the root or any called formula with choice-unsupported before creating any native item. Formulas that combine picks and choices need the picks capability. Ordinary pours remain available.
+      - Beads pours ordinary choices in the root and called formulas through the checked writer. Without that writer it refuses with choice-unsupported before allocating any native item. Combined pick and choice formulas require the picks capability.
       - Before allocating a pick pour, enforce the tracker title limits on its guard, root and every step. The pinned Beads adapter supports at most 500 UTF-8 bytes. Jira verifies that the project supports Epic and Task issue types before allocating.
       - The step ids come back in the formula's order.
       - The root's description and verify-using come back from show exactly as given, however the adapter
@@ -4081,6 +4095,127 @@ steps:
     networkBoundaryIds:
     - boundary.dotdiw-to-tracker
 
+  - stepId: step.add-comment
+    journeyId: journey.run-a-tracker-command
+    sequence: 3
+    title: Post a comment on the addressed task
+    given: An addressed tracker task.
+    when: The worker requests a comment operation.
+    then: Post a comment on the addressed task.
+    thenAssertions:
+    - Discussion can be posted to an open or closed task subject to tracker permissions.
+    - Only a confirmed post returns completion. An uncertain outcome returns the submission ID for recovery.
+      - Discussion does not change task status, claims, picks, choices or closure reasons.
+      - Jira may advance its activity timestamp when a comment is added. Preserve the work revision only while the comment receipt and current native work history agree.
+    relatedObjectIds:
+    - object.work
+    - object.task-comment
+    relatedInteractionIds:
+    - interaction.answer-through-adapter
+    relatedInvariantIds:
+    - invariant.one-door
+    - invariant.one-tracker-door
+    expectedUserVisibleOutcome: Post a comment on the addressed task.
+    status: active
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
+  - stepId: step.get-comment
+    journeyId: journey.run-a-tracker-command
+    sequence: 4
+    title: Read one visible comment on the addressed task
+    given: An addressed tracker task.
+    when: The worker requests a comment operation.
+    then: Read one visible comment on the addressed task.
+    thenAssertions:
+    - The ID refers to the same comment across reads and task renames. A different allocation at the former task key cannot
+      expose the original discussion.
+    - Return only comments visible to this reader under the native tracker permissions.
+    relatedObjectIds:
+    - object.work
+    - object.task-comment
+    relatedInteractionIds:
+    - interaction.answer-through-adapter
+    relatedInvariantIds:
+    - invariant.one-door
+    - invariant.one-tracker-door
+    expectedUserVisibleOutcome: Read one visible comment on the addressed task.
+    status: active
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
+  - stepId: step.list-comments
+    journeyId: journey.run-a-tracker-command
+    sequence: 5
+    title: Page through visible comments on the addressed task
+    given: An addressed tracker task.
+    when: The worker requests a comment operation.
+    then: Page through visible comments on the addressed task.
+    thenAssertions:
+    - Return visible comments ordered by creation time, then by opaque comment ID. The cursor is bound to the addressed
+      task.
+    - An unavailable or incomplete native read cannot be reported as an empty successful thread.
+    relatedObjectIds:
+    - object.work
+    - object.task-comment
+    relatedInteractionIds:
+    - interaction.answer-through-adapter
+    relatedInvariantIds:
+    - invariant.one-door
+    - invariant.one-tracker-door
+    expectedUserVisibleOutcome: Page through visible comments on the addressed task.
+    status: active
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
+  - stepId: step.write-item-comment
+    journeyId: journey.answer-through-the-tracker
+    sequence: 14
+    title: Write or reconcile a comment against the exact task allocation
+    given: An addressed tracker task.
+    when: The configured adapter receives the typed request.
+    then: Write or reconcile a comment against the exact task allocation.
+    thenAssertions:
+    - The adapter addresses the verified allocation at the write. The author comes from the native account or configured
+      tracker actor, never from the comment request.
+    - The same submission and body return the same comment; a changed body for the same submission is refused.
+    - If native acknowledgement is uncertain, reconcile using an exact submission receipt. A missing read-back cannot justify
+      dispatching the same submission again.
+    - Jira serializes attempts from one Dotdiw workspace and marks the native comment with the submission. Jira provides
+      no atomic duplicate check for independent first submissions from different write journals.
+    relatedObjectIds:
+    - object.work
+    - object.task-comment
+    relatedInteractionIds:
+    - interaction.answer-through-adapter
+    relatedInvariantIds:
+    - invariant.one-door
+    - invariant.one-tracker-door
+    expectedUserVisibleOutcome: Write or reconcile a comment against the exact task allocation.
+    status: active
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
+  - stepId: step.read-item-comments
+    journeyId: journey.answer-through-the-tracker
+    sequence: 14
+    title: Read the visible discussion from the exact task allocation
+    given: An addressed tracker task.
+    when: The configured adapter receives the typed request.
+    then: Read the visible discussion from the exact task allocation.
+    thenAssertions:
+    - Read native discussion by the exact task allocation. Include native author and stable comment ID.
+    - 'Keep Jira lifecycle comments distinct from discussion. A discussion body beginning with closed: cannot supply the
+      task''s close reason.'
+    relatedObjectIds:
+    - object.work
+    - object.task-comment
+    relatedInteractionIds:
+    - interaction.answer-through-adapter
+    relatedInvariantIds:
+    - invariant.one-door
+    - invariant.one-tracker-door
+    expectedUserVisibleOutcome: Read the visible discussion from the exact task allocation.
+    status: active
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
+
 experience:
   slis:
     - sliId: sli.applicable-formula-surfaces
@@ -5156,6 +5291,14 @@ operationContracts:
     calls: []
     externalCalls:
       - dependencyId: dependency.beads
+        operationRef: "product.beads::--version"
+        callPurpose: Identify the native version that can commit the choice and its resets under the writer gate.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
+        operationRef: "product.beads::dotdiw-beads-picks probe"
+        callPurpose: Verify the native writer before selecting the transactional choice path.
+        failurePropagation: translate
+      - dependencyId: dependency.beads
         operationRef: product.beads::show
         callPurpose: 'Under the beads adapter: the item read first, by the id given held whole, and after,
           the item as bd holds it.'
@@ -5181,7 +5324,15 @@ operationContracts:
         failurePropagation: propagate
       - dependencyId: dependency.beads
         operationRef: product.beads::dotdiw-beads-picks work
-        callPurpose: Compare pick evidence, reset affected work and publish the choice in one embedded transaction.
+        callPurpose: Compare the choice basis, reset affected work and publish the choice in one embedded transaction.
+        failurePropagation: propagate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::--version
+        callPurpose: Check that the native tracker supports the embedded checked writer.
+        failurePropagation: propagate
+      - dependencyId: dependency.beads
+        operationRef: product.beads::dotdiw-beads-picks probe
+        callPurpose: Verify the native store and companion protocol before using the checked writer.
         failurePropagation: propagate
       - dependencyId: dependency.git
         operationRef: product.git::config user.name
@@ -5991,6 +6142,15 @@ operationContracts:
         callPurpose: Exercise the optional checked-report operation of the tracker interface.
         required: true
         failurePropagation: propagate
+      - operationId: operation.write-item-comment
+        callPurpose: Post or recover a comment on the addressed task.
+        required: true
+        failurePropagation: propagate
+      - operationId: operation.read-item-comments
+        callPurpose: Read the verified discussion thread.
+        required: true
+        failurePropagation: propagate
+
   - operationId: operation.choose-a-tracker
     visibility: external-facing
     requestFields:
@@ -8692,6 +8852,10 @@ operationContracts:
           Under the beads adapter: the name bd records for whoever runs it,
           when $BEADS_ACTOR does not give one.
         failurePropagation: propagate
+      - dependencyId: dependency.beads
+        operationRef: "product.beads::dotdiw-beads-picks comment-probe"
+        callPurpose: Check support for native discussion writes.
+        failurePropagation: propagate
     requestFields:
       - name: tracker
         valueType:
@@ -8767,6 +8931,7 @@ operationContracts:
       idempotencyClass: query-only
       explanation: Observes tracker state without changing product state.
     calls: []
+
 
   - operationId: operation.create-item
     visibility: internal-only
@@ -10548,6 +10713,14 @@ operationContracts:
         callPurpose: Exercise the optional checked-report operation of the tracker interface.
         required: true
         failurePropagation: propagate
+      - operationId: operation.write-item-comment
+        callPurpose: Post or recover a comment on the addressed task.
+        required: true
+        failurePropagation: propagate
+      - operationId: operation.read-item-comments
+        callPurpose: Read the verified discussion thread.
+        required: true
+        failurePropagation: propagate
     externalCalls:
       - dependencyId: dependency.git
         operationRef: "product.git::rev-parse --local-env-vars"
@@ -10649,6 +10822,7 @@ operationContracts:
     idempotency:
       idempotencyClass: query-only
       explanation: Observes tracker state without changing product state.
+
 
   - operationId: operation.migrate-workspace
     visibility: supporting
@@ -11411,6 +11585,415 @@ operationContracts:
           What the command line exits with for this response: 0 unless the
           tracker or the operation failed.
     visibility: supporting
+
+  - operationId: operation.add-comment
+    kind: command
+    visibility: external-facing
+    idempotency:
+      idempotencyClass: naturally-idempotent
+      explanation: A repeated submission reconciles the original write and never blindly posts again.
+    requestFields:
+    - name: root
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: id
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Native task address or accepted shorthand.
+    - name: body
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    - name: submissionId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Opaque retry identifier, reused for the same post.
+    - name: json
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: false
+    responseFields:
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values: &commentReasons
+        - tracker-unknown
+        - adapter-failed
+        - unsupported
+        - not-installed
+        - no-workspace
+        - item-not-found
+        - comment-not-found
+        - invalid-comment
+        - invalid-cursor
+        - permission-denied
+        - submission-conflict
+        - outcome-unknown
+        - changed-since-read
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    - name: comment
+      valueType:
+        kind: type-ref
+        typeId: type.task-comment
+      required: false
+    - name: submissionId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    calls:
+    - operationId: operation.write-item-comment
+      callPurpose: Ask the selected adapter for the typed discussion operation.
+      required: true
+      failurePropagation: propagate
+    externalCalls:
+    - dependencyId: dependency.git
+      operationRef: "product.git::rev-parse --show-toplevel"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.workspace"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.tracker"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+  - operationId: operation.get-comment
+    kind: query
+    visibility: external-facing
+    idempotency:
+      idempotencyClass: query-only
+      explanation: Reads the visible discussion without writing to it.
+    requestFields:
+    - name: root
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: id
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Native task address or accepted shorthand.
+    - name: commentId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    - name: json
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: false
+    responseFields:
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values: *commentReasons
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    - name: comment
+      valueType:
+        kind: type-ref
+        typeId: type.task-comment
+      required: false
+    calls:
+    - operationId: operation.read-item-comments
+      callPurpose: Ask the selected adapter for the typed discussion operation.
+      required: true
+      failurePropagation: propagate
+    externalCalls:
+    - dependencyId: dependency.git
+      operationRef: "product.git::rev-parse --show-toplevel"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.workspace"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.tracker"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+  - operationId: operation.list-comments
+    kind: query
+    visibility: external-facing
+    idempotency:
+      idempotencyClass: query-only
+      explanation: Reads the visible discussion without writing to it.
+    requestFields:
+    - name: root
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: id
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Native task address or accepted shorthand.
+    - name: cursor
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: limit
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+      summary: Page size, from 1 to 100. Default 50.
+    - name: json
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: false
+    responseFields:
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values: *commentReasons
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    - name: comments
+      valueType:
+        kind: list
+        itemType:
+          kind: type-ref
+          typeId: type.task-comment
+      required: false
+      cardinality: many
+    - name: nextCursor
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    calls:
+    - operationId: operation.read-item-comments
+      callPurpose: Ask the selected adapter for the typed discussion operation.
+      required: true
+      failurePropagation: propagate
+    externalCalls:
+    - dependencyId: dependency.git
+      operationRef: "product.git::rev-parse --show-toplevel"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.workspace"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.tracker"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+  - operationId: operation.write-item-comment
+    kind: command
+    visibility: internal-only
+    idempotency:
+      idempotencyClass: naturally-idempotent
+      explanation: A repeated submission reconciles the original write and never blindly posts again.
+    requestFields:
+    - name: root
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: id
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Native task address or accepted shorthand.
+    - name: body
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    - name: submissionId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Opaque retry identifier, reused for the same post.
+    responseFields:
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values: *commentReasons
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: comment
+      valueType:
+        kind: type-ref
+        typeId: type.task-comment
+      required: false
+    - name: submissionId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    calls: []
+    externalCalls:
+    - dependencyId: dependency.beads
+      operationRef: product.beads::dotdiw-beads-picks comments
+      callPurpose: Address the native Beads discussion and preserve its author and identity.
+      failurePropagation: propagate
+    - dependencyId: dependency.git
+      operationRef: product.git::config user.name
+      callPurpose: Resolve a configured author or the checkout's tracker workspace.
+      failurePropagation: translate
+    - dependencyId: dependency.beads
+      operationRef: "product.beads::show"
+      callPurpose: Verify the native task when reconciling an uncertain comment.
+      failurePropagation: propagate
+
+    - dependencyId: dependency.beads
+      operationRef: "product.beads::comments"
+      callPurpose: Look up the reserved native comment ID after a lost reply.
+      failurePropagation: propagate
+
+    - dependencyId: dependency.beads
+      operationRef: "product.beads::dotdiw-beads-picks comment-probe"
+      callPurpose: Detect the embedded commentary writer before posting.
+      failurePropagation: propagate
+
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.workspace"
+      callPurpose: Resolve the checkout's local tracker store.
+      failurePropagation: propagate
+
+  - operationId: operation.read-item-comments
+    kind: query
+    visibility: internal-only
+    idempotency:
+      idempotencyClass: query-only
+      explanation: Reads the visible discussion without writing to it.
+    requestFields:
+    - name: root
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: id
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Native task address or accepted shorthand.
+    - name: commentId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: If provided, return only the exact visible comment.
+    responseFields:
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values: *commentReasons
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: comments
+      valueType:
+        kind: list
+        itemType:
+          kind: type-ref
+          typeId: type.task-comment
+      required: false
+      cardinality: many
+    - name: threadId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The verified task allocation to which the cursor is bound.
+    calls: []
+    externalCalls:
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.workspace"
+      callPurpose: Resolve the checkout's local tracker store.
+      failurePropagation: propagate
+    - dependencyId: dependency.beads
+      operationRef: "product.beads::show"
+      callPurpose: Read the exact issue identity before and after reading the thread.
+      failurePropagation: propagate
+    - dependencyId: dependency.beads
+      operationRef: "product.beads::comments"
+      callPurpose: Read the visible native comments.
+      failurePropagation: propagate
 
 operationContractTypes:
   - typeId: type.formula-choice
@@ -12949,7 +13532,7 @@ operationContractTypes:
           kind: scalar
           scalar: boolean
         required: false
-        summary: True when new choice pours without picks support conditional eligibility, completion of the selected path and reopening in the same run. An existing Beads choice can still be read, selected or reopened.
+        summary: True when new choice pours without picks support conditional eligibility, completion of the selected path and reopening in the same run. Beads reports this capability only with its checked writer.
       - name: replacesDeletedMembers
         valueType:
           kind: scalar
@@ -12981,6 +13564,12 @@ operationContractTypes:
         summary: >-
           Exact migration reads return native parent and prerequisite IDs in the same identity
           space as allocationIdentity. Missing evidence for a retained relationship blocks the move.
+      - name: comments
+        valueType:
+          kind: scalar
+          scalar: boolean
+        required: false
+        summary: True when the adapter supports typed task discussion reads and writes.
   - typeId: type.tracker-actor
     name: TrackerActor
     kind: record
@@ -13008,6 +13597,40 @@ operationContractTypes:
         summary: >-
           True only where the tracker checked credentials; false for a name
           anyone could give.
+  - typeId: type.task-comment
+    name: TaskComment
+    kind: record
+    description: A visible discussion entry with a tracker-scoped stable identity.
+    fields:
+    - name: commentId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Opaque persistent identity of the comment.
+    - name: itemId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: The current task address verified by the adapter.
+    - name: body
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    - name: author
+      valueType:
+        kind: type-ref
+        typeId: type.tracker-actor
+      required: true
+    - name: createdAt
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Creation instant in RFC 3339 UTC.
+
   - typeId: type.tracker-check-result
     name: TrackerCheckResult
     kind: record

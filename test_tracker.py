@@ -4,7 +4,7 @@
 The scenario that defines an adapter lives in dotdiw, as the helper of
 check-tracker that `dotdiw tracker check <name>` runs: open, describe,
 create, need, show, list, ready, the blocked close, the close, update,
-a composed pour, claims, choices and picks, one result per operation.
+a composed pour, claims, choices, picks and comments, one result per operation.
 These tests run it through the
 door against every adapter present on this machine -- local always, beads
 when bd is on PATH, jira against the stub in test_jira.py -- and then move a
@@ -254,6 +254,8 @@ class EveryAdapterPresent(unittest.TestCase):
                             "operation.record-values",
                             "operation.record-choice",
                             "operation.record-pick",
+                            "operation.write-item-comment",
+                            "operation.read-item-comments",
                         ].index(op),
                     ),
                 )

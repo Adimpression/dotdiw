@@ -1,5 +1,5 @@
 formula = "mol-make-pull-request"
-description = "Commit and push in this project as a pull request, a PR: confirm there is one branch besides main and that this is it, decide what belongs in the commit, check the upstream tag before testing a release version, sweep the staged change for credentials and personal data, check the conventions still hold, pass the promise check with every test suite on the tree to be committed -- a bug it finds sends the change back into review -- write a message that says what is now true in plain sentences with a first line that fits the line, review it as the reader will, then commit — one commit per branch, its message the pull request's description — and get it onto the remote only once somebody has asked for a push and named where it goes. Use when committing, opening or pushing a pull request, or preparing or recovering a release."
+description = "Create the PR, open a pull request, commit these changes, or get this onto the remote. Confirm the target release tag and use its major number to choose validation. Even major releases are unstable and use essential surface tests and high-level Product, Praxis, POA and CESC validation. Odd major releases and unversioned work keep the full promise, tests and mutation checks. Both paths review and commit the scoped change and push only on request to a named destination. Use when committing a change, preparing a version bump, writing a pull request message or opening a pull request."
 examples = [
   "Commit what I just changed",
   "Write the commit message for this change",
@@ -13,15 +13,19 @@ examples = [
   "Rewrite the commit message plainly",
   "Fix the pull request title",
   "Create the PR",
+  "Create a PR for the changes on this branch",
   "Open a pull request for this change",
 ]
-version = 11
+verify-using = [
+  "run:(tag='{{ version.tag }}'; profile=$(cue export contracts/pr-profile.cue -t \"tag=$tag\" -e release.profile --out text) || exit; if [ \"$tag\" != unversioned ]; then rc=0; git ls-remote --exit-code --refs origin \"refs/tags/$tag\" >/dev/null || rc=$?; [ \"$rc\" -eq 2 ] || { printf 'Cannot verify that %s is unused on origin.\\n' \"$tag\" >&2; exit 1; }; fi; printf '%s\\n' \"$profile\")",
+]
+version = 13
 type = "workflow"
 
-# Version 10: the deliberate breaks run here, every one, and their table is
-# the record in measurements/results/mutation-tracker.txt. A review runs only
-# its own (mol-answer-a-review), so without this step the record falls behind
-# the table it is the record of.
+[choice]
+options = ["essential", "full"]
+needs = ["version-files"]
+chooser = "map"
 
 [[steps]]
 id = "branch"
@@ -43,33 +47,28 @@ title = "Run `dotdiw check` and fix anything it reports"
 needs = ["scope"]
 
 [[steps]]
-id = "evidence"
-title = "For release preparation, record the verified base commit. Reuse its evidence if the diff is limited to version declarations, version assertions and release instructions. Check that runtime logic and dependencies are identical."
-needs = ["version-files"]
-
-[[steps]]
-id = "promise"
-title = "When reusing release evidence, check the version output, changed tests and release workflow. Otherwise pour mol-check-promise-artifacts and run `python3 -I suites.py all` on this tree. Send any failure to mol-answer-a-review."
-needs = ["evidence"]
-
-[[steps]]
-id = "breaks"
-title = "When reusing release evidence, keep the verified mutation record. Otherwise run `python3 -I measure/mutate_tracker.py` from measurements/, catch every mutation and save the full table to measurements/results/mutation-tracker.txt."
-needs = ["promise"]
-
-[[steps]]
 id = "message"
-title = "Write the message in plain sentences a reviewer reads once: what is now true, why, and the number behind any claim it makes; nothing the implementation log already carries at length"
-needs = ["scope"]
+title = "Write the commit message and pull request description"
+description = "Describe the change and its verification in plain sentences. For a release, include `Target release: vX.Y.Z` using the exact tag recorded by the version step. Mark an even-major release unstable."
+needs = ["version"]
 
 [[steps]]
 id = "version"
-title = 'For a release, run `git ls-remote --exit-code --refs origin "refs/tags/v<version>"` with the proposed version. Exit 2 means the tag is free. If it exists, choose the next appropriate version. Resolve other lookup failures before testing.'
+title = "Confirm and record the intended release tag"
+description = """
+Use the requested Git tag, with a `v` prefix when the requester gives a bare version. If the requester specifies a major, minor, or patch bump, fetch the base branch and tags from origin. Use `git tag --merged origin/main --sort=-version:refname` (substitute the requested base branch), and take the highest numeric `vMAJOR.MINOR.PATCH` tag that exists on origin. Restrict to a release line only when the requester specified one. Increment the requested component and reset any lower components to zero. If a release was requested without an exact tag or bump, confirm which version or bump the requester wants before proceeding. Use `unversioned` for a PR without a release target.
+Check the candidate using `git ls-remote --exit-code --refs origin "refs/tags/<tag>"`. Exit 2 means the tag is free. An existing tag requires resolving the conflict with the requester. Resolve other lookup failures before testing. Record the available candidate in the claim.
+"""
 needs = ["scope"]
+
+[steps.claim]
+statement = "The target release tag is {{ tag }}."
+"tag:" = {}
 
 [[steps]]
 id = "version-files"
-title = "For a release, set the same version in dotdiw, pyproject.toml and uv.lock in the feature PR. If the feature already merged with a published version, put the new number in a release-preparation PR. Leave published tags in place."
+title = "Keep all release version declarations in sync"
+description = "For a release, set dotdiw, pyproject.toml and uv.lock to the recorded tag's version without its v prefix, and verify all three match before closing this step. If the feature already merged with a published version, put the new number in a release-preparation PR. Then run the parent verify-using command and record its outcome with the current choice basis. If the target changes, reopen the choice and validate the new path."
 needs = ["version"]
 
 [[steps]]
@@ -83,41 +82,17 @@ title = "One commit per branch: amend or squash into the one that is there, neve
 needs = ["review"]
 
 [[steps]]
-id = "commit"
-title = "Stage only what belongs and commit"
-needs = ["sweep", "conventions", "promise", "breaks", "single"]
+id = "odd-major"
+title = "PR under an odd major tag"
+description = "Use the full validation path when the parent verification command returns full. This also covers work with no release tag."
+formula = "mol-validate-odd-major"
+when-choice = "full"
+needs = ["sweep", "conventions", "version-files", "single"]
 
 [[steps]]
-id = "verify"
-title = "Confirm the tree is clean and read the commit back, to see what actually went in"
-needs = ["commit"]
-
-[[steps]]
-id = "asked"
-title = "Stop unless a push was actually asked for. Having just committed is not a request to push, and neither is permission to commit"
-needs = ["verify"]
-
-[[steps]]
-id = "where"
-title = "Get the destination named: which remote, which branch. A branch unless main was named out loud"
-needs = ["asked"]
-
-[[steps]]
-id = "irreversible"
-title = "Before pushing to a public remote, sweep the change again and recheck any proposed release tag. A pushed commit remains reachable by SHA after a force-push."
-needs = ["where"]
-
-[[steps]]
-id = "push"
-title = "Push, to the destination that was named and nowhere else"
-needs = ["irreversible"]
-
-[[steps]]
-id = "landed"
-title = "Read back what actually landed on the remote, and say so"
-needs = ["push"]
-
-[[steps]]
-id = "present"
-title = "If the push was to a branch, give the pull request link first and on its own line, before anything else you report"
-needs = ["landed"]
+id = "even-major"
+title = "PR under an even major tag"
+description = "Use the essential validation path when the parent verification command returns essential."
+formula = "mol-validate-even-major"
+when-choice = "essential"
+needs = ["sweep", "conventions", "version-files", "single"]

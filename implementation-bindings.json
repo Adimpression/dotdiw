@@ -1,7 +1,7 @@
 {
   "trackerInterface": {
     "number": 4,
-    "digest": "2d5f786bc2829a10"
+    "digest": "ba160d0dcd0fbade"
   },
   "implementationBindings": [
     {
@@ -579,6 +579,59 @@
       "implementationMode": "inline-body",
       "privateHelpersUsed": false,
       "notes": "The callable dotdiw::TRACKERS[local][operations][operation.record-pick] records and settles the report in one SQLite transaction."
+    },
+    {
+      "bindingId": "impl.add-comment",
+      "operationId": "operation.add-comment",
+      "implementationUnit": "promise_bindings::AddComment",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false
+    },
+    {
+      "bindingId": "impl.get-comment",
+      "operationId": "operation.get-comment",
+      "implementationUnit": "promise_bindings::GetComment",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false
+    },
+    {
+      "bindingId": "impl.list-comments",
+      "operationId": "operation.list-comments",
+      "implementationUnit": "promise_bindings::ListComments",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false
+    },
+    {
+      "bindingId": "impl.beads-write-item-comment",
+      "operationId": "operation.write-item-comment",
+      "implementationUnit": "promise_bindings::BeadsWriteItemComment",
+      "implementationMode": "external-product-call-only",
+      "privateHelpersUsed": false,
+      "notes": "The tracker answers through dotdiw::TRACKERS[beads][operations][operation.write-item-comment]."
+    },
+    {
+      "bindingId": "impl.local-write-item-comment",
+      "operationId": "operation.write-item-comment",
+      "implementationUnit": "promise_bindings::LocalWriteItemComment",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.write-item-comment]."
+    },
+    {
+      "bindingId": "impl.beads-read-item-comments",
+      "operationId": "operation.read-item-comments",
+      "implementationUnit": "promise_bindings::BeadsReadItemComments",
+      "implementationMode": "external-product-call-only",
+      "privateHelpersUsed": false,
+      "notes": "The tracker answers through dotdiw::TRACKERS[beads][operations][operation.read-item-comments]."
+    },
+    {
+      "bindingId": "impl.local-read-item-comments",
+      "operationId": "operation.read-item-comments",
+      "implementationUnit": "promise_bindings::LocalReadItemComments",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.read-item-comments]."
     }
   ]
 }

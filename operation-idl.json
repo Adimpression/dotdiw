@@ -463,7 +463,10 @@
         ],
         "stepIds": [
           "step.forward-to-the-tracker",
-          "step.compare-what-was-read"
+          "step.compare-what-was-read",
+          "step.add-comment",
+          "step.get-comment",
+          "step.list-comments"
         ],
         "sliIds": [],
         "sloIds": [],
@@ -779,7 +782,9 @@
           "step.ready-items",
           "step.record-values",
           "step.record-choice",
-          "step.record-pick"
+          "step.record-pick",
+          "step.write-item-comment",
+          "step.read-item-comments"
         ],
         "sliIds": [],
         "sloIds": [],
@@ -903,6 +908,18 @@
         {
           "operationId": "operation.record-pick",
           "callPurpose": "Exercise the optional checked-report operation of the tracker interface.",
+          "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.write-item-comment",
+          "callPurpose": "Post or recover a comment on the addressed task.",
+          "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.read-item-comments",
+          "callPurpose": "Read the verified discussion thread.",
           "required": true,
           "failurePropagation": "propagate"
         }
@@ -3903,7 +3920,7 @@
       "postconditions": [
         "The record never carries a credential.",
         "The capabilities say whether needs are native or kept in a sidecar.",
-        "The shipped Beads adapter reports choices=false for choice pours without picks. The picks capability includes combined pick and choice pours.",
+        "Beads advertises ordinary choice pours only with a verified embedded checked writer. The picks capability includes combined pick and choice pours.",
         "Third-party adapters must advertise both capabilities before a combined pick and choice pour can allocate work.",
         "An adapter that can say who it acts as names them and says whether the tracker checked; never with an email address.",
         "An adapter that can say where it keeps the checkout's items names that store (storeId), as two checkouts name it alike only when they reach the same items, so that what a move into one store left unfinished holds nothing in another of the same tracker; and by an id it reads and writes only the items of that store, as Jira's reaches only its project's issues, a value handed in that it puts into a query being that one value and never more of the query, so that an item a move into another store left unfinished, which nothing here holds, nothing here writes either; it makes no item under a parent, or in a run, of another store, which a close there would not see stand open; and what holds a close it reads wherever the tracker keeps it, an open child or need of another store holding it, and a need there closed being closed for ready. Where the tracker's own search may be without a write for a while after it, as Jira's is, what holds a close, what a listing of every item and ready give, the children show gives and what a cycle check follows are not left to the search -- Jira's adapter keeps by key what was written through the dotdiw home within ten minutes, and reads by key each of those that stood under the item or in its run, or that the search lacks, so that a child made a moment ago holds its parent's close, and a step its root's, a child taken from under an item a moment ago neither holds its close nor closes a cycle through it, a need written a moment ago keeps its item out of ready, and a listing, ready and show have each such issue as it stands; and one the search has open under an item that no lookup reads -- deleted, or no longer the token's to see, which Jira's answer does not tell apart -- holds the item's close as the search has it. It takes an issue's key as Jira gives it, which reads one in any case, so that what holds a close is found under the key however it was typed; puts each part of a request's path quoted, as it does each value of a query; and closing an issue that stands closed without the reason it was to keep, as a close cut short once the issue was done leaves it, writes the reason, and closes what that close would have closed in its wake, a root whose last step it was. The reason an issue shows is that of its latest close, written since Jira says it last came to be done, so that an earlier close's is not taken for it. One site is one store however it is spelled, its scheme and host read in any case. The project's record beside the workspace is written whole and put in its place, and only where it changes, so that a reader finds the project at every moment; and the file of what was written of late is written whole beside itself and put in its place under a lock of its own, so that a write cut short loses at most its own entry. A need is refused as a cycle where what it needs waits on the item through its needs, its children or the issues poured in its run, as the local adapter refuses one. A claim's values a make is given are each kept as a write of their own, so that no one property holds more than Jira lets it. A description Jira's own editor wrote reads with its paragraphs apart, its line breaks kept and each item of a list on a line of its own."
@@ -3944,6 +3961,12 @@
           "dependencyId": "dependency.git",
           "operationRef": "product.git::config user.name",
           "callPurpose": "Under the beads adapter: the name bd records for whoever runs it, when $BEADS_ACTOR does not give one.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks comment-probe",
+          "callPurpose": "Check support for native discussion writes.",
           "failurePropagation": "propagate"
         }
       ]
@@ -4289,7 +4312,7 @@
       ],
       "postconditions": [
         "The order is enforced by the edges, not hoped for.",
-        "For formulas without picks, Beads refuses a new choice in the root or any called formula with choice-unsupported before creating any native item. Formulas that combine picks and choices need the picks capability. Ordinary pours remain available.",
+        "Beads pours ordinary choices in the root and called formulas through the checked writer. Without that writer it refuses with choice-unsupported before allocating any native item. Combined pick and choice formulas require the picks capability.",
         "Before allocating a pick pour, enforce the tracker title limits on its guard, root and every step. The pinned Beads adapter supports at most 500 UTF-8 bytes. Jira verifies that the project supports Epic and Task issue types before allocating.",
         "The step ids come back in the formula's order.",
         "The root's description and verify-using come back from show exactly as given, however the adapter stores them, a description that reads like the means included.",
@@ -5573,6 +5596,18 @@
           "callPurpose": "Exercise the optional checked-report operation of the tracker interface.",
           "required": true,
           "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.write-item-comment",
+          "callPurpose": "Post or recover a comment on the addressed task.",
+          "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.read-item-comments",
+          "callPurpose": "Read the verified discussion thread.",
+          "required": true,
+          "failurePropagation": "propagate"
         }
       ],
       "derivedFrom": [
@@ -6647,6 +6682,18 @@
       "externalCalls": [
         {
           "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::--version",
+          "callPurpose": "Identify the native version that can commit the choice and its resets under the writer gate.",
+          "failurePropagation": "translate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks probe",
+          "callPurpose": "Verify the native writer before selecting the transactional choice path.",
+          "failurePropagation": "translate"
+        },
+        {
+          "dependencyId": "dependency.beads",
           "operationRef": "product.beads::show",
           "callPurpose": "Under the beads adapter: the item read first, by the id given held whole, and after, the item as bd holds it.",
           "failurePropagation": "propagate"
@@ -6678,7 +6725,19 @@
         {
           "dependencyId": "dependency.beads",
           "operationRef": "product.beads::dotdiw-beads-picks work",
-          "callPurpose": "Compare pick evidence, reset affected work and publish the choice in one embedded transaction.",
+          "callPurpose": "Compare the choice basis, reset affected work and publish the choice in one embedded transaction.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::--version",
+          "callPurpose": "Check that the native tracker supports the embedded checked writer.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks probe",
+          "callPurpose": "Verify the native store and companion protocol before using the checked writer.",
           "failurePropagation": "propagate"
         },
         {
@@ -6799,6 +6858,502 @@
           "operationRef": "product.git::config user.name",
           "callPurpose": "The actor Beads records when the environment does not supply one. Use the system user if the checkout has no name.",
           "failurePropagation": "translate"
+        }
+      ]
+    },
+    {
+      "operationId": "operation.add-comment",
+      "name": "AddComment",
+      "summary": "Post a comment on the addressed task: Post a comment on the addressed task.",
+      "kind": "command",
+      "status": "active",
+      "visibility": "external-facing",
+      "criticality": "high",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.add-comment"
+        ],
+        "invariantIds": [
+          "invariant.one-door",
+          "invariant.one-tracker-door"
+        ],
+        "objectIds": [
+          "object.work",
+          "object.task-comment"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "mixed",
+        "networkSeparationAllowed": true,
+        "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
+      },
+      "requestType": "type.add-comment-request",
+      "responseType": "type.add-comment-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "stateTransitions": [],
+      "idempotency": {
+        "idempotencyClass": "naturally-idempotent",
+        "explanation": "A repeated submission reconciles the original write and never blindly posts again."
+      },
+      "preconditions": [
+        "An addressed tracker task."
+      ],
+      "postconditions": [
+        "Discussion can be posted to an open or closed task subject to tracker permissions.",
+        "Only a confirmed post returns completion. An uncertain outcome returns the submission ID for recovery. - Discussion does not change task status, claims, picks, choices or closure reasons. - Jira may advance its activity timestamp when a comment is added. Preserve the work revision only while the comment receipt and current native work history agree."
+      ],
+      "calls": [
+        {
+          "operationId": "operation.write-item-comment",
+          "callPurpose": "Ask the selected adapter for the typed discussion operation.",
+          "required": true,
+          "failurePropagation": "propagate"
+        }
+      ],
+      "derivedFrom": [
+        {
+          "sourceKind": "gwt-step",
+          "sourceRef": "step.add-comment",
+          "reason": "Derived from a product-visible GWT step."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "step.add-comment",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::rev-parse --show-toplevel",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.workspace",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.tracker",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        }
+      ]
+    },
+    {
+      "operationId": "operation.get-comment",
+      "name": "GetComment",
+      "summary": "Read one visible comment on the addressed task: Read one visible comment on the addressed task.",
+      "kind": "query",
+      "status": "active",
+      "visibility": "external-facing",
+      "criticality": "high",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.get-comment"
+        ],
+        "invariantIds": [
+          "invariant.one-door",
+          "invariant.one-tracker-door"
+        ],
+        "objectIds": [
+          "object.work",
+          "object.task-comment"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "mixed",
+        "networkSeparationAllowed": true,
+        "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
+      },
+      "requestType": "type.get-comment-request",
+      "responseType": "type.get-comment-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "stateTransitions": [],
+      "idempotency": {
+        "idempotencyClass": "query-only",
+        "explanation": "Reads the visible discussion without writing to it."
+      },
+      "preconditions": [
+        "An addressed tracker task."
+      ],
+      "postconditions": [
+        "The ID refers to the same comment across reads and task renames. A different allocation at the former task key cannot expose the original discussion.",
+        "Return only comments visible to this reader under the native tracker permissions."
+      ],
+      "calls": [
+        {
+          "operationId": "operation.read-item-comments",
+          "callPurpose": "Ask the selected adapter for the typed discussion operation.",
+          "required": true,
+          "failurePropagation": "propagate"
+        }
+      ],
+      "derivedFrom": [
+        {
+          "sourceKind": "gwt-step",
+          "sourceRef": "step.get-comment",
+          "reason": "Derived from a product-visible GWT step."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "step.get-comment",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::rev-parse --show-toplevel",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.workspace",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.tracker",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        }
+      ]
+    },
+    {
+      "operationId": "operation.list-comments",
+      "name": "ListComments",
+      "summary": "Page through visible comments on the addressed task: Page through visible comments on the addressed task.",
+      "kind": "query",
+      "status": "active",
+      "visibility": "external-facing",
+      "criticality": "high",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.list-comments"
+        ],
+        "invariantIds": [
+          "invariant.one-door",
+          "invariant.one-tracker-door"
+        ],
+        "objectIds": [
+          "object.work",
+          "object.task-comment"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "mixed",
+        "networkSeparationAllowed": true,
+        "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
+      },
+      "requestType": "type.list-comments-request",
+      "responseType": "type.list-comments-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "stateTransitions": [],
+      "idempotency": {
+        "idempotencyClass": "query-only",
+        "explanation": "Reads the visible discussion without writing to it."
+      },
+      "preconditions": [
+        "An addressed tracker task."
+      ],
+      "postconditions": [
+        "Return visible comments ordered by creation time, then by opaque comment ID. The cursor is bound to the addressed task.",
+        "An unavailable or incomplete native read cannot be reported as an empty successful thread."
+      ],
+      "calls": [
+        {
+          "operationId": "operation.read-item-comments",
+          "callPurpose": "Ask the selected adapter for the typed discussion operation.",
+          "required": true,
+          "failurePropagation": "propagate"
+        }
+      ],
+      "derivedFrom": [
+        {
+          "sourceKind": "gwt-step",
+          "sourceRef": "step.list-comments",
+          "reason": "Derived from a product-visible GWT step."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "step.list-comments",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::rev-parse --show-toplevel",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.workspace",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.tracker",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        }
+      ]
+    },
+    {
+      "operationId": "operation.write-item-comment",
+      "name": "WriteItemComment",
+      "summary": "Write or reconcile a comment against the exact task allocation: Write or reconcile a comment against the exact task allocation.",
+      "kind": "command",
+      "status": "active",
+      "visibility": "internal-only",
+      "criticality": "high",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.answer-through-the-tracker"
+        ],
+        "stepIds": [
+          "step.write-item-comment"
+        ],
+        "invariantIds": [
+          "invariant.one-door",
+          "invariant.one-tracker-door"
+        ],
+        "objectIds": [
+          "object.work",
+          "object.task-comment"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "mixed",
+        "networkSeparationAllowed": true,
+        "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
+      },
+      "requestType": "type.write-item-comment-request",
+      "responseType": "type.write-item-comment-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "stateTransitions": [],
+      "idempotency": {
+        "idempotencyClass": "naturally-idempotent",
+        "explanation": "A repeated submission reconciles the original write and never blindly posts again."
+      },
+      "preconditions": [
+        "An addressed tracker task."
+      ],
+      "postconditions": [
+        "The adapter addresses the verified allocation at the write. The author comes from the native account or configured tracker actor, never from the comment request.",
+        "The same submission and body return the same comment; a changed body for the same submission is refused.",
+        "If native acknowledgement is uncertain, reconcile using an exact submission receipt. A missing read-back cannot justify dispatching the same submission again.",
+        "Jira serializes attempts from one Dotdiw workspace and marks the native comment with the submission. Jira provides no atomic duplicate check for independent first submissions from different write journals."
+      ],
+      "calls": [],
+      "derivedFrom": [
+        {
+          "sourceKind": "gwt-step",
+          "sourceRef": "step.write-item-comment",
+          "reason": "Derived from a product-visible GWT step."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "step.write-item-comment",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks comments",
+          "callPurpose": "Address the native Beads discussion and preserve its author and identity.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config user.name",
+          "callPurpose": "Resolve a configured author or the checkout's tracker workspace.",
+          "failurePropagation": "translate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::show",
+          "callPurpose": "Verify the native task when reconciling an uncertain comment.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::comments",
+          "callPurpose": "Look up the reserved native comment ID after a lost reply.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks comment-probe",
+          "callPurpose": "Detect the embedded commentary writer before posting.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.workspace",
+          "callPurpose": "Resolve the checkout's local tracker store.",
+          "failurePropagation": "propagate"
+        }
+      ]
+    },
+    {
+      "operationId": "operation.read-item-comments",
+      "name": "ReadItemComments",
+      "summary": "Read the visible discussion from the exact task allocation: Read the visible discussion from the exact task allocation.",
+      "kind": "query",
+      "status": "active",
+      "visibility": "internal-only",
+      "criticality": "high",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.answer-through-the-tracker"
+        ],
+        "stepIds": [
+          "step.read-item-comments"
+        ],
+        "invariantIds": [
+          "invariant.one-door",
+          "invariant.one-tracker-door"
+        ],
+        "objectIds": [
+          "object.work",
+          "object.task-comment"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "mixed",
+        "networkSeparationAllowed": true,
+        "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
+      },
+      "requestType": "type.read-item-comments-request",
+      "responseType": "type.read-item-comments-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "stateTransitions": [],
+      "idempotency": {
+        "idempotencyClass": "query-only",
+        "explanation": "Reads the visible discussion without writing to it."
+      },
+      "preconditions": [
+        "An addressed tracker task."
+      ],
+      "postconditions": [
+        "Read native discussion by the exact task allocation. Include native author and stable comment ID.",
+        "Keep Jira lifecycle comments distinct from discussion. A discussion body beginning with closed: cannot supply the task's close reason."
+      ],
+      "calls": [],
+      "derivedFrom": [
+        {
+          "sourceKind": "gwt-step",
+          "sourceRef": "step.read-item-comments",
+          "reason": "Derived from a product-visible GWT step."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "step.read-item-comments",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.workspace",
+          "callPurpose": "Resolve the checkout's local tracker store.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::show",
+          "callPurpose": "Read the exact issue identity before and after reading the thread.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::comments",
+          "callPurpose": "Read the visible native comments.",
+          "failurePropagation": "propagate"
         }
       ]
     }
@@ -15691,6 +16246,1025 @@
       ]
     },
     {
+      "typeId": "type.add-comment-request",
+      "name": "AddCommentRequest",
+      "kind": "record",
+      "description": "Request for AddComment.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "taskCommentRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.task-comment"
+          },
+          "required": false,
+          "summary": "Reference to object.task-comment.",
+          "semanticSourceRefs": [
+            "object.task-comment"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Native task address or accepted shorthand."
+        },
+        {
+          "name": "body",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "submissionId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Opaque retry identifier, reused for the same post."
+        },
+        {
+          "name": "json",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.add-comment-response",
+      "name": "AddCommentResponse",
+      "kind": "record",
+      "description": "Response for AddComment.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "unsupported",
+              "not-installed",
+              "no-workspace",
+              "item-not-found",
+              "comment-not-found",
+              "invalid-comment",
+              "invalid-cursor",
+              "permission-denied",
+              "submission-conflict",
+              "outcome-unknown",
+              "changed-since-read"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "comment",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.task-comment"
+          },
+          "required": false
+        },
+        {
+          "name": "submissionId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.get-comment-request",
+      "name": "GetCommentRequest",
+      "kind": "record",
+      "description": "Request for GetComment.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "taskCommentRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.task-comment"
+          },
+          "required": false,
+          "summary": "Reference to object.task-comment.",
+          "semanticSourceRefs": [
+            "object.task-comment"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Native task address or accepted shorthand."
+        },
+        {
+          "name": "commentId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "json",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.get-comment-response",
+      "name": "GetCommentResponse",
+      "kind": "record",
+      "description": "Response for GetComment.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "unsupported",
+              "not-installed",
+              "no-workspace",
+              "item-not-found",
+              "comment-not-found",
+              "invalid-comment",
+              "invalid-cursor",
+              "permission-denied",
+              "submission-conflict",
+              "outcome-unknown",
+              "changed-since-read"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "comment",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.task-comment"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.list-comments-request",
+      "name": "ListCommentsRequest",
+      "kind": "record",
+      "description": "Request for ListComments.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "taskCommentRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.task-comment"
+          },
+          "required": false,
+          "summary": "Reference to object.task-comment.",
+          "semanticSourceRefs": [
+            "object.task-comment"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Native task address or accepted shorthand."
+        },
+        {
+          "name": "cursor",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "limit",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false,
+          "summary": "Page size, from 1 to 100. Default 50."
+        },
+        {
+          "name": "json",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.list-comments-response",
+      "name": "ListCommentsResponse",
+      "kind": "record",
+      "description": "Response for ListComments.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "unsupported",
+              "not-installed",
+              "no-workspace",
+              "item-not-found",
+              "comment-not-found",
+              "invalid-comment",
+              "invalid-cursor",
+              "permission-denied",
+              "submission-conflict",
+              "outcome-unknown",
+              "changed-since-read"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "comments",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "type-ref",
+              "typeId": "type.task-comment"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        },
+        {
+          "name": "nextCursor",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.write-item-comment-request",
+      "name": "WriteItemCommentRequest",
+      "kind": "record",
+      "description": "Request for WriteItemComment.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "taskCommentRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.task-comment"
+          },
+          "required": false,
+          "summary": "Reference to object.task-comment.",
+          "semanticSourceRefs": [
+            "object.task-comment"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Native task address or accepted shorthand."
+        },
+        {
+          "name": "body",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "submissionId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Opaque retry identifier, reused for the same post."
+        }
+      ]
+    },
+    {
+      "typeId": "type.write-item-comment-response",
+      "name": "WriteItemCommentResponse",
+      "kind": "record",
+      "description": "Response for WriteItemComment.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "unsupported",
+              "not-installed",
+              "no-workspace",
+              "item-not-found",
+              "comment-not-found",
+              "invalid-comment",
+              "invalid-cursor",
+              "permission-denied",
+              "submission-conflict",
+              "outcome-unknown",
+              "changed-since-read"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "comment",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.task-comment"
+          },
+          "required": false
+        },
+        {
+          "name": "submissionId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.read-item-comments-request",
+      "name": "ReadItemCommentsRequest",
+      "kind": "record",
+      "description": "Request for ReadItemComments.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "taskCommentRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.task-comment"
+          },
+          "required": false,
+          "summary": "Reference to object.task-comment.",
+          "semanticSourceRefs": [
+            "object.task-comment"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Native task address or accepted shorthand."
+        },
+        {
+          "name": "commentId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "If provided, return only the exact visible comment."
+        }
+      ]
+    },
+    {
+      "typeId": "type.read-item-comments-response",
+      "name": "ReadItemCommentsResponse",
+      "kind": "record",
+      "description": "Response for ReadItemComments.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "unsupported",
+              "not-installed",
+              "no-workspace",
+              "item-not-found",
+              "comment-not-found",
+              "invalid-comment",
+              "invalid-cursor",
+              "permission-denied",
+              "submission-conflict",
+              "outcome-unknown",
+              "changed-since-read"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "comments",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "type-ref",
+              "typeId": "type.task-comment"
+            }
+          },
+          "required": false,
+          "cardinality": "many"
+        },
+        {
+          "name": "threadId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The verified task allocation to which the cursor is bound."
+        }
+      ]
+    },
+    {
       "typeId": "type.start-named-work-request",
       "name": "StartNamedWorkRequest",
       "kind": "record",
@@ -20589,7 +22163,7 @@
             "scalar": "boolean"
           },
           "required": false,
-          "summary": "True when new choice pours without picks support conditional eligibility, completion of the selected path and reopening in the same run. An existing Beads choice can still be read, selected or reopened."
+          "summary": "True when new choice pours without picks support conditional eligibility, completion of the selected path and reopening in the same run. Beads reports this capability only with its checked writer."
         },
         {
           "name": "replacesDeletedMembers",
@@ -20635,6 +22209,15 @@
           },
           "required": false,
           "summary": "Exact migration reads return native parent and prerequisite IDs in the same identity space as allocationIdentity. Missing evidence for a retained relationship blocks the move."
+        },
+        {
+          "name": "comments",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "True when the adapter supports typed task discussion reads and writes."
         }
       ]
     },
@@ -20670,6 +22253,57 @@
           },
           "required": true,
           "summary": "True only where the tracker checked credentials; false for a name anyone could give."
+        }
+      ]
+    },
+    {
+      "typeId": "type.task-comment",
+      "name": "TaskComment",
+      "kind": "record",
+      "description": "A visible discussion entry with a tracker-scoped stable identity.",
+      "fields": [
+        {
+          "name": "commentId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Opaque persistent identity of the comment."
+        },
+        {
+          "name": "itemId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "The current task address verified by the adapter."
+        },
+        {
+          "name": "body",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "author",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.tracker-actor"
+          },
+          "required": true
+        },
+        {
+          "name": "createdAt",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Creation instant in RFC 3339 UTC."
         }
       ]
     },
@@ -21396,6 +23030,18 @@
       "reason": "Exercise the optional checked-report operation of the tracker interface."
     },
     {
+      "fromOperationId": "operation.check-tracker",
+      "toOperationId": "operation.write-item-comment",
+      "callKind": "synchronous",
+      "reason": "Post or recover a comment on the addressed task."
+    },
+    {
+      "fromOperationId": "operation.check-tracker",
+      "toOperationId": "operation.read-item-comments",
+      "callKind": "synchronous",
+      "reason": "Read the verified discussion thread."
+    },
+    {
       "fromOperationId": "operation.migrate-workspace",
       "toOperationId": "operation.list-items",
       "callKind": "asynchronous",
@@ -21496,6 +23142,24 @@
       "toOperationId": "operation.list-items",
       "callKind": "synchronous",
       "reason": "The steps poured in the run, wherever each stands now, each with its step, claim and values."
+    },
+    {
+      "fromOperationId": "operation.add-comment",
+      "toOperationId": "operation.write-item-comment",
+      "callKind": "synchronous",
+      "reason": "Ask the selected adapter for the typed discussion operation."
+    },
+    {
+      "fromOperationId": "operation.get-comment",
+      "toOperationId": "operation.read-item-comments",
+      "callKind": "synchronous",
+      "reason": "Ask the selected adapter for the typed discussion operation."
+    },
+    {
+      "fromOperationId": "operation.list-comments",
+      "toOperationId": "operation.read-item-comments",
+      "callKind": "synchronous",
+      "reason": "Ask the selected adapter for the typed discussion operation."
     },
     {
       "fromOperationId": "operation.start-named-work",
@@ -21730,6 +23394,18 @@
       "toOperationId": "operation.record-pick",
       "callKind": "synchronous",
       "reason": "Exercise the optional checked-report operation of the tracker interface."
+    },
+    {
+      "fromOperationId": "operation.answer-through-the-tracker",
+      "toOperationId": "operation.write-item-comment",
+      "callKind": "synchronous",
+      "reason": "Post or recover a comment on the addressed task."
+    },
+    {
+      "fromOperationId": "operation.answer-through-the-tracker",
+      "toOperationId": "operation.read-item-comments",
+      "callKind": "synchronous",
+      "reason": "Read the verified discussion thread."
     },
     {
       "fromOperationId": "operation.choose-a-tracker",
@@ -22912,6 +24588,128 @@
         ],
         "explanation": "This CLI command projects the pick operation."
       }
+    },
+    {
+      "bindingId": "binding.cli-add-comment",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.add-comment",
+      "affordance": {
+        "label": "dotdiw comment",
+        "shape": "Post a comment on the addressed task.",
+        "command": "dotdiw comment <id> <body> [--submission-id <id>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "<body>",
+            "to": "body"
+          },
+          {
+            "from": "--submission-id",
+            "to": "submissionId"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.add-comment"
+        ],
+        "explanation": "The command line projects the typed discussion operation."
+      }
+    },
+    {
+      "bindingId": "binding.cli-get-comment",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.get-comment",
+      "affordance": {
+        "label": "dotdiw comments",
+        "shape": "Read one visible comment on the addressed task.",
+        "command": "dotdiw comments <id> --comment <commentId> [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "--comment",
+            "to": "commentId"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.get-comment"
+        ],
+        "explanation": "The command line projects the typed discussion operation."
+      }
+    },
+    {
+      "bindingId": "binding.cli-list-comments",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.list-comments",
+      "affordance": {
+        "label": "dotdiw comments",
+        "shape": "Page through visible comments on the addressed task.",
+        "command": "dotdiw comments <id> [--cursor <cursor>] [--limit <n>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "--cursor",
+            "to": "cursor"
+          },
+          {
+            "from": "--limit",
+            "to": "limit"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.list-comments"
+        ],
+        "explanation": "The command line projects the typed discussion operation."
+      }
     }
   ],
   "implementationBindings": [
@@ -23020,7 +24818,9 @@
         "operation.ready-items",
         "operation.record-values",
         "operation.record-choice",
-        "operation.record-pick"
+        "operation.record-pick",
+        "operation.write-item-comment",
+        "operation.read-item-comments"
       ],
       "notes": "The body is dotdiw::AnswerThroughTheTracker, reached only through the door, invoke, by this operation's id; promise_bindings.py asks the door for it under this name, which is how the conformance harness calls it. test_promise.py holds the body to the calls declared here and to the door."
     },
@@ -23567,7 +25367,9 @@
         "operation.ready-items",
         "operation.record-values",
         "operation.record-choice",
-        "operation.record-pick"
+        "operation.record-pick",
+        "operation.write-item-comment",
+        "operation.read-item-comments"
       ],
       "notes": "The body is dotdiw::CheckTracker, reached only through the door, invoke, by this operation's id; promise_bindings.py asks the door for it under this name, which is how the conformance harness calls it. test_promise.py holds the body to the calls declared here and to the door."
     },
@@ -23721,6 +25523,72 @@
       "privateHelpersUsed": false,
       "calledOperationIds": [],
       "notes": "The callable dotdiw::TRACKERS[local][operations][operation.record-pick] records and settles the report in one SQLite transaction."
+    },
+    {
+      "bindingId": "impl.add-comment",
+      "operationId": "operation.add-comment",
+      "implementationUnit": "promise_bindings::AddComment",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [
+        "operation.write-item-comment"
+      ]
+    },
+    {
+      "bindingId": "impl.get-comment",
+      "operationId": "operation.get-comment",
+      "implementationUnit": "promise_bindings::GetComment",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [
+        "operation.read-item-comments"
+      ]
+    },
+    {
+      "bindingId": "impl.list-comments",
+      "operationId": "operation.list-comments",
+      "implementationUnit": "promise_bindings::ListComments",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [
+        "operation.read-item-comments"
+      ]
+    },
+    {
+      "bindingId": "impl.beads-write-item-comment",
+      "operationId": "operation.write-item-comment",
+      "implementationUnit": "promise_bindings::BeadsWriteItemComment",
+      "implementationMode": "external-product-call-only",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [],
+      "notes": "The tracker answers through dotdiw::TRACKERS[beads][operations][operation.write-item-comment]."
+    },
+    {
+      "bindingId": "impl.local-write-item-comment",
+      "operationId": "operation.write-item-comment",
+      "implementationUnit": "promise_bindings::LocalWriteItemComment",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [],
+      "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.write-item-comment]."
+    },
+    {
+      "bindingId": "impl.beads-read-item-comments",
+      "operationId": "operation.read-item-comments",
+      "implementationUnit": "promise_bindings::BeadsReadItemComments",
+      "implementationMode": "external-product-call-only",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [],
+      "notes": "The tracker answers through dotdiw::TRACKERS[beads][operations][operation.read-item-comments]."
+    },
+    {
+      "bindingId": "impl.local-read-item-comments",
+      "operationId": "operation.read-item-comments",
+      "implementationUnit": "promise_bindings::LocalReadItemComments",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [],
+      "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.read-item-comments]."
     }
   ],
   "projections": [
