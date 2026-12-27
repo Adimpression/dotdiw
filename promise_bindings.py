@@ -593,6 +593,51 @@ def BeadsRecordPick(request: Any) -> Any:
 @journey("journey.answer-through-the-tracker")
 def LocalRecordPick(request: Any) -> Any:
     return load_dotdiw().invoke_adapter("local", "operation.record-pick", request)
+
+
+@journey("journey.run-a-tracker-command")
+def AddComment(request: Any) -> Any:
+    return load_dotdiw().invoke("operation.add-comment", request)
+
+
+@journey("journey.run-a-tracker-command")
+def GetComment(request: Any) -> Any:
+    return load_dotdiw().invoke("operation.get-comment", request)
+
+
+@journey("journey.run-a-tracker-command")
+def ListComments(request: Any) -> Any:
+    return load_dotdiw().invoke("operation.list-comments", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def WriteItemComment(request: Any) -> Any:
+    return load_dotdiw().invoke_tracker("operation.write-item-comment", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def BeadsWriteItemComment(request: Any) -> Any:
+    return load_dotdiw().invoke_adapter("beads", "operation.write-item-comment", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def LocalWriteItemComment(request: Any) -> Any:
+    return load_dotdiw().invoke_adapter("local", "operation.write-item-comment", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def ReadItemComments(request: Any) -> Any:
+    return load_dotdiw().invoke_tracker("operation.read-item-comments", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def BeadsReadItemComments(request: Any) -> Any:
+    return load_dotdiw().invoke_adapter("beads", "operation.read-item-comments", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def LocalReadItemComments(request: Any) -> Any:
+    return load_dotdiw().invoke_adapter("local", "operation.read-item-comments", request)
 # <<< end bindings
 # fmt: on
 

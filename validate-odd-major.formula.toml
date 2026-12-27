@@ -1,0 +1,32 @@
+formula = "mol-validate-odd-major"
+description = "Validate a pull request under an odd major tag or an unversioned pull request. The parent pull request formula selects this path. Run the promise check, the full test suite and the mutation campaign before committing."
+examples = [
+  "Validate the pull request under an odd major tag",
+  "Run the full pull request validation for an unversioned change",
+  "Run the mutation campaign and all suites for the odd major release",
+]
+version = 1
+type = "workflow"
+
+[[steps]]
+id = "evidence"
+title = "Check whether a version-only release can reuse verified evidence"
+description = "For release preparation, record the verified base commit. Reuse its evidence only if the diff is limited to version declarations, version assertions and release instructions. Check that runtime logic and dependencies are identical."
+
+[[steps]]
+id = "promise"
+title = "Run the full promise check and test suite"
+description = "When reusing verified release evidence, check the version output, changed tests and release workflow. Otherwise pour `dotdiw mol pour mol-check-promise-artifacts` and follow it through on the tree to be committed, then run `python3 -I suites.py all`. Send failures back through mol-answer-a-review."
+needs = ["evidence"]
+
+[[steps]]
+id = "breaks"
+title = "Run the full mutation campaign and record the results"
+description = "When reusing verified release evidence, keep its mutation record. Otherwise run `python3 -I measure/mutate_tracker.py` from measurements/ on the tree to be committed. Record every result in measurements/results/mutation-tracker.txt. Send any surviving mutation back through mol-answer-a-review."
+needs = ["promise"]
+
+[[steps]]
+id = "finish"
+title = "Finish the odd-major pull request after the full checks pass"
+formula = "mol-publish-after-validation"
+needs = ["breaks"]

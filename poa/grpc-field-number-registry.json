@@ -1,5 +1,33 @@
 {
   "messages": {
+    "AddCommentRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "taskCommentRef": 4,
+        "root": 5,
+        "tracker": 6,
+        "id": 7,
+        "body": 8,
+        "submissionId": 9,
+        "json": 10
+      },
+      "reserved": []
+    },
+    "AddCommentResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "reason": 5,
+        "exitCode": 6,
+        "comment": 7,
+        "submissionId": 8
+      },
+      "reserved": []
+    },
     "AddNeedRequest": {
       "fields": {
         "correlationId": 1,
@@ -597,6 +625,32 @@
       },
       "reserved": []
     },
+    "GetCommentRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "taskCommentRef": 4,
+        "root": 5,
+        "tracker": 6,
+        "id": 7,
+        "commentId": 8,
+        "json": 9
+      },
+      "reserved": []
+    },
+    "GetCommentResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "reason": 5,
+        "exitCode": 6,
+        "comment": 7
+      },
+      "reserved": []
+    },
     "HandmadeProcedure": {
       "fields": {
         "workRef": 1,
@@ -664,6 +718,34 @@
         "openQuestionRefs": 4,
         "text": 5,
         "exitCode": 6
+      },
+      "reserved": []
+    },
+    "ListCommentsRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "taskCommentRef": 4,
+        "root": 5,
+        "tracker": 6,
+        "id": 7,
+        "cursor": 8,
+        "limit": 9,
+        "json": 10
+      },
+      "reserved": []
+    },
+    "ListCommentsResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "reason": 5,
+        "exitCode": 6,
+        "comments": 7,
+        "nextCursor": 8
       },
       "reserved": []
     },
@@ -984,6 +1066,14 @@
       },
       "reserved": []
     },
+    "PourAllocationRefs": {
+      "fields": {
+        "rootId": 1,
+        "guardId": 2,
+        "stepIdsByKey": 3
+      },
+      "reserved": []
+    },
     "PourProcedureRequest": {
       "fields": {
         "correlationId": 1,
@@ -1055,14 +1145,6 @@
       },
       "reserved": []
     },
-    "PourAllocationRefs": {
-      "fields": {
-        "rootId": 1,
-        "guardId": 2,
-        "stepIdsByKey": 3
-      },
-      "reserved": []
-    },
     "PouredCall": {
       "fields": {
         "step": 1,
@@ -1080,6 +1162,33 @@
         "message": 1,
         "targetRefs": 2,
         "blocking": 3
+      },
+      "reserved": []
+    },
+    "ReadItemCommentsRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "taskCommentRef": 4,
+        "root": 5,
+        "tracker": 6,
+        "id": 7,
+        "commentId": 8
+      },
+      "reserved": []
+    },
+    "ReadItemCommentsResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "reason": 5,
+        "exitCode": 6,
+        "tracker": 7,
+        "comments": 8,
+        "threadId": 9
       },
       "reserved": []
     },
@@ -1650,6 +1759,16 @@
       },
       "reserved": []
     },
+    "TaskComment": {
+      "fields": {
+        "commentId": 1,
+        "itemId": 2,
+        "body": 3,
+        "author": 4,
+        "createdAt": 5
+      },
+      "reserved": []
+    },
     "TeachTheConventionsRequest": {
       "fields": {
         "correlationId": 1,
@@ -1707,7 +1826,8 @@
         "recoverableAllocations": 12,
         "picks": 13,
         "publishesRunInventory": 14,
-        "nativeRelationshipIds": 15
+        "nativeRelationshipIds": 15,
+        "comments": 16
       },
       "reserved": []
     },
@@ -1953,6 +2073,34 @@
         "left": 8,
         "reason": 9,
         "exitCode": 10
+      },
+      "reserved": []
+    },
+    "WriteItemCommentRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "taskCommentRef": 4,
+        "root": 5,
+        "tracker": 6,
+        "id": 7,
+        "body": 8,
+        "submissionId": 9
+      },
+      "reserved": []
+    },
+    "WriteItemCommentResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "reason": 5,
+        "exitCode": 6,
+        "tracker": 7,
+        "comment": 8,
+        "submissionId": 9
       },
       "reserved": []
     },

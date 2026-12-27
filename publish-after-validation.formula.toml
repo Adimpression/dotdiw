@@ -1,0 +1,54 @@
+formula = "mol-publish-after-validation"
+description = "Finish a pull request after the selected odd-major or even-major validation has passed in the parent pull request run. Commit the verified scope and honor the user's push request and destination."
+examples = [
+  "Finish the pull request after its selected validation has passed",
+  "Verify the staged commit after the pull request validation checks",
+  "Check the authorized push destination after the pull request validation",
+]
+version = 2
+type = "workflow"
+
+[[steps]]
+id = "commit"
+title = "Stage only what belongs and commit"
+
+[[steps]]
+id = "verify"
+title = "Confirm the tree is clean and read the commit back, to see what actually went in"
+needs = ["commit"]
+
+[[steps]]
+id = "asked"
+title = "Stop unless a push was actually asked for. Having just committed is not a request to push, and neither is permission to commit"
+needs = ["verify"]
+
+[[steps]]
+id = "where"
+title = "Get the destination named: which remote, which branch. A branch unless main was named out loud"
+needs = ["asked"]
+
+[[steps]]
+id = "irreversible"
+title = "Before pushing to a public remote, sweep the change again and recheck any proposed release tag. A pushed commit remains reachable by SHA after a force-push."
+needs = ["where"]
+
+[[steps]]
+id = "push"
+title = "Push, to the destination that was named and nowhere else"
+needs = ["irreversible"]
+
+[[steps]]
+id = "landed"
+title = "Read back what actually landed on the remote, and say so"
+needs = ["push"]
+
+[[steps]]
+id = "pull-request"
+title = "Open or update the pull request from the pushed branch"
+description = "Use the reviewed commit subject and body. For a release, verify the PR description contains `Target release: vX.Y.Z` with the exact available tag recorded in the parent run."
+needs = ["landed"]
+
+[[steps]]
+id = "present"
+title = "Give the pull request link first, on its own line"
+needs = ["pull-request"]

@@ -897,6 +897,128 @@
         ],
         "explanation": "This CLI command projects the pick operation."
       }
+    },
+    {
+      "bindingId": "binding.cli-add-comment",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.add-comment",
+      "affordance": {
+        "label": "dotdiw comment",
+        "shape": "Post a comment on the addressed task.",
+        "command": "dotdiw comment <id> <body> [--submission-id <id>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "<body>",
+            "to": "body"
+          },
+          {
+            "from": "--submission-id",
+            "to": "submissionId"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.add-comment"
+        ],
+        "explanation": "The command line projects the typed discussion operation."
+      }
+    },
+    {
+      "bindingId": "binding.cli-get-comment",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.get-comment",
+      "affordance": {
+        "label": "dotdiw comments",
+        "shape": "Read one visible comment on the addressed task.",
+        "command": "dotdiw comments <id> --comment <commentId> [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "--comment",
+            "to": "commentId"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.get-comment"
+        ],
+        "explanation": "The command line projects the typed discussion operation."
+      }
+    },
+    {
+      "bindingId": "binding.cli-list-comments",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.list-comments",
+      "affordance": {
+        "label": "dotdiw comments",
+        "shape": "Page through visible comments on the addressed task.",
+        "command": "dotdiw comments <id> [--cursor <cursor>] [--limit <n>] [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "--cursor",
+            "to": "cursor"
+          },
+          {
+            "from": "--limit",
+            "to": "limit"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.list-comments"
+        ],
+        "explanation": "The command line projects the typed discussion operation."
+      }
     }
   ]
 }

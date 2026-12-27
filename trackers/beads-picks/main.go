@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ import (
 	"github.com/steveyegge/beads/internal/storage/embeddeddolt"
 	"github.com/steveyegge/beads/internal/storage/issueops"
 	"github.com/steveyegge/beads/internal/types"
+	"github.com/steveyegge/beads/internal/utils"
 	"github.com/steveyegge/beads/internal/validation"
 	publicops "github.com/steveyegge/beads/issueops"
 	"gopkg.in/yaml.v3"
@@ -2567,9 +2569,78 @@ func publishMigratedRun(dir, actor string, input io.Reader) error {
 	})
 }
 
+type commentTransaction interface {
+	DotdiwComment(context.Context, *beads.Issue, string, string, string) (*types.Comment, bool, error)
+}
+
+func writeComment(dir, actor string, input io.Reader, output io.Writer) error {
+	var request struct {
+		Item       string
+		Submission string
+		Body       string
+	}
+	if err := json.NewDecoder(input).Decode(&request); err != nil {
+		return err
+	}
+	if request.Submission == "" || strings.TrimSpace(request.Body) == "" {
+		return errors.New("comment body and submission are required")
+	}
+	digest := sha256.Sum256([]byte("dotdiw-comment\x00" + request.Submission))
+	// The native column takes a UUID-sized string. Its reserved value is
+	// deterministic across processes, retries and Beads workspace restores.
+	raw := hex.EncodeToString(digest[:16])
+	commentID := raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
+	reply := struct {
+		Comment *types.Comment `json:"comment,omitempty"`
+		Reason  string         `json:"reason,omitempty"`
+	}{}
+	err := withStore(dir, false, true, func(ctx context.Context, store beads.Storage, _ selectiveCloser, restricted error) error {
+		if restricted != nil {
+			reply.Reason = "permission-denied"
+			return nil
+		}
+		return store.RunInTransaction(ctx, "bd: comment "+request.Item, func(tx beads.Transaction) error {
+			writer, ok := tx.(commentTransaction)
+			if !ok {
+				reply.Reason = "unsupported"
+				return nil
+			}
+			// Resolve the address under the same gate and transaction as the insert.
+			id, err := utils.ResolvePartialIDExact(ctx, tx, request.Item)
+			if err != nil {
+				reply.Reason = "item-not-found"
+				return nil
+			}
+			issue, err := tx.GetIssue(ctx, id)
+			if err != nil {
+				return err
+			}
+			if issue == nil {
+				reply.Reason = "item-not-found"
+				return nil
+			}
+			comment, conflict, err := writer.DotdiwComment(ctx, issue, commentID, actor, request.Body)
+			if conflict {
+				reply.Reason = "submission-conflict"
+			} else {
+				reply.Comment = comment
+			}
+			return err
+		})
+	})
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(output).Encode(reply)
+}
+
 func main() {
 	var err error
 	switch {
+	case len(os.Args) == 2 && os.Args[1] == "comment-probe":
+		fmt.Println("dotdiw-beads-comments-v1")
+	case len(os.Args) == 4 && os.Args[1] == "comments" && os.Args[3] != "":
+		err = writeComment(os.Args[2], os.Args[3], os.Stdin, os.Stdout)
 	case len(os.Args) == 4 && os.Args[1] == "retire-pour":
 		var archive string
 		archive, err = retirePour(os.Args[2], os.Args[3])

@@ -34,6 +34,7 @@ itself.
 
 import ast
 import contextlib
+import copy
 import datetime
 import fcntl
 import glob
@@ -57,6 +58,7 @@ import threading
 import time
 import tomllib
 import unittest
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -120,6 +122,18 @@ def load_module(name, path=DOTDIW):
     sys.modules[name] = module
     loader.exec_module(module)
     return module
+
+
+def ok_reply(test, operation, /, *args, **kwargs):
+    reply = operation(*args, **kwargs)
+    test.assertEqual(reply["status"], "completed", reply)
+    return reply
+
+
+def ok_command(test, command, /, *args, **kwargs):
+    code, output = command(*args, **kwargs)
+    test.assertEqual(code, 0, output)
+    return code, output
 
 
 def dotdiw_at(tag):
@@ -1577,38 +1591,107 @@ class TheBeadsAdapter(InterfaceRecords, unittest.TestCase):
         self.assertIn("Nothing was poured", refused["summary"])
         self.assertEqual(self.ask("list-items", scope="all")["items"], [])
 
-    def test_new_choice_pours_are_refused_before_any_native_items_are_created(self):
+    def test_choice_pours_without_checked_writer_refuse_before_allocation(self):
         self.ask("open-tracker", prefix="w")
-        self.assertFalse(self.ask("describe-tracker")["info"]["choices"])
-        choice = {"options": ["send"], "needs": ["prepare"], "chooser": "human"}
-        steps = [
-            {"id": "prepare", "title": "Prepare"},
-            {"id": "send", "title": "Send", "whenChoice": "send"},
-        ]
-        ordinary = self.ask("pour-steps", title="Ordinary", formulaRef="ordinary", steps=steps[:1])
-        self.assertEqual(ordinary["status"], "completed", ordinary)
+        self.assertEqual(self.ask("create-item", title="Independent task")["status"], "completed")
         before = self.ask("list-items", scope="all")["items"]
         self.repo.write("renewal.formula.toml", RENEWAL_CHOICE)
         self.repo.write(
             "wrapper.formula.toml",
             'formula="wrapper"\n[[steps]]\nid="call"\ntitle="Call"\nformula="handle-renewal-reply"\n',
         )
-        for formula in ("handle-renewal-reply", "wrapper"):
-            result = self.m.invoke(
-                "operation.pour-procedure",
-                {"root": self.repo.path, "tracker": "beads", "ident": formula},
-            )
-            self.assertEqual(result.get("reason"), "choice-unsupported", result)
-        for declaration in (
-            {"choice": choice, "steps": steps},
-            {"steps": [dict(steps[0], choice=choice)]},
-            {"steps": steps},
-        ):
+        with mock.patch.dict(os.environ, DOTDIW_BEADS_PICK_BRIDGE="/missing/writer"):
+            self.assertFalse(self.ask("describe-tracker")["info"]["choices"])
+            for formula in ("handle-renewal-reply", "wrapper"):
+                result = self.m.invoke(
+                    "operation.pour-procedure",
+                    {"root": self.repo.path, "tracker": "beads", "ident": formula},
+                )
+                self.assertEqual(result.get("reason"), "choice-unsupported", result)
             result = self.ask(
-                "pour-steps", title="Unsupported", formulaRef="unsupported", **declaration
+                "pour-steps",
+                title="Unsupported",
+                formulaRef="unsupported",
+                choice={"options": ["send"], "needs": ["prepare"], "chooser": "human"},
+                steps=[
+                    {"id": "prepare", "title": "Prepare"},
+                    {"id": "send", "title": "Send", "whenChoice": "send"},
+                ],
             )
             self.assertEqual(result.get("reason"), "choice-unsupported", result)
         self.assertEqual(self.ask("list-items", scope="all")["items"], before)
+
+    @unittest.skipUnless(have_checked_beads(), "The checked Beads writer is required")
+    def test_pinned_beads_pours_and_settles_a_choice_with_a_conditional_call(self):
+        self.ask("open-tracker", prefix="w")
+        self.assertTrue(self.ask("describe-tracker")["info"]["choices"])
+        self.repo.write(
+            "profile.formula.toml",
+            'formula="profile"\n[[steps]]\nid="check"\ntitle="Validate"\n',
+        )
+        self.repo.write(
+            "select.formula.toml",
+            'formula="select"\n[choice]\noptions=["odd","even"]\nneeds=["prepare"]\nchooser="map"\n'
+            '[[steps]]\nid="prepare"\ntitle="Prepare"\n'
+            '[[steps]]\nid="odd"\ntitle="Odd validation"\nformula="profile"\nwhen-choice="odd"\n'
+            '[[steps]]\nid="even"\ntitle="Even validation"\nwhen-choice="even"\n',
+        )
+        poured = self.m.invoke(
+            "operation.pour-procedure",
+            {"root": self.repo.path, "tracker": "beads", "ident": "select"},
+        )
+        self.assertEqual(poured["status"], "completed", poured)
+        root = poured["moleculeRef"]
+        prepare, odd, even = poured["stepRefs"]
+        (leaf,) = poured["calls"][0]["stepRefs"]
+        observed = TrackerObservations()
+        graph = tracker_graph(
+            root,
+            prepare,
+            odd,
+            even,
+            leaf,
+            members={root: [prepare, odd, even], odd: [leaf]},
+            branches={odd: (root, "odd"), even: (root, "even")},
+            scopes={leaf: {"caller": odd}},
+            automatic=(odd, root),
+        )
+
+        def snapshot():
+            _, output = ok_command(self, self.repo.bd, "list", "--all", "--json", "-n", "0")
+            native = {row["id"]: row["status"] for row in json.loads(output)}
+            return {key: native[key] for key in (root, prepare, odd, even, leaf)}
+
+        def ready(facts, watch):
+            reply = self.ask("ready-items")
+            self.assertEqual(reply["status"], "completed", reply)
+            observed.ready(
+                graph, snapshot(), [item["id"] for item in reply["items"]], facts=facts, watch=watch
+            )
+
+        ready({root: ""}, [prepare, even, leaf])
+        self.assertEqual(self.ask("close-item", id=prepare)["status"], "completed")
+
+        def decision():
+            return self.m.invoke(
+                "operation.read-run", {"root": self.repo.path, "tracker": "beads", "id": root}
+            )["run"]["choice"]
+
+        selected = self.ask("record-choice", id=root, outcome="odd", basis=decision()["basis"])
+        self.assertEqual(selected["status"], "completed", selected)
+        facts = {root: decision()["outcome"]}
+        self.assertEqual(facts, {root: "odd"})
+        ready(facts, [even, leaf])
+        events = observed.trace(graph, snapshot())
+        closed = self.ask("close-item", id=leaf)
+        events.append(
+            dict(operation="close", target=leaf, facts=facts, returned=closed, saved=snapshot())
+        )
+        observed.verify(self, closed)
+
+        reopened = self.ask("record-choice", id=root, reopen=True, basis=decision()["basis"])
+        self.assertEqual(reopened["status"], "completed", reopened)
+        self.assertTrue(all(status == "open" for status in snapshot().values()))
 
     def test_a_migration_resumes_the_item_created_before_its_revision_read_failed(self):
         self.ask("open-tracker", prefix="w")
@@ -4032,9 +4115,7 @@ class TheLocalAdapter(InterfaceRecords, unittest.TestCase):
                 )["item"]["id"]
                 self.assertIn(member, self.ask("close-item", id=owner)["blockedBy"])
                 self.assertNotIn(owner, {r["id"] for r in self.ask("ready-items")["items"]})
-                self.assertEqual(
-                    self.ask("close-item", id=member, keepOpen=[owner])["status"], "completed"
-                )
+                ok_reply(self, self.ask, "close-item", id=member, keepOpen=[owner])
                 self.assertIn(owner, {r["id"] for r in self.ask("ready-items")["items"]})
 
     def test_it_names_nobody(self):
@@ -4303,6 +4384,23 @@ class TheLocalAdapter(InterfaceRecords, unittest.TestCase):
 
     def test_a_poured_root_closes_with_its_last_step(self):
         self.ask("open-tracker", prefix="t")
+        observed = TrackerObservations()
+
+        def close_sequence(graph, actions):
+            def state():
+                return {
+                    item: self.ask("show-item", id=item)["item"]["status"]
+                    for item in graph["tasks"]
+                }
+
+            events = observed.trace(graph, state(), fresh=True)
+            replies = []
+            for item, fields in actions:
+                result = self.ask("close-item", id=item, **fields)
+                observe_tracker_work(events, item, "close", result, state(), ordered=True)
+                replies.append(result)
+            return replies
+
         poured = self.ask(
             "pour-steps",
             formulaRef="mol-x",
@@ -4310,12 +4408,15 @@ class TheLocalAdapter(InterfaceRecords, unittest.TestCase):
             steps=[{"id": "a", "title": "A"}, {"id": "b", "title": "B", "needs": ["a"]}],
         )
         a, b = poured["stepIds"]
-        self.assertEqual(self.ask("close-item", id=a)["closedIds"], [a])
-        self.assertEqual(
-            self.ask("close-item", id=b, closeReason="done")["closedIds"], [b, poured["rootId"]]
+        root_id = poured["rootId"]
+        close_sequence(
+            tracker_graph(
+                root_id, a, b, needs={b: [a]}, members={root_id: [a, b]}, automatic=[root_id]
+            ),
+            [(a, {}), (b, {"closeReason": "done"})],
         )
-        root = self.ask("show-item", id=poured["rootId"])["item"]
-        self.assertEqual((root["status"], root["reason"]), ("closed", "every step closed"))
+        root = self.ask("show-item", id=root_id)["item"]
+        self.assertEqual(root["reason"], "every step closed")
         # And with the last item made under it by hand, which is of no run:
         # its parent, a poured root, closes with it.
         again = self.ask(
@@ -4323,18 +4424,22 @@ class TheLocalAdapter(InterfaceRecords, unittest.TestCase):
         )
         under = self.ask("create-item", title="By hand", parent=again["rootId"])["item"]
         self.assertIsNone(under.get("run"), under)
-        self.assertEqual(
-            self.ask("close-item", id=again["stepIds"][0])["closedIds"], [again["stepIds"][0]]
-        )
-        self.assertEqual(
-            self.ask("close-item", id=under["id"])["closedIds"], [under["id"], again["rootId"]]
+        root_id, (step,) = again["rootId"], again["stepIds"]
+        hand = under["id"]
+        close_sequence(
+            tracker_graph(
+                root_id, step, hand, members={root_id: [step, hand]}, automatic=[root_id]
+            ),
+            [(step, {}), (hand, {})],
         )
         # A plain parent is the worker's to close; a cycle is refused.
         p = self.ask("create-item", title="P")["item"]["id"]
         c = self.ask("create-item", title="C", parent=p)["item"]["id"]
-        self.assertEqual(self.ask("close-item", id=p)["blockedBy"], [c])
-        self.assertEqual(self.ask("close-item", id=c)["closedIds"], [c])
-        self.assertEqual(self.ask("close-item", id=p)["closedIds"], [p])
+        blocked, _, _ = close_sequence(
+            tracker_graph(p, c, members={p: [c]}), [(p, {}), (c, {}), (p, {})]
+        )
+        self.assertEqual(blocked["blockedBy"], [c])
+        observed.verify(self)
         x = self.ask("create-item", title="X")["item"]["id"]
         y = self.ask("create-item", title="Y")["item"]["id"]
         self.assertEqual(self.ask("add-need", id=x, needs=y)["status"], "completed")
@@ -4375,11 +4480,21 @@ class TheLocalAdapter(InterfaceRecords, unittest.TestCase):
 
         self.m.local_waiting = waiting
         self.addCleanup(setattr, self.m, "local_waiting", real)
+        before: dict[str, list[str]] = {a: [], b: []}
         out = self.ask("add-need", id=a, needs=b)
-        self.assertEqual(out["status"], "completed", out)
         self.assertEqual(seen, ["database is locked"])
         self.m.local_waiting = real
-        self.assertEqual(self.ask("add-need", id=b, needs=a)["reason"], "cycle")
+        observed = TrackerObservations()
+
+        def edges():
+            return {item: self.ask("show-item", id=item)["item"]["needs"] for item in before}
+
+        first = {a: [b], b: []}
+        observed.edit(before, first, out["status"], edges())
+        refused = self.ask("add-need", id=b, needs=a)
+        self.assertEqual(refused["reason"], "cycle")
+        observed.edit(first, {a: [b], b: [a]}, refused["status"], edges())
+        observed.verify(self)
 
     def a_root_its_step_and_a_task(self):
         """A poured root, the one step it waits on, and a task of its own."""
@@ -4398,14 +4513,47 @@ class TheLocalAdapter(InterfaceRecords, unittest.TestCase):
         the step cannot need the root, nor the root stand under the step or
         under itself."""
         root, step, _ = self.a_root_its_step_and_a_task()
-        for operation, request in (
-            ("add-need", {"id": step, "needs": root}),
-            ("update-item", {"id": root, "parent": step}),
-            ("update-item", {"id": root, "parent": root}),
+        observed = TrackerObservations()
+
+        def edges():
+            rows = {key: self.ask("show-item", id=key)["item"] for key in (root, step)}
+            return {
+                item: list(
+                    dict.fromkeys(
+                        [
+                            *row["needs"],
+                            *(
+                                other
+                                for other, record in rows.items()
+                                if record.get("parent") == item or record.get("run") == item
+                            ),
+                        ]
+                    )
+                )
+                for item, row in rows.items()
+            }
+
+        before = edges()
+        for operation, request, proposal in (
+            ("add-need", {"id": step, "needs": root}, {root: [step], step: [root]}),
+            ("update-item", {"id": root, "parent": step}, {root: [step], step: [root]}),
+            ("update-item", {"id": root, "parent": root}, {root: [step, root], step: []}),
         ):
             out = self.ask(operation, **request)
             self.assertEqual(out.get("reason"), "cycle", (operation, request, out))
-        self.assertEqual(self.ask("close-item", id=step)["closedIds"], [step, root])
+            observed.edit(before, proposal, out["status"], edges())
+        graph = tracker_graph(root, step, members={root: [step]}, automatic=[root])
+        state = {ident: self.ask("show-item", id=ident)["item"]["status"] for ident in (root, step)}
+        events = observed.trace(graph, state)
+        closed = self.ask("close-item", id=step)
+        observe_tracker_work(
+            events,
+            step,
+            "close",
+            closed,
+            {ident: self.ask("show-item", id=ident)["item"]["status"] for ident in (root, step)},
+        )
+        observed.verify(self)
 
     def test_the_last_step_closes_the_root_of_its_run_wherever_it_stands(self):
         """Inside the adapter, in the close's own write: a step moved under
@@ -4417,11 +4565,22 @@ class TheLocalAdapter(InterfaceRecords, unittest.TestCase):
         second = self.ask(
             "pour-steps", formulaRef="n", title="n", steps=[{"id": "b", "title": "B"}]
         )
-        moved = second["stepIds"][0]
-        out = self.ask("update-item", id=moved, parent=first["rootId"])
-        self.assertEqual(out["status"], "completed", out)
-        self.assertEqual(self.ask("close-item", id=moved)["closedIds"], [moved, second["rootId"]])
-        self.assertEqual(self.ask("show-item", id=first["rootId"])["item"]["status"], "open")
+        own, moved = first["stepIds"][0], second["stepIds"][0]
+        roots = first["rootId"], second["rootId"]
+        graph = tracker_graph(
+            *roots, own, moved, members={roots[0]: [own, moved], roots[1]: [moved]}, automatic=roots
+        )
+        ok_reply(self, self.ask, "update-item", id=moved, parent=roots[0])
+
+        def state():
+            return {key: self.ask("show-item", id=key)["item"]["status"] for key in graph["tasks"]}
+
+        observed = TrackerObservations()
+        events = observed.trace(graph, state())
+        observe_tracker_work(
+            events, moved, "close", self.ask("close-item", id=moved), state(), ordered=True
+        )
+        observed.verify(self)
 
     def test_a_parent_and_a_need_cannot_close_a_cycle_between_them(self):
         """A root put under a task while that task is made to need the root's
@@ -4486,8 +4645,7 @@ class TheLocalAdapter(InterfaceRecords, unittest.TestCase):
 
         self.m.local_blockers = blockers
         self.addCleanup(setattr, self.m, "local_blockers", real)
-        out = self.ask("close-item", id=a)
-        self.assertEqual(out["status"], "completed", out)
+        ok_reply(self, self.ask, "close-item", id=a)
         self.assertEqual(seen, ["database is locked"])
         self.assertEqual(self.ask("show-item", id=a)["item"]["needs"], [])
 
@@ -4876,20 +5034,31 @@ id = "first"
 title = "The first step"
 """
 
-    def test_a_need_on_a_step_declared_later_pours(self):
+    def test_formula_dependency_order_and_cycle_refusal(self):
         self.adopted()
+        observed = TrackerObservations()
+        plan = {"first": [], "second": ["first"]}
         self.repo.write("backwards.formula.toml", self.FIRST_DECLARED_LAST)
         self.repo.git("add", "-A")
         self.repo.git("commit", "-qm", "the backwards one")
         code, out = self.dotdiw("mol", "pour", "mol-backwards")
         self.assertEqual(code, 0, out)
         root = group1(r"Root issue: (\S+)", out)
-        code, out = self.dotdiw("list", "--all", "--json")
-        rows = {r["title"]: r for r in json.loads(out) if r.get("parent") == root}
-        self.assertEqual(rows["The second step"]["needs"], [rows["The first step"]["id"]])
 
-    def test_a_cycle_among_steps_is_refused_and_writes_nothing(self):
-        self.adopted()
+        def inventory():
+            code, out = self.dotdiw("list", "--all", "--json")
+            self.assertEqual(code, 0, out)
+            return json.loads(out)
+
+        rows = inventory()
+        allocated = {row["title"]: row["id"] for row in rows if row.get("parent") == root}
+        before = {row["id"]: row["needs"] for row in rows}
+        observed.record(
+            "allocations",
+            authored={"edges": plan, "ranks": order_proof(plan)["ranks"]},
+            ids={step: allocated["The %s step" % step] for step in plan},
+            saved={row["id"]: row["needs"] for row in rows if row.get("parent") == root},
+        )
         self.repo.write(
             "loop.formula.toml",
             self.FIRST_DECLARED_LAST.replace("mol-backwards", "mol-loop").replace(
@@ -4902,8 +5071,14 @@ title = "The first step"
         self.assertEqual(code, 1, out)
         self.assertIn("cycle", out)
         self.assertNotIn("Traceback", out)
-        code, out = self.dotdiw("list", "--all", "--json")
-        self.assertEqual(json.loads(out), [])
+        proposed = dict(before, first=["second"], second=["first"])
+        observed.edit(
+            before,
+            proposed,
+            "failed" if code else "completed",
+            {row["id"]: row["needs"] for row in inventory()},
+        )
+        observed.verify(self)
 
     def test_creates_at_once_all_land(self):
         """Eight processes on one store: each waits its turn, and each id is
@@ -5553,8 +5728,7 @@ class TheMeansToProveARun(unittest.TestCase):
         self.repo.git("remote", "add", "origin", "git@example.invalid:acme/shop.git")
         self.repo.git("add", "-A")
         self.repo.git("commit", "-qm", "the project as it stands")
-        code, out = self.dotdiw("init", "--prefix", "w")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.dotdiw, "init", "--prefix", "w")
 
     def dotdiw(self, *args):
         return self.repo.dotdiw(*args, env=self.env)
@@ -5570,12 +5744,10 @@ class TheMeansToProveARun(unittest.TestCase):
         self.repo.git("commit", "-qm", "the means changed")
 
     def test_a_pour_shows_the_means_and_the_root_keeps_them(self):
-        code, out = self.dotdiw("formula", "pour", "mol-ship-the-package")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.dotdiw, "formula", "pour", "mol-ship-the-package")
         self.assertIn("Verify using:\n" + "".join("  %s\n" % m for m in self.MEANS), out)
         root = group1("Root issue: (\\S+)", out)
-        code, out = self.dotdiw("show", root, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.dotdiw, "show", root, "--json")
         shown = json.loads(out)
         self.assertEqual(shown["kind"], "root")
         self.assertEqual(shown["verifyUsing"], self.MEANS)
@@ -5585,12 +5757,10 @@ class TheMeansToProveARun(unittest.TestCase):
         self.assertEqual(json.loads(out)["verifyUsing"], self.MEANS)
 
     def test_formula_list_carries_them_in_json_and_keeps_its_line(self):
-        code, out = self.dotdiw("formula", "list", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.dotdiw, "formula", "list", "--json")
         held = [f for f in json.loads(out) if f["formula"] == "mol-ship-the-package"]
         self.assertEqual(held[0]["verifyUsing"], self.MEANS)
-        code, out = self.dotdiw("formula", "list")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.dotdiw, "formula", "list")
         self.assertNotIn("run:make smoke-test", out)
 
     def test_the_means_are_never_run_or_matched(self):
@@ -5670,10 +5840,8 @@ class TheMeansToProveARun(unittest.TestCase):
         repo.write("ship-the-package.formula.toml", PROVED)
         repo.git("add", "-A")
         repo.git("commit", "-qm", "the project as it stands")
-        code, out = repo.dotdiw("init", "--tracker", "beads", "--prefix", "w")
-        self.assertEqual(code, 0, out)
-        code, out = repo.dotdiw("formula", "pour", "mol-ship-the-package")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, repo.dotdiw, "init", "--tracker", "beads", "--prefix", "w")
+        code, out = ok_command(self, repo.dotdiw, "formula", "pour", "mol-ship-the-package")
         self.assertIn("Poured mol", out)
         self.assertTrue(
             out.rstrip("\n").endswith(
@@ -5682,8 +5850,7 @@ class TheMeansToProveARun(unittest.TestCase):
             out,
         )
         root = group1("Root issue: (\\S+)", out)
-        code, out = repo.dotdiw("show", root, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, repo.dotdiw, "show", root, "--json")
         shown = json.loads(out)
         shown = shown[0] if isinstance(shown, list) else shown
         self.assertNotIn("Verify using:", shown.get("description") or "")
@@ -5694,8 +5861,7 @@ class TheMeansToProveARun(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn("Verify using:", out)
         root = json.loads(out)["rootId"]
-        code, out = repo.dotdiw("show", root, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, repo.dotdiw, "show", root, "--json")
         shown = json.loads(out)
         shown = shown[0] if isinstance(shown, list) else shown
         self.assertEqual(shown["metadata"]["dotdiw"]["verifyUsing"], self.MEANS)
@@ -5709,15 +5875,12 @@ class TheMeansToProveARun(unittest.TestCase):
         repo.write("six.formula.toml", SIX_STEPS)
         repo.git("add", "-A")
         repo.git("commit", "-qm", "the project as it stands")
-        code, out = repo.dotdiw("init", "--tracker", "beads", "--prefix", "w")
-        self.assertEqual(code, 0, out)
-        code, out = repo.dotdiw("formula", "pour", "mol-six-steps", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, repo.dotdiw, "init", "--tracker", "beads", "--prefix", "w")
+        code, out = ok_command(self, repo.dotdiw, "formula", "pour", "mol-six-steps", "--json")
         steps = json.loads(out)["stepIds"]
         titles = []
         for ident in steps:
-            code, shown = repo.dotdiw("show", ident, "--json")
-            self.assertEqual(code, 0, shown)
+            code, shown = ok_command(self, repo.dotdiw, "show", ident, "--json")
             rows = json.loads(shown)
             titles.append((rows[0] if isinstance(rows, list) else rows)["title"])
         self.assertEqual(
@@ -5754,8 +5917,7 @@ class TheMeansToProveARun(unittest.TestCase):
         repo.write("ship-the-package.formula.toml", PROVED)
         repo.git("add", "-A")
         repo.git("commit", "-qm", "the project as it stands")
-        code, out = repo.dotdiw("init", "--tracker", "beads", "--prefix", "w")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, repo.dotdiw, "init", "--tracker", "beads", "--prefix", "w")
         model = load_module("beads_partial_pour_cli", DOTDIW)
         work = model.beads_managed_work
 
@@ -5798,10 +5960,8 @@ class TheMeansToProveARun(unittest.TestCase):
             repo.write("release-through-tap.formula.toml", FORMULA_A)
             repo.git("add", "-A")
             repo.git("commit", "-qm", "the project as it stands")
-            code, out = repo.dotdiw("init", "--tracker", tracker, "--prefix", "w")
-            self.assertEqual(code, 0, out)
-            code, out = repo.dotdiw("formula", "pour", "mol-release-through-tap")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, repo.dotdiw, "init", "--tracker", tracker, "--prefix", "w")
+            code, out = ok_command(self, repo.dotdiw, "formula", "pour", "mol-release-through-tap")
             said.append(re.sub(r"w-[a-z0-9.]+", "<id>", out))
         self.assertEqual(said[0], said[1])
 
@@ -5812,10 +5972,8 @@ class TheMeansToProveARun(unittest.TestCase):
         every other command is still refused, and the next init finishes."""
         repo = Repo(tracker=None)
         self.addCleanup(repo.close)
-        code, out = repo.dotdiw("init", "--tracker", "beads", "--prefix", "w")
-        self.assertEqual(code, 0, out)
-        code, out = repo.dotdiw("create", "Poured by 2.0", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, repo.dotdiw, "init", "--tracker", "beads", "--prefix", "w")
+        code, out = ok_command(self, repo.dotdiw, "create", "Poured by 2.0", "--json")
         made = json.loads(out)
         ident = (made[0] if isinstance(made, list) else made)["id"]
         code, out = repo.bd(
@@ -5854,11 +6012,9 @@ class TheMeansToProveARun(unittest.TestCase):
         code, out = repo.dotdiw("list")
         self.assertEqual(code, 1, out)
         self.assertIn("Run dotdiw init once to bring it up to date.", out)
-        code, out = repo.dotdiw("init")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, repo.dotdiw, "init")
         self.assertIn("out of 1 description", out)
-        code, out = repo.dotdiw("list")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, repo.dotdiw, "list")
 
     @uses("bd")
     @unittest.skipUnless(have_bd(), "bd is not installed")
@@ -5868,10 +6024,8 @@ class TheMeansToProveARun(unittest.TestCase):
         runs again."""
         repo = Repo(tracker=None)
         self.addCleanup(repo.close)
-        code, out = repo.dotdiw("init", "--tracker", "beads", "--prefix", "w")
-        self.assertEqual(code, 0, out)
-        code, out = repo.dotdiw("create", "Theirs", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, repo.dotdiw, "init", "--tracker", "beads", "--prefix", "w")
+        code, out = ok_command(self, repo.dotdiw, "create", "Theirs", "--json")
         made = json.loads(out)
         ident = (made[0] if isinstance(made, list) else made)["id"]
         code, out = repo.bd("update", ident, "--metadata", '{"dotdiw": "customer value"}')
@@ -5879,15 +6033,12 @@ class TheMeansToProveARun(unittest.TestCase):
         os.unlink(os.path.join(repo.workspace(), "means-in-metadata"))
         code, out = repo.dotdiw("list")
         self.assertEqual(code, 1, out)
-        code, out = repo.dotdiw("init")
-        self.assertEqual(code, 0, out)
-        code, out = repo.dotdiw("list")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, repo.dotdiw, "init")
+        code, out = ok_command(self, repo.dotdiw, "list")
         self.assertIn(ident, out)
 
     def test_learn_teaches_it(self):
-        code, out = self.dotdiw("learn")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.dotdiw, "learn")
         self.assertIn("A formula may also name the means to prove that its run", out)
         self.assertIn('"run:make smoke-test",', out)
 
@@ -6089,8 +6240,8 @@ class TheTrackerCommands(unittest.TestCase):
         self.assertRegex(lines[1], rf"^  local\s+{local_version}\s+shipped\s+\(this checkout\)$")
         code, out = self.repo.dotdiw("tracker", "check", "local", env=env)
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.count("  pass  operation."), 13, out)
-        self.assertIn("\u2713 local passed 13 of 13.", out)
+        self.assertEqual(out.count("  pass  operation."), 15, out)
+        self.assertIn("\u2713 local passed 15 of 15.", out)
         self.assertEqual(
             sorted(os.listdir(os.path.join(self.repo.home, ".dotdiw"))),
             [self.repo.key()],
@@ -6119,7 +6270,7 @@ class TheTrackerCommands(unittest.TestCase):
         self.assertEqual(code, 0, out)
         code, out = self.repo.dotdiw("tracker", "check", "beads")
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 beads passed 13 of 13.", out)
+        self.assertIn("\u2713 beads passed 15 of 15.", out)
         self.assertEqual(
             sorted(os.listdir(os.path.join(self.repo.home, ".dotdiw"))), [self.repo.key()]
         )
@@ -6665,7 +6816,7 @@ class ABoundWriteWaitsWhileACheckRuns(unittest.TestCase):
         ran = json.loads(p.stdout.splitlines()[-1])
         self.assertFalse(ran["early"], "the bound write ran while the check ran alone")
         self.assertEqual(ran["made"], "completed", ran)
-        self.assertEqual(ran["checked"], "local passed 13 of 13.", ran)
+        self.assertEqual(ran["checked"], "local passed 15 of 15.", ran)
         self.assertEqual(ran["titles"], ["Meant for the checkout"], ran)
 
 
@@ -6773,7 +6924,7 @@ class ThePlacesAModuleIsFound(PrefixCase):
         self.assertIn("loaded, from %s" % path, self.line_of("acme", out)[0])
         code, out = self.run_tool("tracker", "check", "acme")
         self.assertEqual(code, 0, out)
-        self.assertIn("✓ acme passed 13 of 13.", out)
+        self.assertIn("✓ acme passed 15 of 15.", out)
         code, out = self.run_tool("init", "--tracker", "acme", "--prefix", "a")
         self.assertEqual(code, 0, out)
         code, out = self.run_tool("create", "Work on acme")
@@ -6950,8 +7101,8 @@ class ThePlacesAModuleIsFound(PrefixCase):
         path = self.module(os.path.join(self.repo, "sub"), "acme", ACME)
         code, out = self.run_tool("tracker", "check", "./sub/acme.py")
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.count("  pass  operation."), 13, out)
-        self.assertIn("\u2713 acme passed 13 of 13.", out)
+        self.assertEqual(out.count("  pass  operation."), 15, out)
+        self.assertIn("\u2713 acme passed 15 of 15.", out)
         self.assertEqual(self.left_in_the_home_directory(), [], "nothing is installed")
         self.assertEqual(os.listdir(os.path.dirname(path)), ["acme.py"], "nothing beside it")
 
@@ -7007,21 +7158,21 @@ class ThePlacesAModuleIsFound(PrefixCase):
         self.module(self.repo, "acme", ACME)
         code, out = self.run_tool("tracker", "check", "acme.py")
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 acme passed 13 of 13.", out)
+        self.assertIn("\u2713 acme passed 15 of 15.", out)
 
     def test_a_file_is_checked_outside_any_repository(self):
         outside = os.path.join(self.top, "outside")
         self.module(outside, "acme", ACME)
         code, out = self.run_tool("tracker", "check", "./acme.py", cwd=outside)
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 acme passed 13 of 13.", out)
+        self.assertIn("\u2713 acme passed 15 of 15.", out)
 
     def test_a_path_is_what_is_checked_when_the_name_is_also_installed(self):
         self.module(self.homed, "acme", "def broken(:\n")
         self.module(self.repo, "acme", ACME)
         code, out = self.run_tool("tracker", "check", "./acme.py")
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 acme passed 13 of 13.", out)
+        self.assertIn("\u2713 acme passed 15 of 15.", out)
 
     def test_a_file_whose_operations_all_raise_gets_a_line_each(self):
         raising = "OPERATIONS = %r\n" % sorted(
@@ -7049,7 +7200,7 @@ class ThePlacesAModuleIsFound(PrefixCase):
         self.module(self.repo, "acme", raising)
         code, out = self.run_tool("tracker", "check", "./acme.py")
         self.assertEqual(code, 1, out)
-        self.assertEqual(out.count("  FAIL  operation."), 13, out)
+        self.assertEqual(out.count("  FAIL  operation."), 15, out)
         self.assertIn("\u2717 acme failed at operation.open-tracker", out)
         self.assertNotIn("Traceback", out)
         self.assertEqual(self.left_in_the_home_directory(), [])
@@ -7350,7 +7501,7 @@ class TheFileATrackerStartsFrom(PrefixCase):
             self.assertNotIn(internal, text)
         code, out = self.run_tool("tracker", "check", "./acme.py")
         self.assertEqual(code, 1, out)
-        self.assertEqual(out.count("  FAIL  operation."), 13, out)
+        self.assertEqual(out.count("  FAIL  operation."), 15, out)
         self.assertNotIn("Traceback", out)
 
     def test_the_table_the_guide_shows_is_one_this_dotdiw_loads(self):
@@ -7369,7 +7520,7 @@ class TheFileATrackerStartsFrom(PrefixCase):
         with open(os.path.join(self.repo, "acme.py"), "w", encoding="utf-8") as fh:
             fh.write(text[: text.index("\nTRACKER = {")] + "\n" + table.replace("<name>", "acme"))
         code, out = self.run_tool("tracker", "check", "./acme.py")
-        self.assertEqual((code, out.count("  FAIL  operation.")), (1, 13), out)
+        self.assertEqual((code, out.count("  FAIL  operation.")), (1, 15), out)
 
     def test_filled_in_it_passes(self):
         code, out = self.run_tool("tracker", "new", "acme")
@@ -7391,11 +7542,11 @@ class TheFileATrackerStartsFrom(PrefixCase):
             fh.write(filled)
         code, out = self.run_tool("tracker", "check", "./acme.py")
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 acme passed 13 of 13.", out)
+        self.assertIn("\u2713 acme passed 15 of 15.", out)
         self.module(self.shared, "acme", filled)
         code, out = self.run_tool("tracker", "check", "acme")
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 acme passed 13 of 13.", out)
+        self.assertIn("\u2713 acme passed 15 of 15.", out)
 
     def test_it_goes_where_it_is_told(self):
         os.makedirs(os.path.join(self.repo, "one"))
@@ -7662,7 +7813,7 @@ class WhatAModuleGetsWrong(PrefixCase):
             with self.subTest(args=args):
                 code, out = self.run_tool(*args, env={"GIT_DIR": git_dir})
                 self.assertEqual(code, 0, out)
-                self.assertIn("passed 13 of 13", out)
+                self.assertIn("passed 15 of 15", out)
                 self.assertEqual(self.key(), key)
                 self.assertEqual(self.key("dotdiw.tracker"), "local")
         code, out = self.run_tool("list")
@@ -7690,7 +7841,7 @@ class WhatAModuleGetsWrong(PrefixCase):
         code, out = self.run_tool("tracker", "check", path)
         self.assertEqual(code, 1, out)
         self.assertRegex(out, r"FAIL  operation.create-item: .*SystemExit")
-        self.assertEqual(len(re.findall(r"(?m)^  (?:pass|FAIL)  ", out)), 13, out)
+        self.assertEqual(len(re.findall(r"(?m)^  (?:pass|FAIL)  ", out)), 15, out)
 
     def test_a_chosen_module_that_exits_does_not_silence_a_command(self):
         self.acme()
@@ -7761,7 +7912,7 @@ class WhatAModuleGetsWrong(PrefixCase):
                 )
                 code, out = self.run_tool("tracker", "check", path)
                 self.assertEqual(code, 0, out)
-                self.assertIn("acme passed 13 of 13", out)
+                self.assertIn("acme passed 15 of 15", out)
                 code, out = self.run_tool("init", "--tracker", "acme")
                 self.assertEqual(code, 0, out)
                 code, out = self.run_tool("create", "Named")
@@ -7929,7 +8080,7 @@ class WhatAModuleGetsWrong(PrefixCase):
         )
         code, out = self.run_tool("tracker", "check", path)
         self.assertEqual(code, 0, out)
-        self.assertIn("acme passed 13 of 13", out)
+        self.assertIn("acme passed 15 of 15", out)
 
     def test_the_check_with_nowhere_to_work_is_one_line(self):
         path = self.acme(directory=self.top)
@@ -8430,6 +8581,11 @@ class ChoiceScenario(_TestBase):
         self.assertEqual(poured["status"], "completed", poured)
         root = poured["rootId"]
         original, audit = poured["stepIds"]
+        sources: dict[str, dict[str, Any]] = {
+            original: {"step": "signoff", "values": {}},
+            audit: {"step": "audit", "values": {}},
+        }
+        observed = TrackerObservations()
 
         def record(key, **slots):
             saved = ask(
@@ -8438,16 +8594,21 @@ class ChoiceScenario(_TestBase):
                 values=[dict(label=k, text=v) for k, v in slots.items()],
             )
             self.assertEqual(saved["status"], "completed", saved)
+            sources[key]["values"].update(slots)
 
-        def check(instruction, missing, claims):
-            read = ask("operation.read-run", id=root)
-            self.assertEqual(read["status"], "completed", read)
+        def check():
+            read = ok_reply(self, ask, "operation.read-run", id=root)
             run = read["run"]
-            self.assertEqual((run["verifyUsing"], run["open"]), ([instruction], missing))
-            self.assertEqual({row["item"]: row["claim"] for row in run["steps"]}, claims)
+            observed.published_claims(
+                run,
+                published=[original, audit],
+                sources=sources,
+                instructions={"": [template]},
+                own=("ref", "{{ ref }}"),
+            )
+            return run
 
         record(audit, ref="audited")
-        claims = {original: "{{ ref }}", audit: "audited"}
         created = ask(
             "operation.create-item",
             title="Second signoff",
@@ -8460,30 +8621,19 @@ class ChoiceScenario(_TestBase):
         )
         self.assertEqual(created["status"], "completed", created)
         second = created["item"]["id"]
+        sources[second] = {"step": "signoff", "values": {}}
         record(second, ref="staging-extra", region="west")
-        claims[second] = "staging-extra"
-        check(
-            "check {{ signoff.ref }} {{ signoff.region }} audited",
-            ["{{ signoff.ref }}", "{{ signoff.region }}"],
-            claims,
-        )
-        run = ask("operation.read-run", id=root)["run"]
-        self.assertFalse(run.get("calls"), run)
+        run = check()
         self.assertIn(second, {entry["item"]["id"] for entry in run["items"]})
-        self.assertEqual(
-            ask("operation.compare-what-was-read", etags=[run["etag"]])["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.compare-what-was-read", etags=[run["etag"]])
         record(original, ref="first", region="west")
-        claims[original] = "first"
         record(second, ref="second", region="west")
-        claims[second] = "second"
-        check("check first west audited", [], claims)
-        closed = ask("operation.close-item", id=original, keepOpen=[root])
-        self.assertEqual(closed["status"], "completed", closed)
-        check("check first west audited", [], claims)
+        check()
+        ok_reply(self, ask, "operation.close-item", id=original, keepOpen=[root])
+        check()
         record(second, ref="first")
-        claims[second] = "first"
-        check("check first west audited", [], claims)
+        check()
+        observed.verify(self)
 
     def check_parent_only_create_retires_the_completed_choice(self):
         ask = self.followup_ask
@@ -8495,8 +8645,7 @@ class ChoiceScenario(_TestBase):
         child = made["item"]["id"]
         for key in (root, steps["send"]):
             self.assertEqual(ask("operation.show-item", id=key)["item"]["status"], "open")
-        detached = ask("operation.update-item", id=child, parent="")
-        self.assertEqual(detached["status"], "completed", detached)
+        ok_reply(self, ask, "operation.update-item", id=child, parent="")
         current = self.run_read(root)["choice"]
         self.assertIsNone(current.get("outcome"), current)
         self.assertNotEqual(current["basis"], chosen["basis"])
@@ -8554,8 +8703,7 @@ class ChoiceScenario(_TestBase):
 
     def completed_choice_fixture(self, owner, step):
         """Arrange a previously completed decision for a test of a later operation."""
-        code, out = self.command("close", step)
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "close", step)
         self.assertEqual(
             self.followup_ask("operation.show-item", id=owner)["item"]["status"], "closed"
         )
@@ -8567,17 +8715,14 @@ class ChoiceScenario(_TestBase):
                 '[steps.claim]\nstatement="Receipt {{ ref }}"\n"ref:"={}\n'
                 '[[steps]]\nid="finish"\ntitle="Finish"\n'
             )
-        code, text = self.command("formula", "pour", "external-signoff", "--json")
-        self.assertEqual(code, 0, text)
+        code, text = ok_command(self, self.command, "formula", "pour", "external-signoff", "--json")
         run = json.loads(text)
         return run["rootId"], run["stepIds"]
 
     def test_repeating_close_on_an_ordinary_step_checks_its_native_signoff(self):
         root, (step, _) = self.signoff_run()
         ask = self.followup_ask
-        self.assertEqual(
-            ask("operation.close-item", id=step, keepOpen=[root])["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.close-item", id=step, keepOpen=[root])
         child = ask("operation.create-item", parent=step, title="Sign-off")["item"]["id"]
         result = ask("operation.close-item", id=step)
         self.assertEqual(result["status"], "blocked", result)
@@ -8598,16 +8743,12 @@ class ChoiceScenario(_TestBase):
         dependent = ask("operation.create-item", title="Requires the held alternative")["item"][
             "id"
         ]
-        self.assertEqual(
-            ask("operation.add-need", id=dependent, needs=child)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.add-need", id=dependent, needs=child)
         self.assertIn(child, ask("operation.close-item", id=dependent)["blockedBy"])
         result = ask("operation.close-item", id=step, keepOpen=[root])
         expected = "completed" if self.native_close_excludes_inactive_children else "blocked"
         self.assertEqual(result["status"], expected, result)
-        self.assertEqual(
-            ask("operation.update-item", id=child, parent=finish)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=child, parent=finish)
         code, answer = self.command("close", finish)
         self.assertEqual(code == 0, self.native_close_excludes_inactive_children, answer)
         self.assertEqual(ask("operation.show-item", id=child)["item"]["status"], "open")
@@ -8619,19 +8760,41 @@ class ChoiceScenario(_TestBase):
         child = ask("operation.create-item", parent=step, title="Independent sign-off")["item"][
             "id"
         ]
-        listing = ask("operation.list-items", scope="all", run=root)
-        self.assertEqual(listing["status"], "completed", listing)
+        listing = ok_reply(self, ask, "operation.list-items", scope="all", run=root)
         step_record = next(item for item in listing["items"] if item["id"] == step)
         self.assertIn(child, step_record.get("nativeChildren") or [], step_record)
+        graph = tracker_graph(
+            root,
+            step,
+            finish,
+            child,
+            members={root: [step, finish], step: [child]},
+            needs={root: [step, finish]},
+            automatic=[root],
+        )
+
+        def state():
+            return {
+                key: ask("operation.show-item", id=key)["item"]["status"] for key in graph["tasks"]
+            }
+
+        observed = TrackerObservations()
+        initial = state()
+        self.assertEqual(initial, {root: "open", step: "closed", finish: "open", child: "open"})
+        events = observed.trace(graph, initial)
         closed = ask("operation.close-item", id=finish)
-        self.assertEqual(closed["status"], "completed", closed)
-        self.assertNotIn(root, closed.get("closedIds") or [])
-        self.assertNotIn(root, {r["id"] for r in ask("operation.ready-items")["items"]})
+        saved = state()
+        observe_tracker_work(events, finish, "close", closed, saved)
+        observed.ready(
+            graph,
+            saved,
+            {r["id"] for r in ask("operation.ready-items")["items"]},
+            watch=[root],
+        )
         result = ask("operation.close-item", id=root)
-        self.assertEqual(result["status"], "blocked", result)
+        observe_tracker_work(events, root, "close", result, state())
+        observed.verify(self, (closed, result))
         self.assertIn(child, result["blockedBy"])
-        for key, status in ((root, "open"), (step, "closed"), (child, "open")):
-            self.assertEqual(ask("operation.show-item", id=key)["item"]["status"], status)
         self.assertEqual(self.command("close", child)[0], 0)
         self.assertEqual(self.command("close", root)[0], 0)
 
@@ -8658,9 +8821,7 @@ class ChoiceScenario(_TestBase):
         after = self.run_read(owner)
         self.assertEqual(after["choice"], before["choice"])
         self.assertNotEqual(after["etag"], before["etag"])
-        self.assertEqual(
-            ask("operation.record-claim", **write, etags=[after["etag"]])["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.record-claim", **write, etags=[after["etag"]])
 
     def test_an_ordinary_claim_compares_native_children_in_the_run_etag(self):
         root, (step, _) = self.signoff_run()
@@ -8674,9 +8835,7 @@ class ChoiceScenario(_TestBase):
         self.assertNotEqual(after["etag"], before["etag"])
         self.assertEqual(after["steps"][0]["values"], [])
         self.assertNotIn(child, {row["item"] for row in after["steps"]})
-        self.assertEqual(
-            ask("operation.record-claim", **write, etags=[after["etag"]])["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.record-claim", **write, etags=[after["etag"]])
 
     def test_a_closed_handoff_carries_its_upstream_choice_into_ready_and_close(self):
         upstream, first = self.prepared()
@@ -8694,11 +8853,9 @@ class ChoiceScenario(_TestBase):
         run = self.run_read(root)
         self.assertEqual(run["choice"]["outcome"], "send")
         self.assertFalse(next(r["eligible"] for r in run["items"] if r["item"]["id"] == delivery))
-        ready = self.followup_ask("operation.ready-items")
-        self.assertEqual(ready["status"], "completed", ready)
+        ready = ok_reply(self, self.followup_ask, "operation.ready-items")
         self.assertNotIn(delivery, [r["id"] for r in ready["items"]])
-        code, rows = self.command("ready", "--json")
-        self.assertEqual(code, 0, rows)
+        code, rows = ok_command(self, self.command, "ready", "--json")
         self.assertNotIn(delivery, [r["id"] for r in json.loads(rows)])
         self.assertNotEqual(self.command("close", delivery)[0], 0)
         for key in (root, delivery):
@@ -8831,10 +8988,7 @@ class ChoiceScenario(_TestBase):
             owner, {r["id"] for r in self.followup_ask("operation.ready-items")["items"]}
         )
         self.assertIn(child, self.command("close", owner)[1])
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=child, keepOpen=[owner])["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=child, keepOpen=[owner])
         self.assertTrue(eligible())
 
     def check_shared_choice_graph(self, adapter):
@@ -8874,8 +9028,7 @@ class ChoiceScenario(_TestBase):
             f.write(
                 'formula="wrapper"\n[[steps]]\nid="review"\ntitle="Review"\nformula="handle-renewal-reply"\n'
             )
-        code, result = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, result)
+        code, result = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         wrapper = json.loads(result)["rootId"]
         run = self.run_read(wrapper)
         call = run["calls"][0]["item"]
@@ -8913,8 +9066,7 @@ class ChoiceScenario(_TestBase):
             f.write(
                 'formula="wrap"\n[[steps]]\nid="review"\ntitle="Review"\nformula="handle-renewal-reply"\n'
             )
-        code, text = self.command("formula", "pour", "wrap", "--json")
-        self.assertEqual(code, 0, text)
+        code, text = ok_command(self, self.command, "formula", "pour", "wrap", "--json")
         wrapper = json.loads(text)["rootId"]
         run = self.run_read(wrapper)
         steps = {i["item"]["step"]: i["item"]["id"] for i in run["items"]}
@@ -9374,14 +9526,9 @@ class ChoiceScenario(_TestBase):
 
     def test_seven_repeated_removal_preserves_a_choice_made_after_it(self):
         external = self.followup_ask("operation.create-item", title="External")["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=external)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=external)
         root, steps = self.pour()
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=steps["prepare"], needs=external)["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=steps["prepare"], needs=external)
         self.prepare(steps, "r1")
         self.assertEqual(
             self.followup_ask("operation.update-item", id=steps["prepare"], dropNeeds=[external])[
@@ -9447,8 +9594,7 @@ class ChoiceScenario(_TestBase):
         ):
             with open(os.path.join(self.repo.path, name), "w", encoding="utf-8") as fh:
                 fh.write(body)
-        code, out = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         poured = json.loads(out)
         call = poured["calls"][0]
         owner = call["stepId"]
@@ -9460,10 +9606,7 @@ class ChoiceScenario(_TestBase):
         ) as fh:
             fh.write(RENEWAL_CHOICE)
         root, steps = self.prepared("consumer")
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=steps["prepare"], needs=owner)["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=steps["prepare"], needs=owner)
         run = self.run_read(root)
         self.assertTrue(run["choice"]["prerequisitesMet"], run)
         chosen = self.followup_ask(
@@ -9493,8 +9636,7 @@ class ChoiceScenario(_TestBase):
         self.select(root, "send")
         self.assertEqual(self.command("close", send)[0], 0)
         before = self.run_read(root)["choice"]["basis"]
-        closed = self.followup_ask("operation.close-item", id=policy)
-        self.assertEqual(closed["status"], "completed", closed)
+        closed = ok_reply(self, self.followup_ask, "operation.close-item", id=policy)
         self.assertNotIn(root, closed.get("closedIds") or [])
         read = self.run_read(root)
         self.assertNotEqual(read["choice"]["basis"], before)
@@ -9624,8 +9766,7 @@ class ChoiceScenario(_TestBase):
         self.select(second, "send")
         self.completed_choice_fixture(second, b["send"])
         basis = self.run_read(first)["choice"]["basis"]
-        code, out = self.command("choice", first, "--reopen", "--basis", basis)
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "choice", first, "--reopen", "--basis", basis)
         self.assertEqual(self.run_read(second)["choice"]["status"], "stale")
         self.assertEqual(
             self.followup_ask("operation.show-item", id=second)["item"]["status"], "open"
@@ -9637,9 +9778,7 @@ class ChoiceScenario(_TestBase):
     def test_eleven_invalidation_cascades_through_three_consuming_runs(self):
         made = self.followup_ask("operation.create-item", title="External preparation")
         external = made["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.close-item", id=external)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.close-item", id=external)
         runs = []
         needed = external
         for name in ("a", "b", "c"):
@@ -9697,8 +9836,7 @@ class ChoiceScenario(_TestBase):
             fh.write(
                 'formula = "foreign"\n[[steps]]\nid = "called"\ntitle = "Foreign call"\nformula = "handle-renewal-reply"\n[[steps]]\nid = "independent"\ntitle = "Independent sibling"\n'
             )
-        code, out = self.command("formula", "pour", "foreign", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "formula", "pour", "foreign", "--json")
         foreign = json.loads(out)["rootId"]
         read = self.run_read(foreign)
         caller = next(c["item"] for c in read["calls"] if c["step"] == "called")
@@ -9722,10 +9860,9 @@ class ChoiceScenario(_TestBase):
         root, _ = self.eleven_foreign_prerequisite()
         read = self.run_read(root)
         self.assertTrue(read["choice"]["prerequisitesMet"], read)
-        code, out = self.command(
-            "choice", root, "send", "--basis", read["choice"]["basis"], "--json"
+        code, out = ok_command(
+            self, self.command, "choice", root, "send", "--basis", read["choice"]["basis"], "--json"
         )
-        self.assertEqual(code, 0, out)
         self.assertEqual(json.loads(out)["choice"]["outcome"], "send")
 
     def test_eleven_a_foreign_independent_sibling_changes_neither_basis_nor_etag(self):
@@ -9746,8 +9883,7 @@ class ChoiceScenario(_TestBase):
             os.path.join(self.repo.path, "ordinary.formula.toml"), "w", encoding="utf-8"
         ) as fh:
             fh.write('formula = "ordinary"\n[[steps]]\nid = "work"\ntitle = "Work"\n')
-        code, out = self.command("formula", "pour", "ordinary", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "formula", "pour", "ordinary", "--json")
         root = json.loads(out)["rootId"]
         updated = self.followup_ask("operation.update-item", id=root, status="blocked")
         self.assertEqual(updated["status"], "completed", updated)
@@ -9765,8 +9901,7 @@ class ChoiceScenario(_TestBase):
             return door(operation, dict(root=self.repo.path, **fields))
 
     def test_followup_external_reopen_invalidates_all_consuming_runs_only(self):
-        code, out = self.command("create", "Shared external preflight", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "create", "Shared external preflight", "--json")
         external = json.loads(out)["id"]
         self.assertEqual(self.command("close", external)[0], 0)
         runs = []
@@ -9800,8 +9935,7 @@ class ChoiceScenario(_TestBase):
                     self.assertEqual(compared.get("reason"), "changed-since-read", compared)
 
     def test_followup_external_change_retires_a_run_etag_before_any_selection(self):
-        code, out = self.command("create", "External preflight", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "create", "External preflight", "--json")
         external = json.loads(out)["id"]
         self.assertEqual(self.command("close", external)[0], 0)
         root, steps = self.pour()
@@ -9833,8 +9967,7 @@ class ChoiceScenario(_TestBase):
         basis = chosen["choice"]["basis"]
         self.assertEqual(self.command("close", steps["send"])[0], 0)
         for ident in (steps["prepare"], steps["send"]):
-            code, out = self.command("close", ident)
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.command, "close", ident)
         after = self.run_read(root)
         self.assertEqual(after["choice"]["status"], "filled")
         self.assertEqual(after["choice"]["basis"], basis)
@@ -9849,8 +9982,7 @@ class ChoiceScenario(_TestBase):
         for name, text in formulas.items():
             with open(os.path.join(self.repo.path, name), "w", encoding="utf-8") as fh:
                 fh.write(text)
-        code, out = self.command("formula", "pour", "wrapper", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "formula", "pour", "wrapper", "--json")
         root = json.loads(out)["rootId"]
         run = self.run_read(root)
         calls = {
@@ -9914,8 +10046,7 @@ class ChoiceScenario(_TestBase):
 
     def test_review_external_prerequisites_have_the_same_read_and_write_basis(self):
         root, steps = self.pour()
-        code, out = self.command("create", "External preflight", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "create", "External preflight", "--json")
         external = json.loads(out)["id"]
         self.assertEqual(self.command("dep", "add", steps["prepare"], external)[0], 0)
         self.assertEqual(self.command("close", external)[0], 0)
@@ -9924,10 +10055,9 @@ class ChoiceScenario(_TestBase):
         self.assertTrue(run["choice"]["prerequisitesMet"], run)
         self.assertIn(external, run["choice"]["prerequisiteItems"])
         self.assertNotIn(external, {s["item"]["id"] for s in run["items"]})
-        code, out = self.command(
-            "choice", root, "send", "--basis", run["choice"]["basis"], "--json"
+        code, out = ok_command(
+            self, self.command, "choice", root, "send", "--basis", run["choice"]["basis"], "--json"
         )
-        self.assertEqual(code, 0, out)
         self.assertEqual(json.loads(out)["choice"]["outcome"], "send")
 
     def test_review_live_edges_cannot_make_preparation_depend_on_its_choice(self):
@@ -9952,8 +10082,7 @@ class ChoiceScenario(_TestBase):
             os.path.join(self.repo.path, "detached.formula.toml"), "w", encoding="utf-8"
         ) as fh:
             fh.write(text)
-        code, out = self.command("formula", "pour", "detached-choice", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "formula", "pour", "detached-choice", "--json")
         poured = json.loads(out)
         self.assertEqual(self.command("update", poured["stepIds"][0], "--parent", "")[0], 0)
         self.assertTrue(self.run_read(poured["rootId"])["items"])
@@ -9974,8 +10103,7 @@ class ChoiceScenario(_TestBase):
         for name, text in formulas.items():
             with open(os.path.join(self.repo.path, name), "w", encoding="utf-8") as fh:
                 fh.write(text)
-        code, out = self.command("formula", "pour", "nested-cycle", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "formula", "pour", "nested-cycle", "--json")
         root = json.loads(out)["rootId"]
         rows = [r["item"] for r in self.run_read(root)["items"]]
         prepare = next(r["id"] for r in rows if r.get("step") == "prepare")
@@ -9997,15 +10125,13 @@ class ChoiceScenario(_TestBase):
         self.repo = Repo(tracker="local")
         self.addCleanup(self.repo.close)
         self.repo.write("renewal.formula.toml", RENEWAL_CHOICE)
-        code, out = self.repo.dotdiw("init", "--tracker", "local")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.dotdiw, "init", "--tracker", "local")
 
     def command(self, *args):
         return self.repo.dotdiw(*args)
 
     def run_read(self, ident):
-        code, out = self.command("choice", ident, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "choice", ident, "--json")
         return json.loads(out)
 
     def pour(self):
@@ -10026,8 +10152,7 @@ class ChoiceScenario(_TestBase):
             ("claim", steps["prepare"], "draft-revision: " + revision),
             ("close", steps["prepare"]),
         ):
-            code, out = self.command(*args)
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.command, *args)
 
     def select(self, root, outcome):
         run = self.run_read(root)
@@ -10065,8 +10190,7 @@ class ChoiceScenario(_TestBase):
             {s["item"]["status"] for s in selected["items"] if s["item"]["id"] != steps["prepare"]},
             {"open"},
         )
-        code, out = self.command("ready", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "ready", "--json")
         self.assertIn(steps["send"], {i["id"] for i in json.loads(out)})
         self.assertNotIn(steps["revise"], {i["id"] for i in json.loads(out)})
 
@@ -10075,10 +10199,8 @@ class ChoiceScenario(_TestBase):
         self.select(root, "send")
         code, out = self.command("close", steps["hold"])
         self.assertNotEqual(code, 0, out)
-        code, out = self.command("close", steps["send"])
-        self.assertEqual(code, 0, out)
-        code, out = self.command("show", root, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "close", steps["send"])
+        code, out = ok_command(self, self.command, "show", root, "--json")
         shown = json.loads(out)
         self.assertEqual((shown[0] if isinstance(shown, list) else shown)["status"], "closed")
         items = {s["item"]["id"]: s["item"] for s in self.run_read(root)["items"]}
@@ -10195,8 +10317,7 @@ needs = ["first", "second"]
 """
         with open(os.path.join(self.repo.path, "outer.formula.toml"), "w", encoding="utf-8") as fh:
             fh.write(outer)
-        code, out = self.command("formula", "pour", "two-renewals", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "formula", "pour", "two-renewals", "--json")
         poured = json.loads(out)
         root = poured["rootId"]
         first, second, finish = poured["stepIds"]
@@ -10308,11 +10429,12 @@ class FormulaChoices(ChoiceScenario, unittest.TestCase):
         self.check_keyed_pour_validates_authored_ids_per_instance()
 
     def test_learn_identifies_the_adapters_for_new_and_historical_choice_runs(self):
-        code, output = self.command("learn")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "learn")
         words = " ".join(output.split())
-        self.assertIn("Use Local or Jira for new choice runs without picks.", words)
-        self.assertIn("Beads reports choices=false", words)
+        self.assertIn(
+            "Use the checked embedded writer for choice runs in a native workspace.", words
+        )
+        self.assertIn("Without the checked writer, new choice pours are refused", words)
         self.assertIn(
             "An existing Beads choice can still be read, selected and explicitly reopened.", words
         )
@@ -10599,10 +10721,7 @@ class FormulaChoices(ChoiceScenario, unittest.TestCase):
         )
         original = next(item["title"] for item in legacy["items"] if item["id"] == prepare)
         for title in ("Revised preparation", original):
-            self.assertEqual(
-                self.followup_ask("operation.update-item", id=prepare, title=title)["status"],
-                "completed",
-            )
+            ok_reply(self, self.followup_ask, "operation.update-item", id=prepare, title=title)
             self.assertEqual(self.run_read(root)["choice"]["status"], "stale")
 
     def test_eight_a_source_record_is_hashed_once_for_all_its_slots(self):
@@ -10681,8 +10800,7 @@ class FormulaChoices(ChoiceScenario, unittest.TestCase):
         self.select(root, "send")
         self.assertEqual(self.command("close", send)[0], 0)
         before = self.run_read(root)["choice"]["basis"]
-        closed = self.followup_ask("operation.close-item", id=policy)
-        self.assertEqual(closed["status"], "completed", closed)
+        closed = ok_reply(self, self.followup_ask, "operation.close-item", id=policy)
         self.assertNotIn(root, closed.get("closedIds") or [])
         read = self.run_read(root)
         self.assertNotEqual(read["choice"]["basis"], before)
@@ -10696,8 +10814,7 @@ class FormulaChoices(ChoiceScenario, unittest.TestCase):
 
     def test_followup_repeating_an_existing_need_preserves_a_completed_run(self):
         root, steps = self.pour()
-        code, out = self.command("create", "External preflight", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "create", "External preflight", "--json")
         external = json.loads(out)["id"]
         self.assertEqual(self.command("close", external)[0], 0)
         self.assertEqual(self.command("dep", "add", steps["prepare"], external)[0], 0)
@@ -10753,9 +10870,7 @@ class FormulaChoices(ChoiceScenario, unittest.TestCase):
                         )["run"]["choice"]
 
                     basis = read()["basis"]
-                    self.assertEqual(
-                        ask("update-item", id=prepare, status="open")["status"], "completed"
-                    )
+                    ok_reply(self, ask, "update-item", id=prepare, status="open")
                     self.assertEqual(ask("close-item", id=prepare)["status"], "completed")
                     self.assertNotEqual(read()["basis"], basis)
                     self.assertEqual(
@@ -10785,14 +10900,13 @@ class FormulaChoices(ChoiceScenario, unittest.TestCase):
                 )
                 root = poured["rootId"]
                 every = {i["id"]: i for i in ask("list-items", scope="all")["items"]}
-                self.assertEqual(
-                    ask(
-                        "record-choice",
-                        id=root,
-                        basis=module.choice_in_records(every[root], every)["basis"],
-                        outcome="send",
-                    )["status"],
-                    "completed",
+                ok_reply(
+                    self,
+                    ask,
+                    "record-choice",
+                    id=root,
+                    basis=module.choice_in_records(every[root], every)["basis"],
+                    outcome="send",
                 )
             with mock.patch.object(module, "local_record", wraps=module.local_record) as reads:
                 before = ask("ready-items")
@@ -10849,9 +10963,7 @@ class FormulaChoices(ChoiceScenario, unittest.TestCase):
                 )["run"]["choice"]
 
             basis = read()["basis"]
-            self.assertEqual(
-                ask("record-choice", id=root, basis=basis, outcome="send")["status"], "completed"
-            )
+            ok_reply(self, ask, "record-choice", id=root, basis=basis, outcome="send")
             self.assertEqual(ask("update-item", id=prepare, status="open")["status"], "completed")
             self.assertEqual(ask("close-item", id=prepare)["status"], "completed")
             votes = ask("show-item", id=root)["item"]["choiceRecords"]
@@ -11013,8 +11125,7 @@ class FormulaChoices(ChoiceScenario, unittest.TestCase):
                 code, out = self.command("formula", "pour", "handle-renewal-reply")
                 self.assertNotEqual(code, 0, out)
                 self.assertIn("choice", out.lower())
-                code, out = self.command("list", "--all", "--json")
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.command, "list", "--all", "--json")
                 self.assertEqual(json.loads(out), [], "an invalid choice leaves no partial run")
 
     def test_a_directory_provider_preserves_the_choice_and_its_step_conditions(self):
@@ -11084,8 +11195,7 @@ class FormulaChoices(ChoiceScenario, unittest.TestCase):
         root, _ = self.prepared()
         run = self.select(root, "send")
         for step in run["items"]:
-            code, out = self.command("show", step["item"]["id"], "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.command, "show", step["item"]["id"], "--json")
             self.assertEqual(step["item"]["etag"], json.loads(out)["etag"])
 
     def test_human_ai_and_map_are_declarations_of_the_external_chooser(self):
@@ -11107,8 +11217,7 @@ class FormulaPickAuthoring(unittest.TestCase):
     def setUp(self):
         self.repo = Repo(tracker="local")
         self.addCleanup(self.repo.close)
-        code, out = self.repo.dotdiw("init", "--prefix", "pick")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.dotdiw, "init", "--prefix", "pick")
 
     def test_invalid_picks_fail_before_any_work_is_allocated(self):
         for pick in ('pick = " "', "pick = 5", 'pick = "Check"\nwhen-choice = "send"'):
@@ -11119,8 +11228,7 @@ class FormulaPickAuthoring(unittest.TestCase):
                 code, out = self.repo.dotdiw("formula", "pour", "review", "--json")
                 self.assertNotEqual(code, 0, out)
                 self.assertIn("pick must be its sole field and contain nonblank text", out)
-        code, out = self.repo.dotdiw("list", "--all", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.dotdiw, "list", "--all", "--json")
         self.assertEqual(json.loads(out), [])
 
     def test_check_requires_a_pick_formula_to_be_hidden_from_legacy_discovery(self):
@@ -11145,8 +11253,7 @@ pick = "Check"
                 "formula", "provider", "register", "reviews", "directory", "--at", store
             )
             self.assertEqual(code, 0, out)
-            code, out = self.repo.dotdiw("formula", "show", "review-reviews")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.dotdiw, "formula", "show", "review-reviews")
             export = json.loads(out)
             self.assertEqual(export["steps"][::2], [{"pick": "Check"}, {"pick": "Check"}])
             self.assertEqual(export["steps"][1]["id"], "@pick:1")
@@ -11170,8 +11277,7 @@ pick = "Check"
         )
         self.assertNotEqual(code, 0, out)
         self.assertIn("Nothing was poured", out)
-        code, out = self.repo.dotdiw("list", "--all", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.dotdiw, "list", "--all", "--json")
         self.assertEqual(json.loads(out), [])
 
     def test_a_pick_cannot_wait_for_an_earlier_branch_depending_on_later_preparation(self):
@@ -11194,8 +11300,7 @@ id = "prepare"
         code, out = self.repo.dotdiw("formula", "pour", "review", "--json")
         self.assertNotEqual(code, 0, out)
         self.assertIn("cannot wait on its own downstream work", out)
-        code, out = self.repo.dotdiw("list", "--all", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.dotdiw, "list", "--all", "--json")
         self.assertEqual(json.loads(out), [])
 
     def test_compile_keeps_parallel_work_and_each_pick_in_its_call(self):
@@ -11242,8 +11347,7 @@ id = "prepare"
                 },
             )
             self.assertEqual(out["reason"], "pick-unsupported", out)
-        code, out = self.repo.dotdiw("list", "--all", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.dotdiw, "list", "--all", "--json")
         self.assertEqual(json.loads(out), [])
 
     def test_failed_describe_cannot_authorize_a_pick_pour(self):
@@ -11354,8 +11458,7 @@ class LocalPickRuns(unittest.TestCase):
         )
 
     def call(self, *command):
-        code, out = self.repo.dotdiw(*command)
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.dotdiw, *command)
         return json.loads(out) if "--json" in command else out
 
     def fail(self, *command):
@@ -11522,25 +11625,59 @@ title = "Follow up"
         poured = self.call("formula", "pour", "review", "--json")
         root = poured["rootId"]
         product, security, first, send, hold, last, follow_up = poured["stepIds"]
-        self.assertTrue({product, security}.issubset(self.ready()))
+        graph = tracker_graph(
+            product,
+            security,
+            first,
+            send,
+            hold,
+            last,
+            follow_up,
+            root,
+            needs={send: [first], hold: [first], last: [first], follow_up: [last]},
+            stages={first: [product, security], last: [send, hold]},
+            branches={send: (root, "send"), hold: (root, "hold")},
+            members={root: [product, security, first, send, hold, last, follow_up]},
+            automatic=[root],
+        )
+        observed = TrackerObservations()
+        facts = {root: ""}
+        watched = set(graph["tasks"]) - {root}
+
+        def state():
+            return {
+                item["id"]: item["status"]
+                for item in self.call("list", "--all", "--json")
+                if item["id"] in graph["tasks"]
+            }
+
+        def ready():
+            observed.ready(graph, state(), self.ready(), watch=watched, facts=dict(facts))
+
+        ready()
         self.call("close", product)
-        self.assertNotIn(first, self.ready())
+        ready()
         self.fail("pick", first, "pass", "--basis", self.pick(first)["basis"])
         self.call("close", security)
-        self.assertIn(first, self.ready())
+        ready()
         self.report(first, "pass")
-        self.assertTrue({send, hold, last, follow_up}.isdisjoint(self.ready()))
+        ready()
         basis = self.call("choice", root, "--json")["choice"]["basis"]
         self.call("choice", root, "send", "--basis", basis)
-        self.assertIn(send, self.ready())
-        self.assertNotIn(last, self.ready())
+        facts[root] = "send"
+        ready()
         self.call("close", send)
-        self.assertIn(last, self.ready())
+        ready()
         self.report(last, "pass")
-        self.assertIn(follow_up, self.ready())
-        self.call("close", follow_up)
-        self.assertEqual(self.call("show", root, "--json")["status"], "closed")
-        self.assertEqual(self.call("show", hold, "--json")["status"], "open")
+        ready()
+        events = observed.trace(graph, state())
+        writer = load_module("cue_pick_stage", DOTDIW)
+        with mock.patch.dict(os.environ, self.repo.env, clear=True):
+            closed = writer.invoke_tracker(
+                "operation.close-item", {"root": self.repo.path, "id": follow_up}
+            )
+        observe_tracker_work(events, follow_up, "close", closed, state(), facts=facts)
+        observed.verify(self, closed["summary"])
 
     def test_filter_ends_the_run_and_keeps_earlier_work_and_reports(self):
         ready = self.report(self.age, "pass")
@@ -11717,14 +11854,26 @@ title = "Follow up"
     def test_changed_evidence_and_its_restoration_retire_the_old_basis(self):
         self.report(self.age, "pass")
         self.call("close", self.read)
-        old = self.report(self.renewal, "pass")["basis"]
+        observed = TrackerObservations()
+        basis = observed.basis_history("inspection-title")
+        old = basis.read("issued", self.pick(self.renewal)["basis"])
+        self.report(self.renewal, "pass", old)
+        basis.submit("issued", "completed")
         self.call("update", self.read, "--title", "Revised evidence")
+        basis.edit("inspection-title")
+        basis.read("revised", self.pick(self.renewal)["basis"])
         self.call("update", self.read, "--title", RENEWAL_READ_TITLE)
+        basis.edit("inspection-title")
         self.assertNotIn(self.prepare, self.ready())
-        self.assertEqual(self.pick(self.renewal)["state"], "stale")
-        self.assertNotEqual(self.pick(self.renewal)["basis"], old)
-        self.fail("pick", self.renewal, "pass", "--basis", old)
-        self.report(self.renewal, "pass")
+        restored = self.pick(self.renewal)
+        self.assertEqual(restored["state"], "stale")
+        fresh = basis.read("restored", restored["basis"])
+        refused, reply = self.repo.dotdiw("pick", self.renewal, "pass", "--basis", old)
+        self.assertNotIn("Traceback", reply)
+        basis.submit("issued", "failed" if refused else "completed")
+        self.report(self.renewal, "pass", fresh)
+        basis.submit("restored", "completed")
+        observed.verify(self, reply)
         self.assertEqual(self.ready(), {self.prepare})
 
     def test_interrupting_each_terminal_write_preserves_the_atomic_hold(self):
@@ -11830,8 +11979,7 @@ title = "Follow up"
             )
 
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
-            ready = ask("ready")
-            self.assertEqual(ready["status"], "completed", ready)
+            ready = ok_reply(self, ask, "ready")
             self.assertEqual([item["id"] for item in ready["items"]], [self.age])
             blocked = ask("close", self.prepare)
             self.assertEqual(blocked["status"], "failed", blocked)
@@ -11844,8 +11992,7 @@ title = "Follow up"
                 refused = ask(*native)
                 self.assertEqual(refused["reason"], "unsupported-command", refused)
             self.report(self.age, "pass")
-            closed = ask("close", self.read)
-            self.assertEqual(closed["status"], "completed", closed)
+            closed = ok_reply(self, ask, "close", self.read)
             self.assertEqual(closed["closedRefs"], [self.read])
         self.assertEqual(native_calls, [])
 
@@ -12289,8 +12436,7 @@ class BeadsStagedPickRuns(unittest.TestCase):
             with self.subTest(interrupted=interrupted):
                 repo = Repo(tracker="beads")
                 self.addCleanup(repo.close)
-                code, reply = repo.dotdiw("init", "--prefix", "stage")
-                self.assertEqual(code, 0, reply)
+                code, reply = ok_command(self, repo.dotdiw, "init", "--prefix", "stage")
                 request = {
                     "root": repo.path,
                     "tracker": "beads",
@@ -12325,12 +12471,10 @@ class BeadsStagedPickRuns(unittest.TestCase):
                 root, guard = staged["rootId"], staged["guardId"]
                 left, left_pick, left_draft, right, right_pick, right_draft = staged["stepIds"]
                 for ident in (root, *staged["stepIds"]):
-                    code, reply = repo.bd("show", ident, "--json")
-                    self.assertEqual(code, 0, reply)
+                    code, reply = ok_command(self, repo.bd, "show", ident, "--json")
                     raw = json.loads(reply)[0]
                     self.assertIn(guard, {edge["id"] for edge in raw["dependencies"]})
-                code, reply = repo.bd("ready", "--json")
-                self.assertEqual(code, 0, reply)
+                code, reply = ok_command(self, repo.bd, "ready", "--json")
                 self.assertTrue(
                     {root, *staged["stepIds"]}.isdisjoint(row["id"] for row in json.loads(reply))
                 )
@@ -12358,13 +12502,11 @@ class BeadsStagedPickRuns(unittest.TestCase):
         self.addCleanup(repo.close)
 
         def run(*arguments):
-            code, reply = repo.dotdiw(*arguments)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, *arguments)
             return json.loads(reply) if "--json" in arguments else reply
 
         def native(*arguments):
-            code, reply = repo.bd(*arguments)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.bd, *arguments)
             return json.loads(reply) if "--json" in arguments else reply
 
         def decorate(ident, **fields):
@@ -12540,6 +12682,202 @@ class InlinePickWorkspace(_TestBase):
         return reply
 
 
+TRACKER_CUE = os.environ.get("DOTDIW_CUE") or shutil.which("cue")
+
+
+def cue_tracker(*command: str, observations: dict[str, Any] | None = None):
+    contract = os.path.join(HERE, "contracts")
+    if not TRACKER_CUE:
+        raise RuntimeError("CUE v0.11 or newer is required for the tracker contract tests.")
+    files = sorted(glob.glob(os.path.join(contract, "tracker-*.cue")))
+    if observations is not None:
+        files.extend(("json:", "-"))
+    return subprocess.run(
+        [TRACKER_CUE, *command, *files],
+        input=json.dumps(observations) if observations is not None else None,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def cue_tracker_order(observations: dict[str, Any], schema: str = "#Trace"):
+    return cue_tracker("vet", "-c", "-d", schema, observations=observations)
+
+
+def order_proof(edges: dict[str, list[str]]) -> dict[str, Any]:
+    """Supply a witness, which CUE must verify against every authored edge."""
+    try:
+        ordered = list(TopologicalSorter(edges).static_order())
+    except CycleError as error:
+        return {"kind": "cycle", "path": error.args[1][::-1]}
+    return {"kind": "ordered", "ranks": {item: rank for rank, item in enumerate(ordered)}}
+
+
+def tracker_graph(
+    *tasks,
+    needs=None,
+    members=None,
+    gates=None,
+    automatic=(),
+    stages=None,
+    branches=None,
+    scopes=None,
+):
+    needs, members, gates = needs or {}, members or {}, gates or {}
+    stages, branches = stages or {}, branches or {}
+    scopes = scopes or {}
+    proof = order_proof(
+        {
+            item: [*needs.get(item, ()), *members.get(item, ()), *stages.get(item, ())]
+            for item in tasks
+        }
+    )
+    scope_order = order_proof({item: list(scopes.get(item, {}).values()) for item in tasks})
+    return {
+        "tasks": {
+            item: {
+                "rank": proof["ranks"][item],
+                "needs": list(needs.get(item, ())),
+                "members": list(members.get(item, ())),
+                "stage": list(stages.get(item, ())),
+                "branch": dict(zip(("decision", "outcome"), branches[item], strict=True))
+                if item in branches
+                else None,
+                "auto": item in automatic,
+                "scope": scopes.get(item, {}),
+                "scopeRank": scope_order["ranks"][item],
+                "gates": [
+                    {"decision": decision, "outcome": outcome}
+                    for decision, outcome in gates.get(item, ())
+                ],
+            }
+            for item in tasks
+        }
+    }
+
+
+class TrackerObservations:
+    """Capture fixture inputs and tracker observations. CUE owns the verdicts."""
+
+    def __init__(self):
+        self.records = {}
+
+    def record(self, kind, **fields):
+        self.records.setdefault(kind, []).append(fields)
+
+    def basis_history(self, *support):
+        history = BasisObservations()
+        self.record("basisHistories", support=support, events=history.events)
+        return history
+
+    def projections(self, internal=()):
+        frame = ProjectionObservations()
+        self.record(
+            "projections",
+            items=frame.items,
+            comparisons=frame.comparisons,
+            internal=list(internal),
+        )
+        return frame
+
+    def settlement(self, phase):
+        access = SettlementObservations()
+        self.record(
+            "settlementAccess", phase=phase, actions=access.actions, openItems=access.open_items
+        )
+        return access
+
+    def published_claims(self, run, **fixture):
+        self.record("claims", run=run, **copy.deepcopy(fixture))
+
+    def trace(self, graph, initial, **fixture):
+        events: list[dict[str, Any]] = []
+        self.record("traces", graph=graph, initial=initial, events=events, **fixture)
+        return events
+
+    def ready(self, graph, state, actual, **fixture):
+        self.record("readiness", graph=graph, state=state, observed=list(actual), **fixture)
+
+    def edit(self, before, proposed, returned, saved):
+        self.record(
+            "relationshipEdits",
+            before=before,
+            proposed=proposed,
+            proof=order_proof(proposed),
+            returned=returned,
+            saved=saved,
+        )
+
+    def verify(self, test, details=None):
+        result = cue_tracker_order(self.records, "#TrackerObservations")
+        test.assertEqual(result.returncode, 0, (result.stderr, details))
+
+
+class ProjectionObservations:
+    def __init__(self):
+        self.items: dict[str, dict[str, Any]] = {}
+        self.comparisons: list[dict[str, Any]] = []
+
+    def item(self, ident, views, **checks):
+        self.items[ident] = {"id": ident, "views": views, **checks}
+
+    def compare(self, ask, *, items=None, revised=()):
+        keys = list(self.items if items is None else items)
+        tags = list(
+            dict.fromkeys(
+                tag
+                for key in keys
+                for view in self.items[key]["views"].values()
+                if (tag := view.get("etag"))
+            )
+        )
+        self.comparisons.append(
+            dict(items=keys, revised=list(revised), sent=tags, reply=ask(etags=tags))
+        )
+
+
+class SettlementObservations:
+    def __init__(self):
+        self.actions: list[dict[str, Any]] = []
+        self.open_items: list[dict[str, Any]] = []
+
+    def observe(self, operation, allocation, reply, **fields):
+        self.actions.append(dict(operation=operation, requires=[allocation], reply=reply, **fields))
+
+
+class BasisObservations:
+    def __init__(self):
+        self.events: list[dict[str, Any]] = []
+
+    def read(self, name, basis):
+        self.events.append({"kind": "read", "name": name, "basis": basis})
+        return basis
+
+    def edit(self, *changed):
+        self.events.append({"kind": "edit", "changed": list(changed)})
+
+    def submit(self, using, status):
+        self.events.append({"kind": "submit", "using": using, "returned": status})
+
+
+def observe_tracker_work(events, target, operation, reply, saved, **fixture):
+    events.append(dict(target=target, operation=operation, returned=reply, saved=saved, **fixture))
+
+
+class CueTrackerOrder(unittest.TestCase):
+    def test_contract_examples_accept_only_the_expected_observations(self):
+        examples = cue_tracker(
+            "export", "-e", "examples", os.path.join(HERE, "contracts", "tracker_examples.cue")
+        )
+        self.assertEqual(examples.returncode, 0, examples.stderr)
+        for name, case in json.loads(examples.stdout).items():
+            with self.subTest(name=name):
+                result = cue_tracker_order(case["input"], case["schema"])
+                self.assertEqual(result.returncode, int(case["reject"]), result.stderr)
+                self.assertIn(case["diagnostic"], result.stderr)
+
+
 class WorkflowInvariants(InlinePickWorkspace):
     checked_followup = True
 
@@ -12555,6 +12893,67 @@ class WorkflowInvariants(InlinePickWorkspace):
         self.formula("unrelated", '[[steps]]\nid = "unrelated-work"\n')
         self.ask("formula", "pour", "unrelated", "--json")
 
+    def test_cue_checks_start_close_and_reopen_against_native_state(self):
+        if not self.checked_followup:
+            self.skipTest("status updates require the checked Beads writer")
+        make, left, right, release, other = (
+            self.ask("create", title, "--json")["id"]
+            for title in (
+                "Prepare",
+                "First inspection",
+                "Second inspection",
+                "Release",
+                "Independent",
+            )
+        )
+        needs = {left: [make], right: [make], release: [left, right]}
+        graph = tracker_graph(make, left, right, release, other, needs=needs)
+        for task, prerequisites in needs.items():
+            for prerequisite in prerequisites:
+                self.ask("dep", "add", task, prerequisite)
+        model = load_module("cue_tracker_order_fixture", DOTDIW)
+        where = {"root": self.workspace.path}
+        observed = TrackerObservations()
+        replies = []
+
+        def state():
+            return self.native_work_statuses(graph["tasks"])
+
+        def ready():
+            actual = {row["id"] for row in self.ask("ready", "--json")}
+            observed.ready(graph, state(), actual)
+
+        events = observed.trace(graph, state(), fresh=True)
+        ready()
+        for target, operation in (
+            (release, "start"),
+            (release, "close"),
+            (make, "close"),
+            (left, "start"),
+            (make, "reopen"),
+            (left, "close"),
+            (make, "close"),
+            (left, "close"),
+            (release, "start"),
+            (right, "close"),
+            (release, "start"),
+            (make, "reopen"),
+            (release, "close"),
+        ):
+            with mock.patch.dict(os.environ, self.workspace.env, clear=True):
+                if operation == "close":
+                    reply = model.invoke_tracker("operation.close-item", dict(where, id=target))
+                else:
+                    status = "in_progress" if operation == "start" else "open"
+                    reply = model.invoke_tracker(
+                        "operation.update-item", dict(where, id=target, status=status)
+                    )
+            replies.append(reply["summary"])
+            observe_tracker_work(events, target, operation, reply, state())
+            if operation != "start":
+                ready()
+        observed.verify(self, replies)
+
     def test_generated_workflows_are_independent_of_disjoint_components(self):
         self.formula("dependent", '[[steps]]\nid = "finish"\n')
         run = self.ask("formula", "pour", "dependent", "--json")
@@ -12565,20 +12964,32 @@ class WorkflowInvariants(InlinePickWorkspace):
         def ready():
             return {i["id"] for i in self.ask("ready", "--json")}
 
-        before = ready()
-        self.assertLessEqual({step, free}, before)
+        observed = TrackerObservations()
+        graph = tracker_graph(step, free, root, members={root: [step]}, automatic=[root])
+        observed.ready(
+            graph, self.native_work_statuses(graph["tasks"]), ready(), watch=[step, free]
+        )
         etag = self.ask("claim", root, "--json")["etag"]
         self.introduce_disjoint_work()
-        self.assertLessEqual({step, free}, ready())
+        observed.ready(
+            graph, self.native_work_statuses(graph["tasks"]), ready(), watch=[step, free]
+        )
         with mock.patch.dict(os.environ, self.workspace.env, clear=True):
             compared = model.invoke(
                 "operation.compare-what-was-read", dict(root=self.workspace.path, etags=[etag])
             )
         self.assertEqual(compared["status"], "completed", compared)
+        events = observed.trace(graph, self.native_work_statuses(graph["tasks"]))
         for ident in (free, step):
-            self.ask("close", ident)
-            self.assertEqual(self.native_work_status(ident), "closed")
-        self.assertEqual(self.native_work_status(root), "closed")
+            with mock.patch.dict(os.environ, self.workspace.env, clear=True):
+                reply = model.invoke(
+                    "operation.run-a-tracker-command",
+                    dict(root=self.workspace.path, arguments=["close", ident], terminal=False),
+                )
+            observe_tracker_work(
+                events, ident, "close", reply, self.native_work_statuses(graph["tasks"])
+            )
+        observed.verify(self)
 
     def test_generated_workflows_preserve_membership_and_completion(self):
         claim = '[steps.claim]\nstatement = "Receipt {{ ref }}"\n"ref:" = {}\n'
@@ -12593,24 +13004,29 @@ class WorkflowInvariants(InlinePickWorkspace):
                 return door("operation." + name, dict(root=self.workspace.path, **fields))
 
         def checked(name, **fields):
-            result = ask(name, **fields)
-            self.assertEqual(result["status"], "completed", result)
+            result = ok_reply(self, ask, name, **fields)
             return result
+
+        observed = TrackerObservations()
 
         def snapshot(run_root, leaves, address):
             run = checked("read-run", id=address)["run"]
-            observed = {
-                step["item"] for scope in [run, *run.get("calls", [])] for step in scope["steps"]
-            }
-            self.assertEqual((run["root"], observed), (run_root, set(leaves)), run)
+            observed.record("inventories", owner=run_root, members=leaves, read=run)
             return run["etag"]
 
-        def listing(run_root, scope, limit=None):
+        def listing(run_root, members, state, scope, limit=0):
             request = {"scope": scope, "run": run_root}
-            if limit is not None:
+            if limit:
                 request["limit"] = limit
             response = checked("list-items", tracker=True, **request)
-            return {i["id"] for i in response["items"] if i["kind"] != "guard"}
+            observed.record(
+                "listings",
+                members=members,
+                state=state,
+                scope=scope,
+                limit=limit,
+                reply=response,
+            )
 
         for depth, order in itertools.product((0, 1), itertools.permutations(range(2))):
             with self.subTest(depth=depth, close_order=order):
@@ -12620,82 +13036,59 @@ class WorkflowInvariants(InlinePickWorkspace):
                 leaves = caller["stepIds"] if caller else made["stepIds"]
                 self.assertEqual(len(leaves), 2, made)
                 parent = caller["stepId"] if caller else root
-                # The model knows the original inventory and the work each
-                # owner requires. Native reparenting changes neither.
-                required = {parent: set(leaves)}
+                required = {parent: leaves}
                 if parent != root:
-                    required[root] = {parent}
-                remaining = set(leaves) | set(required)
-                members = remaining - {root}
+                    required[root] = [parent]
+                inventory = [*leaves, *required]
+                members = [item for item in inventory if item != root]
+                graph = tracker_graph(*inventory, members=required, automatic=required)
 
                 old = snapshot(root, leaves, root)
                 moved = leaves[1]
                 outside = self.ask("create", "Separate native parent", "--json")["id"]
                 self.native_parent(moved, outside)
                 self.assertEqual(ask("compare-what-was-read", etags=[old])["status"], "failed")
-                inventory = members | {root}
+                state = self.native_work_statuses(inventory)
+                events = observed.trace(graph, state, fresh=True)
                 for index in order:
-                    self.assertEqual(listing(root, "all"), members)
-                    self.assertEqual(listing(root, "open"), members & remaining)
-                    first = listing(root, "open", limit=1)
-                    self.assertEqual(len(first), 1)
-                    self.assertLessEqual(first, members & remaining)
+                    for scope, limit in (("all", 0), ("open", 0), ("open", 1)):
+                        listing(root, members, state, scope, limit)
                     before = snapshot(root, leaves, moved)
                     checked("compare-what-was-read", etags=[before])
                     attempted = ask("close-item", tracker=True, id=root)
-                    untouched = self.native_work_statuses(inventory)
-                    self.assertEqual(
-                        (attempted["status"], attempted.get("closedIds") or [], untouched),
-                        (
-                            "blocked",
-                            [],
-                            {i: "open" if i in remaining else "closed" for i in inventory},
-                        ),
-                        attempted,
+                    observe_tracker_work(
+                        events, root, "close", attempted, self.native_work_statuses(inventory)
                     )
 
                     leaf = leaves[index]
-                    removed = {leaf}
-                    remaining.remove(leaf)
-                    for owner, obligations in required.items():
-                        if owner in remaining and not obligations & remaining:
-                            remaining.remove(owner)
-                            removed.add(owner)
                     result = ask("run-a-tracker-command", arguments=["close", leaf], terminal=False)
-                    saved = self.native_work_statuses(inventory)
                     if not self.checked_followup and result["status"] == "failed":
                         self.assertIn("needs an atomic relationship check", result["summary"])
-                        closed = set(result["closedRefs"])
+                        closed = list(result["closedRefs"])
                         self.assertIn(leaf, closed)
-                        self.assertLessEqual(closed, removed)
-                        self.assertTrue(removed - closed)
+                        partial = self.native_work_statuses(inventory)
                         self.assertEqual(
-                            saved,
+                            set(closed),
                             {
-                                i: "open" if i in remaining or i in removed - closed else "closed"
-                                for i in inventory
+                                item
+                                for item in inventory
+                                if partial[item] == "closed" and state[item] != "closed"
                             },
                         )
+                        self.assertIn("open", [partial[owner] for owner in required])
                         for owner in required:
-                            if owner in removed - closed:
+                            if partial[owner] == "open":
                                 reply = checked("close-item", tracker=True, id=owner)
-                                closed.update(reply["closedIds"])
-                        result = {"status": "completed", "closedRefs": list(closed)}
-                        saved = self.native_work_statuses(inventory)
-                    self.assertEqual(
-                        (result["status"], set(result["closedRefs"]) & inventory, saved),
-                        (
-                            "completed",
-                            removed,
-                            {i: "open" if i in remaining else "closed" for i in inventory},
-                        ),
-                        result,
-                    )
+                                closed.extend(reply["closedIds"])
+                        result = {"status": "completed", "closedRefs": closed}
+                    state = self.native_work_statuses(inventory)
+                    observe_tracker_work(events, leaf, "close", result, state)
                     self.assertEqual(
                         ask("compare-what-was-read", etags=[before])["status"], "failed"
                     )
-                self.assertEqual(listing(root, "all"), members)
-                self.assertEqual(listing(root, "open"), set())
+                listing(root, members, state, "all")
+                listing(root, members, state, "open")
+        observed.verify(self)
 
 
 class InlinePickReview(WorkflowInvariants):
@@ -12720,6 +13113,7 @@ class InlinePickReview(WorkflowInvariants):
             with mock.patch.dict(os.environ, self.workspace.env, clear=True):
                 return writer.invoke_tracker("operation." + operation, dict(where, **fields))
 
+        observed = TrackerObservations()
         for relationship, surface in itertools.product(("explicit", "parent"), ("cli", "tracker")):
             with self.subTest(relationship=relationship, surface=surface):
                 (gate,) = self.ask("formula", "pour", "authority", "--json")["stepIds"]
@@ -12730,42 +13124,75 @@ class InlinePickReview(WorkflowInvariants):
                     waiter = self.ask("create", "Dispatch", "--json")["id"]
                     self.native_parent(ship, waiter)
 
-                initial = read("read-run", id=root)
-                self.assertEqual(initial["status"], "completed", initial)
+                graph = tracker_graph(
+                    *dict.fromkeys((ship, root, waiter)),
+                    members={root: [ship]},
+                    gates={waiter: [(gate, "pass")]},
+                    automatic=[root],
+                    scopes={ship: {"run": root, **({"parent": waiter} if waiter != ship else {})}},
+                )
+
+                def state(graph=graph):
+                    return self.native_work_statuses(graph["tasks"])
+
+                def check_readiness(facts, *queues, graph=graph, state=state, ship=ship):
+                    saved = state()
+                    for queue in queues:
+                        observed.ready(graph, saved, queue, watch=[ship], facts=facts)
+
+                def attempt(events, operation, facts, ship=ship, state=state, surface=surface):
+                    if surface == "tracker":
+                        reply = (
+                            tracked("close-item", id=ship)
+                            if operation == "close"
+                            else tracked("update-item", id=ship, status="in_progress")
+                        )
+                    else:
+                        command = (
+                            ["close", ship, "--json"]
+                            if operation == "close"
+                            else ["update", ship, "--status", "in_progress", "--json"]
+                        )
+                        reply = read("run-a-tracker-command", arguments=command, terminal=False)
+                    observe_tracker_work(events, ship, operation, reply, state(), facts=facts)
+
+                initial = ok_reply(self, read, "read-run", id=root)
                 tag = initial["run"]["etag"]
                 self.assertEqual(read("compare-what-was-read", etags=[tag])["status"], "completed")
-                self.assertIn(ship, {item["id"] for item in self.ask("ready", "--json")})
+                before = tracker_graph(
+                    *graph["tasks"],
+                    members={root: [ship]},
+                    scopes={ship: graph["tasks"][ship]["scope"]},
+                )
+                observed.ready(
+                    before,
+                    state(),
+                    {item["id"] for item in self.ask("ready", "--json")},
+                    watch=[ship],
+                )
                 self.native_need(waiter, gate)
+                waiting = {gate: "waiting"}
 
-                held = read("read-run", id=ship)
-                self.assertEqual(held["status"], "completed", held)
+                held = ok_reply(self, read, "read-run", id=ship)
                 eligibility = {
                     member["item"]["id"]: member["eligible"] for member in held["run"]["items"]
                 }
-                self.assertIs(eligibility[ship], False, held)
-                self.assertNotIn(ship, {item["id"] for item in self.ask("ready", "--json")})
-                ready = tracked("ready-items")
-                self.assertEqual(ready["status"], "completed", ready)
-                self.assertNotIn(ship, {item["id"] for item in ready["items"]})
+                ready = ok_reply(self, tracked, "ready-items")
+                check_readiness(
+                    waiting,
+                    {key for key, allowed in eligibility.items() if allowed},
+                    {item["id"] for item in self.ask("ready", "--json")},
+                    {item["id"] for item in ready["items"]},
+                )
                 self.assertEqual(read("compare-what-was-read", etags=[tag])["status"], "failed")
-
-                if surface == "cli":
-                    self.refused("update", ship, "--status", "in_progress")
-                    self.assertEqual(self.native_work_status(ship), "open")
-                    self.refused("close", ship)
-                else:
-                    started = tracked("update-item", id=ship, status="in_progress")
-                    self.assertIn(started["status"], ("blocked", "failed"), started)
-                    self.assertEqual(self.native_work_status(ship), "open")
-                    closed = tracked("close-item", id=ship)
-                    self.assertIn(closed["status"], ("blocked", "failed"), closed)
-                    self.assertFalse(closed.get("closedIds"), closed)
-                self.assertEqual(self.native_work_status(ship), "open")
-                self.assertEqual(self.native_work_status(root), "open")
+                events = observed.trace(graph, state())
+                for operation in ("start", "close"):
+                    attempt(events, operation, waiting)
 
                 basis = self.ask("pick", gate, "--json")["basis"]
                 self.ask("pick", gate, "pass", "--basis", basis)
-                self.assertIn(ship, {item["id"] for item in self.ask("ready", "--json")})
+                passed = {gate: "pass"}
+                check_readiness(passed, {item["id"] for item in self.ask("ready", "--json")})
                 stale = read(
                     "record-claim", id=ship, etags=[tag], values=[{"label": "ref", "text": "old"}]
                 )
@@ -12782,25 +13209,17 @@ class InlinePickReview(WorkflowInvariants):
                         {"label": "ref", "text": "new"},
                     ],
                 )
-                if surface == "cli":
-                    self.ask("update", ship, "--status", "in_progress")
-                    self.assertEqual(self.native_work_status(ship), "in_progress")
-                    self.ask("close", ship)
-                else:
-                    started = tracked("update-item", id=ship, status="in_progress")
-                    self.assertEqual(started["status"], "completed", started)
-                    self.assertEqual(self.native_work_status(ship), "in_progress")
-                    closed = tracked("close-item", id=ship)
-                    self.assertEqual(closed["status"], "completed", closed)
-                    self.assertIn(ship, closed["closedIds"], closed)
-                self.assertEqual(self.native_work_status(ship), "closed")
+                for operation in ("start", "close"):
+                    attempt(events, operation, passed)
+        observed.verify(self)
 
     def test_workflow_matrix_claim_provenance_survives_native_moves(self):
         self.formula("activate", '[[steps]]\npick = "Activate managed work"\n')
         self.ask("formula", "pour", "activate")
+        instruction = "run:audit {{scan.ref}}"
         self.formula(
             "detail",
-            'verify-using = ["run:audit {{scan.ref}}"]\n'
+            f'verify-using = ["{instruction}"]\n'
             '[[steps]]\nid = "scan"\n[steps.claim]\nstatement = "Ref {{ ref }}"\n"ref:" = {}\n',
         )
         self.formula(
@@ -12814,25 +13233,36 @@ class InlinePickReview(WorkflowInvariants):
         self.ask("claim", scan_left, "ref: L1")
         self.ask("claim", scan_right, "ref: R1")
         original = self.ask("claim", root, "--json")
+        observed = TrackerObservations()
+        sources: dict[str, dict[str, Any]] = {
+            scan_left: {"scope": left, "step": "scan", "values": {"ref": "L1"}},
+            scan_right: {"scope": right, "step": "scan", "values": {"ref": "R1"}},
+        }
+        instructions = {left: [instruction], right: [instruction]}
         for stage in ("original", "reparented", "revised"):
             if stage == "reparented":
                 self.native_parent(scan_left, right)
             elif stage == "revised":
                 self.ask("claim", scan_left, "ref: L2")
+                sources[scan_left]["values"]["ref"] = "L2"
             for address in (root, scan_left, scan_right):
                 with self.subTest(stage=stage, address=address):
-                    current = self.ask("claim", address, "--json")
-                    calls = {call["item"]: call for call in current["calls"]}
-                    self.assertEqual(current["root"], root)
-                    self.assertEqual(
-                        calls[left]["verifyUsing"],
-                        ["run:audit L2" if stage == "revised" else "run:audit L1"],
+                    current = (
+                        original
+                        if stage == "original" and address == root
+                        else self.ask("claim", address, "--json")
                     )
-                    self.assertEqual(calls[right]["verifyUsing"], ["run:audit R1"])
-                    self.assertEqual([item["item"] for item in calls[left]["steps"]], [scan_left])
-                    self.assertEqual([item["item"] for item in calls[right]["steps"]], [scan_right])
+                    self.assertEqual(current["root"], root)
+                    observed.published_claims(
+                        current,
+                        published=[left, right, scan_left, scan_right],
+                        sources=sources,
+                        instructions=instructions,
+                        check_members=True,
+                    )
                     if stage != "original":
                         self.assertNotEqual(current["etag"], original["etag"])
+        observed.verify(self)
         self.refused("close", root)
         self.assertEqual(self.native_work_status(root), "open")
         self.assertEqual(self.native_work_status(scan_left), "open")
@@ -12861,9 +13291,11 @@ class InlinePickReview(WorkflowInvariants):
         assessment = self.ask("create", "Required assessment", "--parent", branch, "--json")["id"]
         self.ask("close", assessment)
         subjects = {}
+        release_picks = {}
         for route, admitted in itertools.product(("prerequisite", "attachment"), (False, True)):
             poured = self.ask("formula", "pour", "release", "--json")
-            root, (ship, _) = poured["rootId"], poured["stepIds"]
+            root, (ship, review) = poured["rootId"], poured["stepIds"]
+            release_picks[root] = review
             if route == "prerequisite":
                 self.ask("dep", "add", root, assessment)
             else:
@@ -12880,36 +13312,95 @@ class InlinePickReview(WorkflowInvariants):
         def ready_ids():
             return {row["id"] for row in self.ask("ready", "--json")}
 
-        ready = ready_ids()
-        for (_, admitted), (_, ship, _) in releases.items():
-            self.assertEqual(ship in ready, admitted)
+        observed = TrackerObservations()
+
+        def authorization(owner_outcome, filled):
+            offered = ready_ids()
+            for root, ship, _ in releases.values():
+                facts = {owner: owner_outcome, root: "send" if root in filled else ""}
+                review = release_picks[root]
+                graph = tracker_graph(
+                    root,
+                    ship,
+                    assessment,
+                    review,
+                    stages={review: [ship]},
+                    needs={root: [assessment], ship: [assessment]},
+                    gates={root: [(owner, "send")], ship: [(owner, "send"), (root, "send")]},
+                    members={root: [ship, review]},
+                    automatic=[root],
+                )
+                state = self.native_work_statuses(graph["tasks"])
+                current = view(root)
+                observed.ready(
+                    graph,
+                    state,
+                    {root} if current["prerequisitesMet"] else set(),
+                    watch=[root],
+                    facts=facts,
+                )
+                observed.ready(graph, state, offered, watch=[ship], facts=facts)
+                yield root, ship, graph, state, facts, current
+
+        filled = {root for (_, admitted), (root, _, _) in releases.items() if admitted}
+        for _ in authorization("send", filled):
+            pass
         for outcome in (None, "stop", "send"):
             if outcome in (None, "send"):
                 self.ask("choice", owner, "--reopen", "--basis", view(owner)["basis"])
             if outcome is not None:
                 self.ask("choice", owner, outcome, "--basis", view(owner)["basis"])
-            ready = ready_ids()
-            for (route, admitted), (root, ship, old_basis) in releases.items():
-                with self.subTest(route=route, admitted=admitted, owner_outcome=outcome):
-                    current = view(root)
-                    self.assertEqual(current["prerequisitesMet"], outcome == "send", current)
-                    self.assertNotEqual(current["basis"], old_basis, current)
-                    self.assertNotIn(ship, ready)
-                    if outcome != "send":
-                        self.refused("choice", root, "send", "--basis", current["basis"])
-                    refused = vote(root, old_basis)
-                    self.assertNotEqual(refused["status"], "completed", refused)
-                    self.refused("update", ship, "--status", "in_progress")
-                    self.refused("close", ship)
-                    self.assertEqual(self.native_work_status(ship), "open")
-                    self.assertEqual(self.native_work_status(root), "open")
+            old_bases = {root: basis for root, _, basis in releases.values()}
+            for root, ship, graph, state, facts, current in authorization(outcome or "", set()):
+                old_basis = old_bases[root]
+                self.assertNotEqual(current["basis"], old_basis, current)
+                if outcome != "send":
+                    self.refused("choice", root, "send", "--basis", current["basis"])
+                refused = vote(root, old_basis)
+                self.assertNotEqual(refused["status"], "completed", refused)
+                events = observed.trace(graph, state)
+                with mock.patch.dict(os.environ, self.workspace.env, clear=True):
+                    where = dict(root=self.workspace.path, id=ship)
+                    started = model.invoke_tracker(
+                        "operation.update-item", dict(where, status="in_progress")
+                    )
+                    observe_tracker_work(
+                        events,
+                        ship,
+                        "start",
+                        started,
+                        self.native_work_statuses(graph["tasks"]),
+                        facts=facts,
+                    )
+                    closed = model.invoke_tracker("operation.close-item", where)
+                observe_tracker_work(
+                    events,
+                    ship,
+                    "close",
+                    closed,
+                    self.native_work_statuses(graph["tasks"]),
+                    facts=facts,
+                )
 
-        for root, ship, _ in releases.values():
-            approved = vote(root, view(root)["basis"])
-            self.assertEqual(approved["status"], "completed", approved)
-            self.assertIn(ship, ready_ids())
-            self.ask("close", ship)
-            self.assertEqual(self.native_work_status(ship), "closed")
+        approved_roots = set()
+        for root, _, _ in releases.values():
+            ok_reply(self, vote, root, view(root)["basis"])
+            approved_roots.add(root)
+        for _, ship, graph, state, facts, _ in authorization("send", approved_roots):
+            events = observed.trace(graph, state)
+            with mock.patch.dict(os.environ, self.workspace.env, clear=True):
+                closed = model.invoke_tracker(
+                    "operation.close-item", dict(root=self.workspace.path, id=ship)
+                )
+            observe_tracker_work(
+                events,
+                ship,
+                "close",
+                closed,
+                self.native_work_statuses(graph["tasks"]),
+                facts=facts,
+            )
+        observed.verify(self)
 
     def test_workflow_matrix_closure_witness_matches_native_state(self):
         self.formula("manage", '[[steps]]\npick = "Check evidence"\n')
@@ -12924,84 +13415,102 @@ class InlinePickReview(WorkflowInvariants):
             with mock.patch.dict(os.environ, self.workspace.env, clear=True):
                 return model.invoke_tracker("operation.close-item", request)
 
+        observed = TrackerObservations()
         for step_closed in (False, True):
             signoff = self.ask("create", "Sign-off", "--parent", ship, "--json")["id"]
+            graph = tracker_graph(
+                signoff,
+                ship,
+                root,
+                members={ship: [signoff], root: [ship]},
+                automatic=[root],
+            )
+
+            def state(graph=graph):
+                return self.native_work_statuses(graph["tasks"])
+
+            events = observed.trace(graph, state())
+
+            def recorded(target, reason=None, keep=(), events=events, state=state):
+                reply = close(target, closeReason=reason, keepOpen=list(keep))
+                observe_tracker_work(events, target, "close", reply, state(), keepOpen=keep)
+
             for target in (ship, root):
                 with self.subTest(step_closed=step_closed, target=target):
-                    held = close(target, closeReason="Premature", keepOpen=[root])
-                    self.assertEqual(held["status"], "blocked", held)
-                    self.assertFalse(held.get("closedIds"), held)
-                    self.assertEqual(self.native_work_status(signoff), "open")
-                    self.assertEqual(self.native_work_status(root), "open")
-                    self.assertEqual(
-                        self.native_work_status(ship), "closed" if step_closed else "open"
+                    recorded(target, "Premature", [root])
+                    self.assertNotEqual(
+                        self.ask("show", target, "--json").get("reason"), "Premature"
                     )
-                    detail = self.ask("show", target, "--json")
-                    self.assertNotEqual(detail.get("reason"), "Premature", detail)
-            cleared = close(signoff, keepOpen=[ship, root])
-            self.assertEqual(cleared["status"], "completed", cleared)
-            self.assertEqual(cleared.get("closedIds"), [signoff], cleared)
+            recorded(signoff, keep=[ship, root])
             if not step_closed:
-                shipped = close(ship, closeReason="Shipped", keepOpen=[root])
-                self.assertEqual(shipped["status"], "completed", shipped)
-                self.assertEqual(shipped.get("closedIds"), [ship], shipped)
+                recorded(ship, "Shipped", [root])
 
-        finished = close(root, closeReason="All sign-offs complete")
-        self.assertEqual(finished["status"], "completed", finished)
-        self.assertEqual(finished.get("closedIds"), [root], finished)
-        repeated = close(root, closeReason="Retry")
-        self.assertEqual(repeated["status"], "completed", repeated)
-        self.assertFalse(repeated.get("closedIds"), repeated)
-        self.assertEqual(self.native_work_status(root), "closed")
+        recorded(root, "All sign-offs complete")
+        recorded(root, "Retry")
         self.assertEqual(self.ask("show", root, "--json").get("reason"), "All sign-offs complete")
+        observed.verify(self)
 
-    def test_foreign_member_inherits_its_native_parents_filter(self):
+    def test_filtered_run_holds_attached_work_and_consumers_of_completed_steps(self):
         self.formula("order", '[[steps]]\npick = "Accepted order"\n[[steps]]\nid = "dispatch"\n')
-        self.formula("second", '[[steps]]\nid = "sign-off"\n')
-        gate, dispatch = self.ask("formula", "pour", "order", "--json")["stepIds"]
-        (attached,) = self.ask("formula", "pour", "second", "--json")["stepIds"]
-        self.ask("update", attached, "--parent", dispatch)
-        self.ask("pick", gate, "filter-out", "--basis", self.ask("pick", gate, "--json")["basis"])
-        self.assertNotIn(attached, {row["id"] for row in self.ask("ready", "--json")})
-        self.refused("update", attached, "--status", "in_progress")
-        self.refused("close", attached)
-        self.assertEqual(self.ask("show", attached, "--json")["status"], "open")
-
-    def test_report_respects_the_filter_on_a_completed_prerequisites_run(self):
-        self.formula("order", '[[steps]]\nid = "audit"\n[[steps]]\npick = "Accepted order"\n')
+        self.formula("assessed", '[[steps]]\nid = "audit"\n[[steps]]\npick = "Accepted order"\n')
+        self.formula("signoff", '[[steps]]\nid = "sign-off"\n')
         self.formula("consumer", '[[steps]]\npick = "Accept delivery"\n[[steps]]\nid = "ship"\n')
-        audit, intake = self.ask("formula", "pour", "order", "--json")["stepIds"]
-        consumer = self.ask("formula", "pour", "consumer", "--json")
-        gate, _ = consumer["stepIds"]
-        self.ask("dep", "add", gate, audit)
-        self.ask("close", audit)
-        self.assertTrue(self.ask("pick", gate, "--json")["reportable"])
-        self.ask(
-            "pick", intake, "filter-out", "--basis", self.ask("pick", intake, "--json")["basis"]
-        )
-        checked = self.ask("pick", gate, "--json")
-        self.assertFalse(checked["reportable"], checked)
-        self.assertNotIn(gate, {row["id"] for row in self.ask("ready", "--json")})
-        self.refused("pick", gate, "filter-out", "--basis", checked["basis"])
-        self.assertEqual(self.ask("pick", gate, "--json")["history"], [])
-        self.assertEqual(self.ask("show", consumer["rootId"], "--json")["status"], "open")
+        intake, dispatch = self.ask("formula", "pour", "order", "--json")["stepIds"]
+        (member,) = self.ask("formula", "pour", "signoff", "--json")["stepIds"]
+        self.ask("update", member, "--parent", dispatch)
+        attached = self.ask("formula", "pour", "consumer", "--json")
+        attached_root, (attached_pick, ship) = attached["rootId"], attached["stepIds"]
+        self.assertIn(attached_pick, {row["id"] for row in self.ask("ready", "--json")})
+        self.attach_run_under_dispatch(attached_root, dispatch)
+        self.assertFalse(self.ask("pick", attached_pick, "--json")["reportable"])
 
-    def test_a_run_inherits_the_hold_on_the_task_above_its_root(self):
-        self.formula("order", '[[steps]]\npick = "Accepted order"\n[[steps]]\nid = "dispatch"\n')
-        self.formula("second", '[[steps]]\npick = "Sign-off"\n[[steps]]\nid = "ship"\n')
-        gate, dispatch = self.ask("formula", "pour", "order", "--json")["stepIds"]
-        child = self.ask("formula", "pour", "second", "--json")
-        intake, ship = child["stepIds"]
-        self.assertIn(intake, {row["id"] for row in self.ask("ready", "--json")})
-        self.attach_run_under_dispatch(child["rootId"], dispatch)
-        self.assertFalse(self.ask("pick", intake, "--json")["reportable"])
-        self.ask("pick", gate, "filter-out", "--basis", self.ask("pick", gate, "--json")["basis"])
-        checked = self.ask("pick", intake, "--json")
-        self.assertFalse(checked["reportable"], checked)
-        self.assertFalse(checked["eligible"], checked)
-        self.refused("pick", intake, "pass", "--basis", checked["basis"])
-        self.assertTrue({intake, ship}.isdisjoint(row["id"] for row in self.ask("ready", "--json")))
+        audit, assessed = self.ask("formula", "pour", "assessed", "--json")["stepIds"]
+        consumer = self.ask("formula", "pour", "consumer", "--json")
+        (dependent_pick, _) = consumer["stepIds"]
+        self.ask("dep", "add", dependent_pick, audit)
+        self.ask("close", audit)
+        self.assertTrue(self.ask("pick", dependent_pick, "--json")["reportable"])
+        for authority in (intake, assessed):
+            basis = self.ask("pick", authority, "--json")["basis"]
+            self.ask("pick", authority, "filter-out", "--basis", basis)
+
+        ready = {row["id"] for row in self.ask("ready", "--json")}
+        observed = TrackerObservations()
+        graph = tracker_graph(
+            member,
+            attached_pick,
+            ship,
+            attached_root,
+            dispatch,
+            gates={dispatch: [(intake, "pass")], ship: [(attached_pick, "pass")]},
+            scopes={
+                member: {"parent": dispatch},
+                attached_root: {"parent": dispatch},
+                attached_pick: {"run": attached_root},
+                ship: {"run": attached_root},
+            },
+        )
+        observed.ready(
+            graph,
+            self.native_work_statuses(graph["tasks"]),
+            ready,
+            watch=[member, attached_pick, ship],
+            facts={intake: "filter-out", attached_pick: ""},
+        )
+        observed.verify(self)
+        self.assertNotIn(dependent_pick, ready)
+        for pick, result in ((attached_pick, "pass"), (dependent_pick, "filter-out")):
+            with self.subTest(pick=pick, result=result):
+                checked = self.ask("pick", pick, "--json")
+                self.assertFalse(checked["reportable"], checked)
+                self.assertFalse(checked["eligible"], checked)
+                self.refused("pick", pick, result, "--basis", checked["basis"])
+                self.assertEqual(self.ask("pick", pick, "--json")["history"], [])
+        self.assertEqual(self.ask("show", consumer["rootId"], "--json")["status"], "open")
+        self.refused("update", member, "--status", "in_progress")
+        self.refused("close", member)
         self.refused("close", ship)
+        self.assertEqual(self.native_work_status(member), "open")
 
     def attach_run_under_dispatch(self, root, dispatch):
         self.native_parent(root, dispatch)
@@ -13067,20 +13576,31 @@ when-choice = "keep"
         self.formula("order", '[[steps]]\npick = "Accepted order"\n[[steps]]\nid = "dispatch"\n')
         self.formula("consumer", '[[steps]]\npick = "Permit release"\n[[steps]]\nid = "ship"\n')
         _, dispatch = self.ask("formula", "pour", "order", "--json")["stepIds"]
+        observed = TrackerObservations()
         for accepted in (False, True):
             with self.subTest(accepted=accepted):
                 run = self.ask("formula", "pour", "consumer", "--json")
                 gate, ship = run["stepIds"]
-                basis = self.ask("pick", gate, "--json")["basis"]
+                history = observed.basis_history("run-attachment")
+                basis = history.read("issued", self.ask("pick", gate, "--json")["basis"])
                 if accepted:
                     self.ask("pick", gate, "pass", "--basis", basis)
+                    history.submit("issued", "completed")
                 self.attach_run_under_dispatch(run["rootId"], dispatch)
+                history.edit("run-attachment")
                 self.refused("close", ship)
                 self.native_parent(run["rootId"], None)
+                history.edit("run-attachment")
                 restored = self.ask("pick", gate, "--json")
-                self.assertNotEqual(restored["basis"], basis)
-                self.refused("pick", gate, "filter-out", "--basis", basis)
+                fresh = history.read("restored", restored["basis"])
+                code, reply = self.workspace.dotdiw("pick", gate, "filter-out", "--basis", basis)
+                self.assertNotIn("Traceback", reply)
+                history.submit("issued", "failed" if code else "completed")
                 self.refused("close", ship)
+                self.ask("pick", gate, "pass", "--basis", fresh)
+                history.submit("restored", "completed")
+                self.ask("close", ship)
+        observed.verify(self)
 
     def test_an_independent_child_bypasses_inner_picks_but_inherits_an_outer_hold(self):
         self.formula("outer-check", '[[steps]]\npick = "External approval"\n')
@@ -13089,18 +13609,49 @@ when-choice = "keep"
         parent = self.ask("create", "Dispatch", "--json")["id"]
         self.ask("dep", "add", parent, external)
         inner = self.ask("formula", "pour", "inner", "--json")
-        self.attach_run_under_dispatch(inner["rootId"], parent)
-        child = self.ask("create", "Independent sign-off", "--parent", inner["rootId"], "--json")[
-            "id"
-        ]
-        self.assertNotIn(child, {row["id"] for row in self.ask("ready", "--json")})
-        self.refused("update", child, "--status", "in_progress")
-        self.refused("close", child)
-        self.assertEqual(self.ask("show", child, "--json")["status"], "open")
+        root, (gate,) = inner["rootId"], inner["stepIds"]
+        self.attach_run_under_dispatch(root, parent)
+        child = self.ask("create", "Independent sign-off", "--parent", root, "--json")["id"]
+        graph = tracker_graph(
+            parent,
+            root,
+            child,
+            gate,
+            members={root: [gate, child]},
+            automatic=[root],
+            gates={parent: [(external, "pass")]},
+            scopes={child: {"parent": root}, root: {"parent": parent}},
+        )
+        observed = TrackerObservations()
+        model = load_module("inner_run_outer_hold", DOTDIW)
+        where = {"root": self.workspace.path, "id": child}
+
+        def check(facts):
+            def state():
+                return self.native_work_statuses(graph["tasks"])
+
+            saved = state()
+            observed.ready(
+                graph,
+                saved,
+                {row["id"] for row in self.ask("ready", "--json")},
+                watch=[child],
+                facts=facts,
+            )
+            events = observed.trace(graph, saved)
+            with mock.patch.dict(os.environ, self.workspace.env, clear=True):
+                started = model.invoke_tracker(
+                    "operation.update-item", dict(where, status="in_progress")
+                )
+                observe_tracker_work(events, child, "start", started, state(), facts=facts)
+                closed = model.invoke_tracker("operation.close-item", where)
+                observe_tracker_work(events, child, "close", closed, state(), facts=facts)
+
+        check({external: "waiting"})
         self.ask("pick", external, "pass", "--basis", self.ask("pick", external, "--json")["basis"])
-        self.ask("update", child, "--status", "in_progress")
-        self.ask("close", child)
-        self.assertEqual(self.ask("pick", inner["stepIds"][0], "--json")["state"], "unevaluated")
+        check({external: "pass"})
+        self.assertEqual(self.ask("pick", gate, "--json")["state"], "unevaluated")
+        observed.verify(self)
 
     def check_an_intervening_root_passes_on_explicit_pick_needs(self):
         self.formula("approval", '[[steps]]\npick = "External approval"\n')
@@ -13274,18 +13825,26 @@ when-choice = "send"
         def basis():
             return self.ask("choice", root, "--json")["choice"]["basis"]
 
-        original = basis()
+        observed = TrackerObservations()
+        history = observed.basis_history("pick-link")
+        original = history.read("issued", basis())
         self.assertTrue(self.ask("choice", root, "--json")["choice"]["prerequisitesMet"])
         self.ask("dep", "add", parent, external)
-        self.assertEqual(basis(), original)
+        history.edit()
+        history.read("repeated", basis())
         self.ask("dep", "remove", parent, external)
-        self.assertNotEqual(basis(), original)
+        history.edit("pick-link")
+        history.read("removed", basis())
         self.ask("dep", "add", parent, external)
-        fresh = basis()
-        self.assertNotEqual(fresh, original)
-        self.refused("choice", root, "send", "--basis", original)
+        history.edit("pick-link")
+        fresh = history.read("restored", basis())
+        code, reply = self.workspace.dotdiw("choice", root, "send", "--basis", original)
+        self.assertNotIn("Traceback", reply)
+        history.submit("issued", "failed" if code else "completed")
         self.assertNotIn(ship, {item["id"] for item in self.ask("ready", "--json")})
         self.ask("choice", root, "send", "--basis", fresh)
+        history.submit("restored", "completed")
+        observed.verify(self, reply)
         self.assertIn(ship, {item["id"] for item in self.ask("ready", "--json")})
 
     def check_temporary_pick_requirement_retires_an_unused_choice_basis(self):
@@ -13319,16 +13878,26 @@ formula = "approval"
             result = self.ask("choice", root, "--json")
             return next(entry["choice"] for entry in result["calls"] if entry["item"] == caller)
 
+        observed = TrackerObservations()
+        history = observed.basis_history("caller-need")
         before = read()
+        original = history.read("issued", before["basis"])
         self.assertTrue(before["prerequisitesMet"], before)
         self.ask("dep", "add", caller, external)
-        self.assertFalse(read()["prerequisitesMet"])
+        history.edit("caller-need")
+        held = read()
+        self.assertFalse(held["prerequisitesMet"])
         self.ask("dep", "remove", caller, external)
+        history.edit("caller-need")
         fresh = read()
         self.assertTrue(fresh["prerequisitesMet"], fresh)
-        self.assertNotEqual(fresh["basis"], before["basis"])
-        self.refused("choice", caller, "send", "--basis", before["basis"])
-        self.ask("choice", caller, "send", "--basis", fresh["basis"])
+        basis = history.read("restored", fresh["basis"])
+        code, reply = self.workspace.dotdiw("choice", caller, "send", "--basis", original)
+        self.assertNotIn("Traceback", reply)
+        history.submit("issued", "failed" if code else "completed")
+        self.ask("choice", caller, "send", "--basis", basis)
+        history.submit("restored", "completed")
+        observed.verify(self, reply)
 
     def check_nested_choice_waits_for_the_enclosing_branch(self):
         self.formula(
@@ -13970,6 +14539,9 @@ class ApprovalReachability(unittest.TestCase):
         )
 
     def test_every_four_item_graph_matches_the_authorization_rules(self):
+        compiled = cue_tracker("export", "-e", "evidenceOrder")
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
+        policy = json.loads(compiled.stdout)
         ids = tuple("abcd")
         # Four items cover three-hop paths and converging paths. Enumerate
         # every forward dependency and each native, run or call enclosure.
@@ -14006,23 +14578,24 @@ class ApprovalReachability(unittest.TestCase):
                     )
                     for item, row in base.items()
                 }
-                for seed, work in itertools.product(ids, (False, True)):
-                    # Independent least fixed point over work and context.
-                    required = {seed} if work else set()
-                    context = set() if work else {seed}
-                    while True:
-                        scope = required | context
-                        above = context | {a for a, b in containment if b in scope}
-                        more = (
-                            required
-                            | {b for a, b in dependencies if a in scope}
-                            | {b for a, b in containment if a in required}
-                        )
-                        if not work:
-                            more.discard(seed)  # A choice never needs its own completion.
-                        if (more, above) == (required, context):
-                            break
-                        required, context = more, above
+                edges: dict[tuple[str, str], set[tuple[str, str]]] = {}
+                for kind, relations in (("dependency", dependencies), ("containment", containment)):
+                    for rule, (source, sink) in itertools.product(policy["rules"][kind], relations):
+                        if rule["direction"] == "reverse":
+                            source, sink = sink, source
+                        edges.setdefault((source, rule["from"]), set()).add((sink, rule["to"]))
+                for seed, (strategy, start) in itertools.product(ids, policy["seeds"].items()):
+                    completed: set[tuple[str, str]] = set()
+                    frontier = [(seed, start["role"])]
+                    if start["excludeWorkOnOwner"]:
+                        completed.add((seed, "work"))
+                    while frontier:
+                        fact = frontier.pop()
+                        if fact not in completed:
+                            completed.add(fact)
+                            frontier.extend(edges.get(fact, ()))
+                    scope = {key for key, _ in completed}
+                    work = strategy == "required"
                     for adapter in self.adapters:
                         visited = {
                             row["id"]
@@ -14032,14 +14605,15 @@ class ApprovalReachability(unittest.TestCase):
                                 attachment_owner={"id": "owner"} if work else records[seed],
                             )
                         }
-                        if visited - {"owner"} != required | context:
+                        if visited - {"owner"} != scope:
                             self.fail(
                                 f"{adapter.__name__} missed the closure of {seed=} {work=} in "
                                 f"{enclosing=} {dependencies=}. "
-                                f"Expected {required | context}, got {visited - {'owner'}}."
+                                f"Expected {scope}, got {visited - {'owner'}}."
                             )
 
     def test_only_reachable_decisions_affect_the_approval_with_each_branch_state(self):
+        observed = TrackerObservations()
         for adapter, relationship, outcome, reopened, uncertain in itertools.product(
             self.adapters,
             ("unrelated", "native", "explicit", "both"),
@@ -14075,19 +14649,26 @@ class ApprovalReachability(unittest.TestCase):
                 waiting, proof, work = adapter.choice_attachment_evidence(
                     release, records, {"assessment"}, set(), evaluating=frozenset(), cache={}
                 )
-                reaches_signoff = relationship != "unrelated"
-                verified_outcome = outcome if not uncertain else None
-                excludes_signoff = relationship == "native" and verified_outcome == "stop"
-                self.assertEqual(
-                    waiting, reaches_signoff and not excludes_signoff and verified_outcome != "go"
+                observed.record(
+                    "branchEvidence",
+                    explicit=relationship in ("explicit", "both"),
+                    attached=relationship in ("native", "both"),
+                    owner="authority",
+                    selected=outcome or "",
+                    requiredOutcome="go",
+                    verified=not uncertain,
+                    observed={
+                        "waiting": waiting,
+                        "required": "signoff" in work,
+                        "authorizers": list(proof),
+                    },
                 )
-                self.assertEqual("signoff" in work, reaches_signoff and not excludes_signoff)
-                self.assertEqual(
-                    proof,
-                    {"authority": (basis, verified_outcome, "1" if reopened else "")}
-                    if reaches_signoff
-                    else {},
-                )
+                for revision in proof.values():
+                    self.assertEqual(
+                        revision,
+                        (basis, outcome if not uncertain else None, "1" if reopened else ""),
+                    )
+        observed.verify(self)
 
 
 class LocalApprovalMatrix(unittest.TestCase):
@@ -14162,19 +14743,29 @@ class LocalApprovalMatrix(unittest.TestCase):
         )
         self.assertEqual(result["status"] == "completed", accepted, result)
 
+    def observe_deliveries(self, observed, releases, facts):
+        ready = {row["id"] for row in self.ok("ready-items")["items"]}
+        for root, ship, decisions in releases:
+            graph = tracker_graph(ship, gates={ship: [(owner, "go") for owner in decisions]})
+            run = self.ok("read-run", id=root)["run"]
+            member = next(row for row in run["items"] if row["item"]["id"] == ship)
+            initial = {ship: member["item"]["status"]}
+            observed.ready(graph, initial, ready, facts=facts)
+            offered = [ship] if member["eligible"] else []
+            observed.ready(graph, initial, offered, facts=facts)
+            events = observed.trace(graph, initial, fresh=True)
+            for operation, verb, fields in (
+                ("start", "update-item", {"status": "in_progress"}),
+                ("close", "close-item", {"keepOpen": [root]}),
+            ):
+                reply = self.call(verb, id=ship, **fields)
+                saved = {ship: self.ok("show-item", id=ship)["item"]["status"]}
+                observe_tracker_work(events, ship, operation, reply, saved, facts=facts)
+
     def delivery(self, root, ship, allowed):
-        run = self.ok("read-run", id=root)["run"]
-        self.assertEqual(
-            {row["item"]["id"]: row["eligible"] for row in run["items"]}[ship], allowed
-        )
-        self.assertEqual(ship in {row["id"] for row in self.ok("ready-items")["items"]}, allowed)
-        start = self.call("update-item", id=ship, status="in_progress")
-        self.assertEqual(start["status"] == "completed", allowed, start)
-        close = self.call("close-item", id=ship, keepOpen=[root])
-        self.assertEqual(close["status"] == "completed", allowed, close)
-        self.assertEqual(
-            self.ok("show-item", id=ship)["item"]["status"], "closed" if allowed else "open"
-        )
+        observed = TrackerObservations()
+        self.observe_deliveries(observed, [(root, ship, [root])], {root: "go" if allowed else ""})
+        observed.verify(self)
 
     def register_release(self, shape, branch):
         proof = shape in ("prerequisite", "verification")
@@ -14236,23 +14827,54 @@ class LocalApprovalMatrix(unittest.TestCase):
         )
         edits = ("none", "pick-before", "pick-after", "sibling-child")
         schedules = ("initial", "same-outcome", "other-outcome", "already-selected")
-        for shape, edit, schedule in itertools.product(shapes, edits, schedules):
-            with self.subTest(shape=shape, edit=edit, schedule=schedule), self.workspace():
+        # One authority and one ready queue exercise all ten relationship
+        # shapes for each schedule. Each release still has its own approval.
+        for edit, schedule in itertools.product(edits, schedules):
+            with self.subTest(edit=edit, schedule=schedule), self.workspace():
                 if edit == "pick-before":
                     self.pick()
                 owner, branch, sibling = self.authority()
-                root, ship = self.register_release(shape, branch)
-                plain = shape.startswith("plain-")
-                approval_requires_parent = shape not in ("delivery-parent", "delivery-need")
+                releases = {shape: self.register_release(shape, branch) for shape in shapes}
+                observed = TrackerObservations()
+                facts = {owner: ""}
                 if schedule != "initial":
                     self.vote(owner)
-                if not plain:
-                    original = self.view(root)["basis"]
-                    if not approval_requires_parent and schedule == "initial":
-                        self.vote(root, basis=original)
-                        self.delivery(root, ship, False)
-                elif schedule == "initial":
-                    self.delivery(root, ship, False)
+                    facts[owner] = "go"
+                choices = {
+                    shape: root
+                    for shape, (root, _) in releases.items()
+                    if not shape.startswith("plain-")
+                }
+                scoped = set(choices) - {"delivery-parent", "delivery-need"}
+                reads = {shape: {"issued": self.view(root)} for shape, root in choices.items()}
+                votes: dict[str, dict[str, Any]] = {shape: {} for shape in choices}
+                deliveries = [
+                    (root, ship, [owner, root] if shape in choices else [owner])
+                    for shape, (root, ship) in releases.items()
+                ]
+
+                def select(root, view):
+                    return self.call("record-choice", id=root, outcome="go", basis=view["basis"])
+
+                if schedule == "initial":
+                    for shape in choices.keys() - scoped:
+                        votes[shape]["early"] = select(choices[shape], reads[shape]["issued"])
+                    self.observe_deliveries(
+                        observed,
+                        [
+                            row
+                            for shape, row in zip(releases, deliveries, strict=True)
+                            if shape not in scoped
+                        ],
+                        {
+                            **facts,
+                            **{
+                                root: "go" if votes[shape]["early"]["status"] == "completed" else ""
+                                for shape, root in choices.items()
+                                if shape not in scoped
+                            },
+                        },
+                    )
                 if edit == "pick-after":
                     self.pick()
                 elif edit == "sibling-child":
@@ -14260,23 +14882,21 @@ class LocalApprovalMatrix(unittest.TestCase):
                 if schedule in ("same-outcome", "other-outcome"):
                     self.vote(owner, outcome=None)
                 if schedule != "already-selected":
-                    if not plain and approval_requires_parent:
-                        self.assertFalse(self.view(root)["prerequisitesMet"])
-                        self.vote(root, accepted=False)
-                    self.vote(owner, outcome="stop" if schedule == "other-outcome" else "go")
-                allowed = schedule != "other-outcome"
-                if not plain:
-                    current = self.view(root)
-                    stable = schedule == "already-selected" or not approval_requires_parent
-                    self.assertEqual(current["basis"] == original, stable)
-                    if not stable:
-                        self.vote(root, basis=original, accepted=False)
-                    self.vote(
-                        root,
-                        basis=current["basis"],
-                        accepted=allowed or not approval_requires_parent,
-                    )
-                self.delivery(root, ship, allowed)
+                    for shape in scoped:
+                        root = choices[shape]
+                        reads[shape]["waiting"] = self.view(root)
+                        votes[shape]["waiting"] = select(root, reads[shape]["waiting"])
+                    facts[owner] = "stop" if schedule == "other-outcome" else "go"
+                    self.vote(owner, outcome=facts[owner])
+                for shape, root in choices.items():
+                    reads[shape]["current"] = self.view(root)
+                    if shape in scoped and schedule != "already-selected":
+                        votes[shape]["retry"] = select(root, reads[shape]["issued"])
+                    votes[shape]["current"] = select(root, reads[shape]["current"])
+                    facts[root] = "go" if votes[shape]["current"]["status"] == "completed" else ""
+                observed.record("choiceBoards", schedule=schedule, reads=reads, votes=votes)
+                self.observe_deliveries(observed, deliveries, facts)
+                observed.verify(self)
 
     def test_relationship_round_trips(self):
         for edge, pick, approved in itertools.product(
@@ -14394,8 +15014,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         self.ask("init", "--prefix", "review")
 
     def native_parent(self, child, parent):
-        code, reply = self.workspace.bd("update", child, "--parent", parent or "")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "update", child, "--parent", parent or "")
 
     def fixture_child(self, title, parent):
         if self.checked_followup:
@@ -14405,13 +15024,11 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         return json.loads(reply)["id"]
 
     def native_work_status(self, ident):
-        code, reply = self.workspace.bd("show", ident, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", ident, "--json")
         return str(json.loads(reply)[0]["status"])
 
     def native_work_statuses(self, ids):
-        code, reply = self.workspace.bd("show", *sorted(ids), "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", *sorted(ids), "--json")
         return {str(row["id"]): str(row["status"]) for row in json.loads(reply)}
 
     def test_verified_caller_holds_a_run_with_a_conflicting_nested_member(self):
@@ -14438,8 +15055,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
                 newer = self.ask("formula", "pour", "inner", "--json") if exists else None
                 claimed = newer["rootId"] if newer else "review-missing-run"
                 self.native_parent(leaf, outside)
-                code, output = self.workspace.bd("show", leaf, "--json")
-                self.assertEqual(code, 0, output)
+                code, output = ok_command(self, self.workspace.bd, "show", leaf, "--json")
                 metadata = json.loads(output)[0]["metadata"]
                 if not stamped:
                     metadata["dotdiw"].pop("runIdentity")
@@ -14455,8 +15071,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
                         code, output = self.workspace.bd("dep", "remove", caller, leaf)
                         self.assertEqual(code, 0, output)
                     if not declares_call:
-                        code, output = self.workspace.bd("show", caller, "--json")
-                        self.assertEqual(code, 0, output)
+                        code, output = ok_command(self, self.workspace.bd, "show", caller, "--json")
                         caller_metadata = json.loads(output)[0]["metadata"]
                         caller_metadata["dotdiw"].pop("calls")
                         code, output = self.workspace.bd(
@@ -14511,8 +15126,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         with mock.patch.dict(os.environ, self.workspace.env, clear=True):
             before = model.invoke_tracker("operation.show-item", dict(where, id=leaf))["item"]
             self.assertTrue(before["etag"], before)
-            code, reply = self.workspace.bd("dep", "remove", caller, leaf)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, self.workspace.bd, "dep", "remove", caller, leaf)
             shown = model.invoke_tracker("operation.show-item", dict(where, id=leaf))
             self.assertEqual(shown["status"], "completed", shown)
             parent = model.invoke_tracker("operation.show-item", dict(where, id=before["parent"]))
@@ -14534,8 +15148,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
             read = model.invoke("operation.read-run", dict(where, id=root))
             self.assertEqual(read["status"], "failed", read)
             self.assertIn(leaf, read["summary"])
-            ready = model.invoke_tracker("operation.ready-items", where)
-            self.assertEqual(ready["status"], "completed", ready)
+            ready = ok_reply(self, model.invoke_tracker, "operation.ready-items", where)
             self.assertNotIn(leaf, {item["id"] for item in ready["items"]})
             for fields in ({"assignee": "Test"}, {"status": "in_progress"}):
                 refused = model.invoke_tracker(
@@ -14549,13 +15162,11 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         self.refused("assign", leaf, "Test")
         self.refused("update", leaf, "--status", "in_progress")
         self.assertIn(leaf, self.refused("close", leaf))
-        code, reply = self.workspace.bd("show", leaf, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", leaf, "--json")
         native = json.loads(reply)[0]
         self.assertEqual(native["status"], "open", native)
         self.assertFalse(native.get("assignee"), native)
-        code, reply = self.workspace.bd("dep", "add", caller, leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "add", caller, leaf)
         self.assertIn(leaf, {row["id"] for row in self.ask("ready", "--json")})
         self.ask("update", leaf, "--assignee", "Test", "--status", "in_progress")
         self.assertEqual(self.native_work_status(leaf), "in_progress")
@@ -14569,14 +15180,12 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         run = self.ask("formula", "pour", "outer", "--json")
         (caller,) = run["stepIds"]
         (leaf,) = run["calls"][0]["stepIds"]
-        code, reply = self.workspace.bd("close", leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "close", leaf)
         consumer = self.ask("create", "Use completed audit", "--json")["id"]
         self.ask("dep", "add", consumer, leaf)
         if inherited:
             consumer = self.fixture_child("Work for the coordinator", consumer)
-            code, reply = self.workspace.bd("show", consumer, "--json")
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, self.workspace.bd, "show", consumer, "--json")
             self.assertTrue(
                 all(
                     dep.get("dependency_type") != "blocks"
@@ -14592,8 +15201,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
             self.assertTrue(self.ask("pick", pick, "--json")["reportable"])
         self.assertIn(consumer, {row["id"] for row in self.ask("ready", "--json")})
 
-        code, reply = self.workspace.bd("dep", "remove", caller, leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "remove", caller, leaf)
         self.assertNotIn(consumer, {row["id"] for row in self.ask("ready", "--json")})
         model = load_module("beads_disputed_closed_requirement", DOTDIW)
         where = {"root": self.workspace.path, "id": consumer}
@@ -14625,14 +15233,12 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
             )
             self.assertEqual(self.native_work_status(pick), "open")
             self.refused("pick", pick, "pass", "--basis", held["basis"])
-        code, reply = self.workspace.bd("show", consumer, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", consumer, "--json")
         native = json.loads(reply)[0]
         self.assertEqual(native["status"], "open", native)
         self.assertFalse(native.get("assignee"), native)
 
-        code, reply = self.workspace.bd("dep", "add", caller, leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "add", caller, leaf)
         self.assertIn(consumer, {row["id"] for row in self.ask("ready", "--json")})
         if pick:
             current = self.ask("pick", pick, "--json")
@@ -14660,16 +15266,14 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         root, (leaf,) = run["rootId"], run["stepIds"]
         self.ask("claim", leaf, "ref: A17")
         self.ask("create", "Unrelated task")
-        code, reply = self.workspace.bd("show", leaf, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", leaf, "--json")
         metadata = json.loads(reply)[0]["metadata"]
         self.assertTrue(metadata["dotdiw"].get("runIdentity"), metadata)
         metadata["dotdiw"].pop("run")
         self.native_parent(leaf, None)
         code, reply = self.workspace.bd("update", leaf, "--metadata=" + json.dumps(metadata))
         self.assertEqual(code, 0, reply)
-        code, reply = self.workspace.bd("delete", root, "--force")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "delete", root, "--force")
         model = load_module("beads_migration_orphaned_identity", DOTDIW)
         where = {"root": self.workspace.path, "id": leaf}
         with mock.patch.dict(os.environ, self.workspace.env, clear=True):
@@ -14727,8 +15331,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
                     "Injected failure reading the native inventory", unreadable["summary"]
                 )
                 self.assertFalse((unreadable.get("item") or {}).get("etag"), unreadable)
-            code, reply = self.workspace.bd("dep", "remove", caller, leaf)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, self.workspace.bd, "dep", "remove", caller, leaf)
             with mock.patch.object(model, "beads_quiet", side_effect=omit_leaf):
                 listed = model.invoke_tracker("operation.list-items", dict(where, scope="all"))
                 self.assertEqual(listed["status"], "failed", listed)
@@ -14813,8 +15416,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
             if not superseded:
                 superseded = True
                 self.native_parent(child, other)
-                code, output = self.workspace.bd("dep", "add", child, need)
-                self.assertEqual(code, 0, output)
+                code, output = ok_command(self, self.workspace.bd, "dep", "add", child, need)
 
         def after_batch(lines, root):
             answer = batch(lines, root)
@@ -14849,8 +15451,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
             self.assertNotIn("etag", result["item"])
             saved = model.invoke_tracker("operation.show-item", where)["item"]
             self.assertEqual((saved["parent"], saved["needs"]), (other, [need]), saved)
-            retry = model.invoke_tracker("operation.update-item", request)
-            self.assertEqual(retry["status"], "completed", retry)
+            retry = ok_reply(self, model.invoke_tracker, "operation.update-item", request)
             self.assertEqual(
                 retry["item"].get("parent"), None if self.checked_followup else other, retry
             )
@@ -14873,8 +15474,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
                 ident = self.ask("create", "Original", "--json")["id"]
 
                 def supersede(ident=ident, replacement=replacement):
-                    code, out = self.workspace.bd(*replacement, ident)
-                    self.assertEqual(code, 0, out)
+                    code, out = ok_command(self, self.workspace.bd, *replacement, ident)
 
                 def race(row, root, supersede=supersede, **kwargs):
                     supersede()
@@ -14930,8 +15530,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         reply = self.ask("close", first, "--continue", "--no-auto")
         self.assertIn("Next ready: %s." % second, reply)
         self.assertEqual(self.native_work_status(first), "closed")
-        code, out = self.workspace.bd("show", second, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.workspace.bd, "show", second, "--json")
         row = json.loads(out)[0]
         self.assertEqual(row["status"], "open", row)
         self.assertFalse(row.get("assignee"), row)
@@ -14940,8 +15539,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         first, second = run["stepIds"]
         blocked, caller, leaf = self.disputed_native_parent(closed_parent=True)
         self.native_parent(second, blocked)
-        code, out = self.workspace.bd("dep", "remove", caller, leaf)
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.workspace.bd, "dep", "remove", caller, leaf)
         reply = self.ask("close", first, "--continue", "--no-auto")
         self.assertNotIn("Next ready: %s." % second, reply)
         self.assertEqual(self.native_work_status(first), "closed")
@@ -15058,8 +15656,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
             nonlocal changed
             if not changed:
                 changed = True
-                code, reply = self.workspace.bd("close", child)
-                self.assertEqual(code, 0, reply)
+                code, reply = ok_command(self, self.workspace.bd, "close", child)
                 self.native_parent(outside, parent)
 
         def track(operation, request):
@@ -15150,8 +15747,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         self.assertTrue(changed, result)
         self.assertEqual(result["status"], "completed", result)
         self.assertNotIn(leaf, {row["id"] for row in result["items"]})
-        code, out = self.workspace.bd("ready", "--parent", scope, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.workspace.bd, "ready", "--parent", scope, "--json")
         self.assertNotIn(leaf, {row["id"] for row in json.loads(out)})
 
     def test_create_receipt_keeps_the_acknowledged_description(self):
@@ -15183,8 +15779,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
 
         def remove(row, root, **kwargs):
             allocation.append(row["id"])
-            code, reply = self.workspace.bd("delete", row["id"], "--force")
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, self.workspace.bd, "delete", row["id"], "--force")
             return project(row, root, **kwargs)
 
         with (
@@ -15233,8 +15828,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
             self.assertEqual(payload["schema_version"], 1)
             self.assertEqual(payload["continue"]["next_step"]["id"], successor, payload)
             self.assertIs(payload["continue"]["auto_advanced"], False)
-            code, out = self.workspace.bd("show", successor, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.workspace.bd, "show", successor, "--json")
             current = json.loads(out)[0]
             self.assertEqual(current["status"], "open", current)
             self.assertFalse(current.get("assignee"), current)
@@ -15281,8 +15875,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
 
     def test_native_molecule_continuation_preserves_its_shape(self):
         def native(*argv):
-            code, out = self.workspace.bd("create", *argv, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.workspace.bd, "create", *argv, "--json")
             return json.loads(out)["id"]
 
         owner = native("Native molecule", "--type", "molecule")
@@ -15305,8 +15898,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         def closed_owner(request):
             nonlocal forced_close
             if not request.get("nativeScopeOnly") and not forced_close:
-                code, out = self.workspace.bd("close", owner, "--force")
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.workspace.bd, "close", owner, "--force")
                 self.assertEqual(self.native_work_status(owner), "closed")
                 self.assertEqual(self.native_work_status(second), "open")
                 forced_close = True
@@ -15362,8 +15954,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         def native_close(request):
             nonlocal closed_root
             if not request.get("nativeScopeOnly") and not closed_root:
-                code, out = self.workspace.bd("close", root, "--force")
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.workspace.bd, "close", root, "--force")
                 self.assertEqual(self.native_work_status(second), "open")
                 closed_root = True
             return render(request)
@@ -15398,37 +15989,52 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         self.formula("sequence", '[[steps]]\nid="begin"\n[[steps]]\nid="verify"\nneeds=["begin"]\n')
         run = self.ask("formula", "pour", "sequence", "--json")
         root, (begin, verify) = run["rootId"], run["stepIds"]
-        code, out = self.workspace.bd("delete", begin, "--force")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.workspace.bd, "delete", begin, "--force")
+        independent = self.ask("create", "Independent sign-off", "--json")["id"]
+        graph = tracker_graph(
+            begin,
+            verify,
+            root,
+            independent,
+            needs={verify: [begin]},
+            members={root: [begin, verify]},
+            automatic=[root],
+        )
+        observed = TrackerObservations()
+
+        def state():
+            return {begin: "unverified", **self.native_work_statuses((root, verify, independent))}
+
+        def ready_ids(rows):
+            observed.ready(graph, state(), {row["id"] for row in rows}, watch=[verify, independent])
+
         for flags in (
             ("--readonly", "ready"),
             ("ready", "--readonly"),
             ("list", "--ready", "--readonly"),
         ):
-            rows = self.ask(*flags, "--json")
-            self.assertNotIn(verify, [row["id"] for row in rows], rows)
+            ready_ids(self.ask(*flags, "--json"))
         model = load_module("beads_deleted_planned_need", DOTDIW)
         where = {"root": self.workspace.path}
         with mock.patch.dict(os.environ, self.workspace.env, clear=True):
-            ready = model.invoke_tracker("operation.ready-items", where)
-            self.assertEqual(ready["status"], "completed", ready)
-            self.assertNotIn(verify, [row["id"] for row in ready["items"]])
-            for operation, fields in (
-                ("update-item", {"status": "in_progress"}),
-                ("close-item", {}),
+            ready = ok_reply(self, model.invoke_tracker, "operation.ready-items", where)
+            ready_ids(ready["items"])
+            events = observed.trace(graph, state())
+            for action, operation, fields in (
+                ("start", "update-item", {"status": "in_progress"}),
+                ("close", "close-item", {}),
             ):
                 reply = model.invoke_tracker(
                     "operation." + operation, dict(where, id=verify, **fields)
                 )
-                self.assertNotEqual(reply["status"], "completed", reply)
-        self.assertEqual(self.native_work_statuses([root, verify]), {root: "open", verify: "open"})
+                observe_tracker_work(events, verify, action, reply, state())
+        observed.verify(self)
 
     def test_legacy_inventory_never_certifies_a_deleted_member(self):
         self.formula("sequence", '[[steps]]\nid="first"\n[[steps]]\nid="second"\nneeds=["first"]\n')
         run = self.ask("formula", "pour", "sequence", "--json")
         root, (first, second) = run["rootId"], run["stepIds"]
-        code, out = self.workspace.bd("show", root, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.workspace.bd, "show", root, "--json")
         metadata = json.loads(out)[0]["metadata"]
         for field in ("pouredMembers", "pouredPlan"):
             metadata["dotdiw"].pop(field, None)
@@ -15436,8 +16042,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
             ("update", root, "--metadata", json.dumps(metadata)),
             ("delete", second, "--force"),
         ):
-            code, out = self.workspace.bd(*change)
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.workspace.bd, *change)
         payload = self.ask("close", first, "--continue", "--no-auto", "--json")
         self.assertFalse(payload["continue"]["molecule_complete"], payload)
         self.assertEqual(self.native_work_status(root), "open")
@@ -15461,8 +16066,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
                     ("delete", original, "--force"),
                     ("create", "Different task", "--id", original),
                 ):
-                    code, out = self.workspace.bd(*args)
-                    self.assertEqual(code, 0, out)
+                    code, out = ok_command(self, self.workspace.bd, *args)
             return work(binary, root, operation, proposal)
 
         with (
@@ -15483,8 +16087,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         (original,) = swapped
         self.assertEqual(poured["status"], "failed", poured)
         self.assertNotIn("rootId", poured)
-        code, out = self.workspace.bd("show", original, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.workspace.bd, "show", original, "--json")
         actual = json.loads(out)[0]
         self.assertEqual(actual["title"], "Different task")
         self.assertFalse((actual.get("metadata") or {}).get("dotdiw"), actual)
@@ -15527,8 +16130,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         self.formula("sequence", '[[steps]]\nid="first"\n[[steps]]\nid="second"\nneeds=["first"]\n')
         run = self.ask("formula", "pour", "sequence", "--json")
         root, (first, missing) = run["rootId"], run["stepIds"]
-        code, out = self.workspace.bd("delete", missing, "--force")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.workspace.bd, "delete", missing, "--force")
         result = self.ask("close", first, "--continue", "--no-auto", "--json")
         self.assertFalse(result["continue"]["molecule_complete"], result)
         self.assertEqual(self.native_work_statuses([first, root]), {first: "closed", root: "open"})
@@ -15607,8 +16209,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
                     {row["id"] for row in json.loads(result[1])} & {alpha, beta}, {alpha}
                 )
                 for command in (("remove", beta), ("add", alpha)):
-                    code, out = self.workspace.bd("dep", *command, blocker)
-                    self.assertEqual(code, 0, out)
+                    code, out = ok_command(self, self.workspace.bd, "dep", *command, blocker)
             return result
 
         with (
@@ -15642,8 +16243,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         run = self.ask("formula", "pour", "wrapper", "--json")
         (caller,) = run["stepIds"]
         (leaf,) = run["calls"][0]["stepIds"]
-        code, reply = self.workspace.bd("close", leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "close", leaf)
         parent = self.ask("create", "Coordinator", "--json")["id"]
         self.ask("dep", "add", parent, leaf)
         if closed_parent:
@@ -15659,8 +16259,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         parent, caller, leaf = self.disputed_native_parent()
         independent = self.ask("create", "Independent", "--json")["id"]
         children = [self.fixture_child(title, parent) for title in ("Start", "Assign", "Close")]
-        code, reply = self.workspace.bd("dep", "remove", caller, leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "remove", caller, leaf)
         model = load_module("beads_missing_parent_traversal", DOTDIW)
         quiet = model.beads_quiet
         where = {"root": self.workspace.path}
@@ -15690,8 +16289,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
                     if not readable:
                         graph = {key: model.beads_record(raw) for key, raw in inventory.items()}
                         self.assertEqual(model.membership_blocker(children[0], graph), parent)
-                    ready = model.invoke_tracker("operation.ready-items", where)
-                    self.assertEqual(ready["status"], "completed", ready)
+                    ready = ok_reply(self, model.invoke_tracker, "operation.ready-items", where)
                     ids = {row["id"] for row in ready["items"]}
                     self.assertIn(independent, ids)
                     self.assertFalse(set(children) & ids, ready)
@@ -15714,8 +16312,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
                     self.assertEqual(closed["status"], "blocked", closed)
                     self.assertEqual(closed.get("closedIds"), [], closed)
         self.assertEqual(self.native_work_statuses(children), dict.fromkeys(children, "open"))
-        code, reply = self.workspace.bd("dep", "add", caller, leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "add", caller, leaf)
 
         def readable_parent(argv, *args, **kwargs):
             return omit_parent(argv, *args, readable=True, **kwargs)
@@ -15732,8 +16329,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         parent, caller, leaf = self.disputed_native_parent()
         free, other = (self.ask("create", title, "--json")["id"] for title in ("Free", "Other"))
         attached = self.fixture_child("Attached", parent)
-        code, reply = self.workspace.bd("dep", "remove", caller, leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "remove", caller, leaf)
         for words in (
             (free, "--parent", parent, "--status", "in_progress"),
             (free, "--parent", parent, "--claim"),
@@ -15746,8 +16342,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
                     self.native_work_statuses([free, other, attached]),
                     dict.fromkeys([free, other, attached], "open"),
                 )
-        code, reply = self.workspace.bd("show", free, other, attached, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", free, other, attached, "--json")
         rows = {row["id"]: row for row in json.loads(reply)}
         self.assertFalse(rows[free].get("parent"), rows[free])
         self.assertFalse(rows[other].get("parent"), rows[other])
@@ -15760,8 +16355,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         else:
             self.assertIn("matching Dotdiw companion", self.refused(*detach))
             expected = (parent, "open")
-        code, reply = self.workspace.bd("show", attached, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", attached, "--json")
         row = json.loads(reply)[0]
         self.assertEqual((row.get("parent"), row["status"]), expected, row)
 
@@ -15769,8 +16363,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         parent, caller, leaf = self.disputed_native_parent(closed_parent=True)
         held = {self.fixture_child(title, parent) for title in ("First", "Second", "Third")}
         independent = self.ask("create", "Unrelated ready", "--json")["id"]
-        code, reply = self.workspace.bd("dep", "remove", caller, leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "remove", caller, leaf)
         for args in (
             ("ready",),
             ("ready", "--parent", parent),
@@ -15783,8 +16376,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
             self.native_work_statuses([independent, *held]),
             dict.fromkeys([independent, *held], "open"),
         )
-        code, reply = self.workspace.bd("dep", "add", caller, leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "add", caller, leaf)
         self.assertEqual(
             {item["id"] for item in self.ask("ready", "--parent", parent, "--json")}, held
         )
@@ -15814,8 +16406,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
                     if changed:
                         return
                     changed = True
-                    code, reply = self.workspace.bd("delete", ident, "--force")
-                    self.assertEqual(code, 0, reply)
+                    code, reply = ok_command(self, self.workspace.bd, "delete", ident, "--force")
                     code, reply = self.workspace.bd("create", "Replacement", "--id", ident)
                     self.assertEqual(code, 0, reply)
 
@@ -15875,8 +16466,7 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         newer = self.ask("formula", "pour", "delivery", "--json")["rootId"]
         model = load_module("beads_migration_disputed_run", DOTDIW)
         where = {"root": self.workspace.path, "tracker": "beads"}
-        code, reply = self.workspace.bd("show", leaf, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", leaf, "--json")
         original = json.loads(reply)[0]["metadata"]
         disputed = json.loads(reply)[0]["metadata"]
         disputed["dotdiw"].pop("runIdentity")
@@ -15939,12 +16529,10 @@ class NativeBeadsWorkflowFixture(WorkflowInvariants):
         self.assertEqual((disagreement["status"], disagreement["moved"]), ("failed", 0))
         self.assertIn("source caller disagreement for " + leaf, disagreement["summary"])
 
-        code, reply = self.workspace.bd("show", caller, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", caller, "--json")
         role = json.loads(reply)[0]["metadata"]["dotdiw"]
         replacement = dict(role, issueIdentity=os.urandom(16).hex(), calls="replacement")
-        code, reply = self.workspace.bd("delete", caller, "--force")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "delete", caller, "--force")
         code, reply = self.workspace.bd(
             "create",
             "Replacement",
@@ -15981,9 +16569,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
         model = load_module("beads_migration_preserves_blocked_started_work", DOTDIW)
         with mock.patch.dict(os.environ, self.workspace.env, clear=True):
             where = dict(root=self.workspace.path, tracker="local")
-            self.assertEqual(
-                model.invoke_tracker("operation.open-tracker", where)["status"], "completed"
-            )
+            ok_reply(self, model.invoke_tracker, "operation.open-tracker", where)
             parent, delivery = [
                 model.invoke_tracker("operation.create-item", dict(where, title=title))["item"][
                     "id"
@@ -16003,8 +16589,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
         self.assertEqual(answer["status"], "failed", answer)
         self.assertIn(delivery, answer["summary"])
         self.assertIn(parent, answer["summary"])
-        code, out = self.workspace.bd("list", "--all", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.workspace.bd, "list", "--all", "--json")
         self.assertEqual(json.loads(out), [], out)
 
     def test_checked_close_suggests_only_newly_unblocked_work(self):
@@ -16023,8 +16608,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
     def test_help_and_surplus_arguments_leave_native_edges_untouched(self):
         ids = []
         for title in ("Parent", "Child"):
-            code, out = self.workspace.bd("create", title, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.workspace.bd, "create", title, "--json")
             ids.append(json.loads(out)["id"])
         parent, child = ids
         for verb in ("add", "remove"):
@@ -16036,14 +16620,12 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
                 self.assertEqual(code == 0, suffix == ["--help"], out)
                 if suffix == ["--help"]:
                     self.assertIn("Usage:", out)
-                native, actual = self.workspace.bd("show", child, "--json")
-                self.assertEqual(native, 0, actual)
+                native, actual = ok_command(self, self.workspace.bd, "show", child, "--json")
                 self.assertEqual(json.loads(actual)[0].get("parent"), None if adding else parent)
             code, out = self.workspace.dotdiw("--actor", "custom-auditor", *args, *flags)
             self.assertEqual(code, 0, out)
             if adding:
-                code, out = self.workspace.bd("export")
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.workspace.bd, "export")
                 exported = [json.loads(line) for line in out.splitlines()]
                 issue = next(row for row in exported if row["id"] == child)
                 edge = next(
@@ -16055,8 +16637,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
         self.formula("leaf", '[[steps]]\nid="leaf"\n')
         self.formula("wrapper", '[[steps]]\nid="call"\nformula="leaf"\n')
         run = self.ask("formula", "pour", "wrapper", "--json")
-        code, out = self.workspace.bd("show", run["rootId"], "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.workspace.bd, "show", run["rootId"], "--json")
         guard = json.loads(out)[0]["metadata"]["dotdiw"]["guard"]
         first = self.ask("create", "Unrelated work", "--json")["id"]
         model = load_module("beads_suggestion_lock_holds", DOTDIW)
@@ -16110,9 +16691,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
         model = load_module("beads_migration_restores_prerequisite_first", DOTDIW)
         with mock.patch.dict(os.environ, self.workspace.env, clear=True):
             where = dict(root=self.workspace.path, tracker="local")
-            self.assertEqual(
-                model.invoke_tracker("operation.open-tracker", where)["status"], "completed"
-            )
+            ok_reply(self, model.invoke_tracker, "operation.open-tracker", where)
             approval, delivery = [
                 model.invoke_tracker("operation.create-item", dict(where, title=title))["item"][
                     "id"
@@ -16148,8 +16727,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
                     and fields.get("tracker") == "beads"
                     and fields.get("status") == "in_progress"
                 ):
-                    code, reply = self.workspace.bd("list", "--all", "--json")
-                    self.assertEqual(code, 0, reply)
+                    code, reply = ok_command(self, self.workspace.bd, "list", "--all", "--json")
                     by_id = {item["id"]: item for item in json.loads(reply)}
                     title = by_id[fields["id"]]["title"]
                     status = {item["title"]: item["status"] for item in by_id.values()}
@@ -16170,8 +16748,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
             self.assertEqual(starts, {"Deliver", "Independently started"})
             retry = model.invoke("operation.migrate-workspace", request)
             self.assertEqual((retry["status"], retry.get("moved")), ("completed", 0), retry)
-        code, reply = self.workspace.bd("list", "--all", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "list", "--all", "--json")
         copies = {item["title"]: item for item in json.loads(reply)}
         self.assertEqual(
             (copies["Approve"]["status"], copies["Approve"]["close_reason"]), ("closed", "Reviewed")
@@ -16180,8 +16757,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
         self.assertEqual(copies["Approval child"]["status"], "closed")
         self.assertEqual(copies["Independently started"]["status"], "in_progress")
         self.assertEqual(copies["Its sign-off"]["status"], "closed")
-        code, reply = self.workspace.bd("show", copies["Deliver"]["id"], "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", copies["Deliver"]["id"], "--json")
         self.assertIn(
             copies["Approve"]["id"], {edge["id"] for edge in json.loads(reply)[0]["dependencies"]}
         )
@@ -16210,8 +16786,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
                     ("delete", ident, "--force"),
                     ("create", "Independent issue", "--id", ident),
                 ):
-                    code, out = self.workspace.bd(*args)
-                    self.assertEqual(code, 0, out)
+                    code, out = ok_command(self, self.workspace.bd, *args)
             return managed(binary, root, operation, request)
 
         with (
@@ -16231,8 +16806,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
         self.assertEqual(reopened["status"], "completed", reopened)
         self.assertEqual(reopened["item"]["status"], "open", reopened)
         self.assertFalse(reopened["item"].get("reason"), reopened)
-        code, out = self.workspace.bd("show", control, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.workspace.bd, "show", control, "--json")
         self.assertFalse(json.loads(out)[0].get("close_reason"), out)
 
     def test_checked_compound_start_keeps_the_proposed_parent_incarnation(self):
@@ -16257,8 +16831,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
             if request.get("parent") == parent and not changed:
                 changed = True
                 for argv in writes:
-                    code, out = self.workspace.bd(*argv)
-                    self.assertEqual(code, 0, out)
+                    code, out = ok_command(self, self.workspace.bd, *argv)
             return managed(binary, root, operation, request)
 
         with (
@@ -16297,8 +16870,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
                     ("create", "Replacement", "--id", need),
                     ("dep", "add", work, need),
                 ):
-                    code, out = self.workspace.bd(*argv)
-                    self.assertEqual(code, 0, out)
+                    code, out = ok_command(self, self.workspace.bd, *argv)
             return managed(binary, root, operation, request)
 
         with (
@@ -16354,8 +16926,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
         before = self.ask("pick", right_pick, "--json")
         self.assertTrue(before["reportable"], before)
         self.assertTrue(self.ask("pick", root_pick, "--json")["reportable"])
-        code, reply = self.workspace.bd("dep", "remove", left, left_leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "remove", left, left_leaf)
         current = self.ask("pick", right_pick, "--json")
         self.assertTrue(current["reportable"], current)
         self.assertEqual(
@@ -16371,8 +16942,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
         self.ask("close", right_task)
         self.refused("close", root_task)
         self.ask("pick", right_pick, "pass", "--basis", before["basis"])
-        code, reply = self.workspace.bd("dep", "add", left, left_leaf)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "add", left, left_leaf)
         self.assertIn(root_task, {row["id"] for row in self.ask("ready", "--json")})
         restored = self.ask("pick", root_pick, "--json")
         self.assertTrue(restored["reportable"], restored)
@@ -16388,8 +16958,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
 
     def test_ordinary_close_uses_checked_writer_without_pick_triggers(self):
         for setting, value in (("events-journal", "true"), ("events-journal-auto-prune", "false")):
-            code, output = self.workspace.bd("config", "set", setting, value)
-            self.assertEqual(code, 0, output)
+            code, output = ok_command(self, self.workspace.bd, "config", "set", setting, value)
         self.formula("scope", '[[steps]]\nid = "leaf"\n')
         run = self.ask("formula", "pour", "scope", "--json")
         owner, (leaf,) = run["rootId"], run["stepIds"]
@@ -16406,8 +16975,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
         self.refused("close", *items, "-r", "A", "-r", "B", "-r", "C")
         self.assertEqual(self.native_work_statuses(items), dict.fromkeys(items, "open"))
         self.ask("--json", "close", items[0], "-r", "Proof A", items[1], "--reason=Proof B")
-        code, output = self.workspace.bd("show", *items, "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.workspace.bd, "show", *items, "--json")
         self.assertEqual(
             {row["id"]: (row["status"], row["close_reason"]) for row in json.loads(output)},
             dict(zip(items, (("closed", "Proof A"), ("closed", "Proof B")), strict=True)),
@@ -16426,8 +16994,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
                 code, output = self.workspace.dotdiw("close", *words)
                 self.assertNotEqual(code, 0, output)
                 self.assertIn(missing, output)
-                code, output = self.workspace.bd("show", left, right, "--json")
-                self.assertEqual(code, 0, output)
+                code, output = ok_command(self, self.workspace.bd, "show", left, right, "--json")
                 self.assertEqual(
                     {
                         row["id"]: (row["status"], row.get("close_reason"))
@@ -16444,8 +17011,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
                 owner, (leaf,) = made["rootId"], made["stepIds"]
                 target = owner.rsplit("-", 1)[-1] if short else owner
                 self.ask("close", leaf, target, "-r", "Proof A", "-r", "Proof B")
-                code, output = self.workspace.bd("show", leaf, owner, "--json")
-                self.assertEqual(code, 0, output)
+                code, output = ok_command(self, self.workspace.bd, "show", leaf, owner, "--json")
                 self.assertEqual(
                     {row["id"]: (row["status"], row["close_reason"]) for row in json.loads(output)},
                     {leaf: ("closed", "Proof A"), owner: ("closed", "Proof B")},
@@ -16460,8 +17026,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
             shown = model.invoke_tracker("operation.show-item", dict(where, id=item))
             self.assertEqual(shown["status"], "completed", shown)
             etags = [shown["item"]["etag"]]
-            code, output = self.workspace.bd("delete", item, "--force")
-            self.assertEqual(code, 0, output)
+            code, output = ok_command(self, self.workspace.bd, "delete", item, "--force")
             compared = model.invoke("operation.compare-what-was-read", dict(where, etags=etags))
             reply = model.invoke(
                 "operation.run-a-tracker-command",
@@ -16492,8 +17057,7 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
         def compare_then_replace(operation, request):
             reply = invoke(operation, request)
             if operation == "operation.compare-what-was-read" and reply["status"] == "completed":
-                code, output = self.workspace.bd("delete", leaf, "--force")
-                self.assertEqual(code, 0, output)
+                code, output = ok_command(self, self.workspace.bd, "delete", leaf, "--force")
                 code, output = self.workspace.bd("create", "Different task", "--id", leaf)
                 self.assertEqual(code, 0, output)
                 replaced.append(leaf)
@@ -16544,20 +17108,16 @@ class BeadsInlinePickReview(InlinePickReview, NativeBeadsWorkflowFixture, unitte
     def introduce_disjoint_work(self):
         other = Repo(tracker="beads")
         self.addCleanup(other.close)
-        code, output = other.dotdiw("init", "--prefix", "review")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, other.dotdiw, "init", "--prefix", "review")
         other.write(
             "unrelated.formula-picks.toml",
             'formula = "unrelated"\n[[steps]]\npick = "Verify unrelated work"\n',
         )
-        code, output = other.dotdiw("formula", "pour", "unrelated", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, other.dotdiw, "formula", "pour", "unrelated", "--json")
         (pick,) = json.loads(output)["stepIds"]
         exported = os.path.join(other.path, "issues.jsonl")
-        code, output = other.bd("export", "-o", exported)
-        self.assertEqual(code, 0, output)
-        code, output = self.workspace.bd("import", exported)
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, other.bd, "export", "-o", exported)
+        code, output = ok_command(self, self.workspace.bd, "import", exported)
         self.refused("close", pick)
         self.assertEqual(self.native_work_status(pick), "open")
 
@@ -16640,8 +17200,7 @@ pick = "Confirm receipt"
                 done: list[str] = []
 
                 def close_before_publish(step=step, done=done):
-                    code, out = self.workspace.bd("close", step)
-                    self.assertEqual(code, 0, out)
+                    code, out = ok_command(self, self.workspace.bd, "close", step)
                     done.append(step)
 
                 with mock.patch.dict(os.environ, self.workspace.env, clear=True):
@@ -16697,8 +17256,7 @@ pick = "Confirm receipt"
                 self.assertFalse(shown.get("values"), shown)
 
     def native_need(self, waiter, needed):
-        code, reply = self.workspace.bd("dep", "add", waiter, needed)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "dep", "add", waiter, needed)
 
     def test_a_native_writer_can_disable_event_journaling_without_reviving_a_pass(self):
         self.formula(
@@ -16760,8 +17318,7 @@ pick = "Confirm receipt"
         code, reply = self.workspace.bd("update", gate, "--title", "Require a different approval")
         self.assertEqual(code, 0, reply)
         self.assertEqual(self.ask("pick", gate, "--json")["state"], "stale")
-        code, reply = self.workspace.bd("update", gate, "--title", title)
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "update", gate, "--title", title)
         self.assertEqual(self.ask("pick", gate, "--json")["state"], "stale")
         self.refused("close", ship)
 
@@ -16820,8 +17377,7 @@ class BeadsUnmanagedWorkflowInvariants(NativeBeadsWorkflowFixture, unittest.Test
         model = load_module("beads_migration_preflights_status", DOTDIW)
         with mock.patch.dict(os.environ, self.workspace.env, clear=True):
             where = dict(root=self.workspace.path, tracker="local")
-            opened = model.invoke_tracker("operation.open-tracker", where)
-            self.assertEqual(opened["status"], "completed", opened)
+            ok_reply(self, model.invoke_tracker, "operation.open-tracker", where)
             for title in ("Ordinary work", "Already executing"):
                 made = model.invoke_tracker("operation.create-item", dict(where, title=title))
                 self.assertEqual(made["status"], "completed", made)
@@ -16856,10 +17412,10 @@ class BeadsUnmanagedWorkflowInvariants(NativeBeadsWorkflowFixture, unittest.Test
         model = load_module("beads_membership_write_receipts", DOTDIW)
         quiet = model.beads_quiet
         where = {"root": self.workspace.path, "id": leaf}
+        observed = TrackerObservations()
         with mock.patch.dict(os.environ, self.workspace.env, clear=True):
             for action, disputed in (("remove", True), ("add", False)):
-                code, reply = self.workspace.bd("dep", action, caller, leaf)
-                self.assertEqual(code, 0, reply)
+                code, reply = ok_command(self, self.workspace.bd, "dep", action, caller, leaf)
                 values = [{"label": "ref", "text": "A17" if disputed else "A18"}]
                 for operation, fields, saved in (
                     ("update-item", {"title": "Audit " + action}, {"title": "Audit " + action}),
@@ -16881,26 +17437,24 @@ class BeadsUnmanagedWorkflowInvariants(NativeBeadsWorkflowFixture, unittest.Test
                         self.assertEqual(answer["status"], "completed", answer)
                         receipt = answer["item"]
                         shown = model.invoke_tracker("operation.show-item", where)["item"]
-                        for field, value in saved.items():
-                            self.assertEqual((receipt[field], shown[field]), (value, value))
-                        self.assertEqual(
-                            bool(receipt.get("unverifiedMembership")), disputed, receipt
-                        )
-                        self.assertEqual(bool(shown.get("unverifiedMembership")), disputed, shown)
                         self.assertEqual(len(acknowledged), 1, acknowledged)
-                        if disputed:
-                            self.assertNotIn("etag", receipt)
-                            self.assertNotIn("etag", shown)
-                        elif model.beads_native_revision(acknowledged[0]) is None:
-                            self.assertNotIn("etag", receipt)
-                            self.assertIn("etag", shown)
-                        else:
-                            self.assertEqual(receipt["etag"], shown["etag"])
-                            compared = model.invoke(
-                                "operation.compare-what-was-read",
-                                {"root": self.workspace.path, "etags": [receipt["etag"]]},
+                        revision = model.beads_native_revision(acknowledged[0])
+                        frame = observed.projections()
+                        frame.item(
+                            leaf,
+                            {"show": shown, operation: receipt},
+                            fields=saved,
+                            disputed=disputed,
+                            omit=[operation] if revision is None else [],
+                        )
+                        if not disputed and revision is not None:
+                            frame.compare(
+                                lambda **request: model.invoke(
+                                    "operation.compare-what-was-read",
+                                    dict(root=self.workspace.path, **request),
+                                )
                             )
-                            self.assertEqual(compared["status"], "completed", compared)
+        observed.verify(self)
 
     def test_pass_through_preserves_the_leaf_close_and_never_writes_an_unchecked_root(self):
         self.formula("scope", '[[steps]]\nid = "leaf"\n')
@@ -16921,8 +17475,7 @@ class BeadsUnmanagedWorkflowInvariants(NativeBeadsWorkflowFixture, unittest.Test
                         raw = self.workspace.bd("show", owner, "--json")
                         self.assertEqual(raw[0], 0, raw)
                         old = json.loads(raw[1])[0]
-                        code, note = self.workspace.bd("delete", owner, "--force")
-                        self.assertEqual(code, 0, note)
+                        code, note = ok_command(self, self.workspace.bd, "delete", owner, "--force")
                         code, note = self.workspace.bd(
                             "create",
                             "Replacement",
@@ -16967,8 +17520,7 @@ class BeadsUnmanagedWorkflowInvariants(NativeBeadsWorkflowFixture, unittest.Test
             ("delete", root, "--force"),
             ("create", "Replacement", "--id", root),
         ):
-            code, reply = self.workspace.bd(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, self.workspace.bd, *args)
         model = load_module("beads_scope_before_filters", DOTDIW)
         with mock.patch.dict(os.environ, self.workspace.env, clear=True):
             for scope, limit in itertools.product(("all", "open"), (None, 20)):
@@ -16982,8 +17534,7 @@ class BeadsUnmanagedWorkflowInvariants(NativeBeadsWorkflowFixture, unittest.Test
                     )
 
     def test_create_refuses_an_unstamped_parent_before_allocation_without_revision_support(self):
-        made, reply = self.workspace.bd("create", "Native parent", "--json")
-        self.assertEqual(made, 0, reply)
+        made, reply = ok_command(self, self.workspace.bd, "create", "Native parent", "--json")
         created = json.loads(reply)
         parent = (created[0] if isinstance(created, list) else created)["id"]
         model = load_module("beads_create_parent_preflight", DOTDIW)
@@ -17015,8 +17566,7 @@ class BeadsUnmanagedWorkflowInvariants(NativeBeadsWorkflowFixture, unittest.Test
         owner, (leaf,) = run["rootId"], run["stepIds"]
         other = self.ask("create", "Separate parent", "--json")["id"]
         self.native_parent(leaf, other)
-        code, reply = self.workspace.bd("show", leaf, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, self.workspace.bd, "show", leaf, "--json")
         metadata = json.loads(reply)[0]["metadata"]
         metadata["dotdiw"].pop("run")
         code, reply = self.workspace.bd("update", leaf, "--metadata=" + json.dumps(metadata))
@@ -17034,12 +17584,10 @@ class BeadsNativePickSettlement(unittest.TestCase):
     def publication_fixture(self):
         repo = Repo()
         self.addCleanup(repo.close)
-        code, reply = repo.dotdiw("init", "--prefix", "publish")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "init", "--prefix", "publish")
 
         def native(*words):
-            code, reply = repo.bd(*words)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.bd, *words)
             return json.loads(reply) if "--json" in words else reply
 
         return repo, native
@@ -17422,8 +17970,7 @@ sys.exit(legacy["main"]())
                         capture_output=True,
                     )
                     self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
-                    created = json.loads(made.stdout)
-                    self.assertEqual(created["status"], "completed", created)
+                    created = ok_reply(self, json.loads, made.stdout)
                     extra = created["item"]["id"]
                     later_commit = native("history", extra, "--json")[0]["CommitHash"]
                     forged = self.adopt_inventory(
@@ -17462,8 +18009,7 @@ sys.exit(legacy["main"]())
                         repo, root, members, later=[extra], publicationCommit=commit
                     )
                     self.assertEqual(receipt.returncode, 0, receipt.stdout + receipt.stderr)
-                    read = ask("read-run", id=root)
-                    self.assertEqual(read["status"], "completed", read)
+                    read = ok_reply(self, ask, "read-run", id=root)
                     self.assertTrue(read["run"]["etag"])
                     listed = ask("list-items", scope="all", run=root)
                     self.assertEqual(set(listed["publishedStepIds"]), {begin, verify})
@@ -17514,24 +18060,31 @@ sys.exit(legacy["main"]())
 
     def test_later_steps_cannot_fill_published_template_slots(self):
         repo, _ = self.publication_fixture()
+        own_template = "run:verify-production {{production.ref}}"
+        call_template = "run:audit {{production.ref}}"
         repo.write(
             "inner.formula.toml",
-            'formula="inner"\nverify-using=["run:audit {{production.ref}}"]\n'
+            f'formula="inner"\nverify-using=["{call_template}"]\n'
             '[[steps]]\nid="production"\n[steps.claim]\nstatement="Evidence {{ref}}"\n"ref:"={}\n',
         )
         repo.write(
             "evidence.formula.toml",
-            'formula="evidence"\nverify-using=["run:verify-production {{production.ref}}"]\n'
+            f'formula="evidence"\nverify-using=["{own_template}"]\n'
             '[[steps]]\nid="production"\n[steps.claim]\nstatement="Evidence {{ref}}"\n'
             '"ref:"={}\n[[steps]]\nid="call"\nformula="inner"\n',
         )
-        code, reply = repo.dotdiw("formula", "pour", "evidence", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "formula", "pour", "evidence", "--json")
         receipt = json.loads(reply)
         root = receipt["rootId"]
         original, caller = receipt["stepIds"]
         (nested,) = receipt["calls"][0]["stepIds"]
         _, ask = self.managed_operation(repo, "beads_published_template_sources")
+        observed = TrackerObservations()
+        sources: dict[str, dict[str, Any]] = {
+            original: {"step": "production", "values": {}},
+            nested: {"scope": caller, "step": "production", "values": {}},
+        }
+        instructions = {"": [own_template], caller: [call_template]}
         added = []
         for within in (None, caller):
             made = ask(
@@ -17550,27 +18103,39 @@ sys.exit(legacy["main"]())
                 ),
             )
             self.assertEqual(made["status"], "completed", made)
-            added.append(made["item"]["id"])
+            item = made["item"]["id"]
+            added.append(item)
+            sources[item] = {
+                "step": "production",
+                "scope": within or "",
+                "values": {"ref": "staging-extra"},
+            }
         inventory = ask("list-items", run=root, scope="all")
-        self.assertEqual(set(inventory["publishedStepIds"]), {original, caller, nested}, inventory)
         self.assertTrue(set(added) <= {row["id"] for row in inventory["items"]})
-        view = ask("read-run", id=root)
-        self.assertEqual(view["status"], "completed", view)
+        view = ok_reply(self, ask, "read-run", id=root)
         run = view["run"]
-        self.assertEqual(run["verifyUsing"], ["run:verify-production {{production.ref}}"])
-        self.assertEqual(run["open"], ["{{production.ref}}"])
-        self.assertEqual([call["item"] for call in run["calls"]], [caller])
+        observed.published_claims(
+            run,
+            published=[original, caller, nested],
+            issued=inventory.get("publishedStepIds") or [],
+            sources=sources,
+            instructions=instructions,
+        )
         self.assertTrue(set(added) <= {entry["item"]["id"] for entry in run["items"]})
-        self.assertEqual(run["calls"][0]["verifyUsing"], ["run:audit {{production.ref}}"])
-        self.assertEqual(run["calls"][0]["open"], ["{{production.ref}}"])
         self.assertEqual(ask("compare-what-was-read", etags=[run["etag"]])["status"], "completed")
         for item, value in ((original, "production-11"), (nested, "production-12")):
             written = ask("record-values", id=item, values=[{"label": "ref", "text": value}])
             self.assertEqual(written["status"], "completed", written)
+            sources[item]["values"]["ref"] = value
             self.assertIn(item, ask("close-item", id=item)["closedIds"])
         filled = ask("read-run", id=root)["run"]
-        self.assertEqual(filled["verifyUsing"], ["run:verify-production production-11"])
-        self.assertEqual(filled["calls"][0]["verifyUsing"], ["run:audit production-12"])
+        observed.published_claims(
+            filled,
+            published=[original, caller, nested],
+            sources=sources,
+            instructions=instructions,
+        )
+        observed.verify(self)
         self.assertNotEqual(ask("close-item", id=root)["status"], "completed")
         self.assertNotEqual(ask("show-item", id=root)["item"]["status"], "closed")
 
@@ -17588,8 +18153,7 @@ sys.exit(legacy["main"]())
         )
 
         def command(*args):
-            code, reply = repo.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, *args)
             return reply
 
         command("init", "--tracker", "local")
@@ -17598,11 +18162,9 @@ sys.exit(legacy["main"]())
         command("--tracker", "local", "claim", leaf, "ref: audit-42")
         command("tracker", "migrate", "local", "beads")
         _, ask = self.managed_operation(repo, "beads_migrated_publication")
-        inventory = ask("list-items", scope="all")
-        self.assertEqual(inventory["status"], "completed", inventory)
+        inventory = ok_reply(self, ask, "list-items", scope="all")
         root = next(row["id"] for row in inventory["items"] if row["title"] == "release")
-        view = ask("read-run", id=root)
-        self.assertEqual(view["status"], "completed", view)
+        view = ok_reply(self, ask, "read-run", id=root)
         self.assertEqual(len(view["run"]["calls"]), 1, view)
         self.assertEqual(view["run"]["calls"][0]["verifyUsing"], ["run:auditor audit-42"])
 
@@ -17633,8 +18195,7 @@ sys.exit(legacy["main"]())
                 )
             before = {row.get("step"): row["id"] for row in ask("list-items", scope="all")["items"]}
             gone = before["verify"]
-            code, out = repo.bd("delete", gone, "--force")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, repo.bd, "delete", gone, "--force")
             self.assertEqual(ask("read-run", id=before[None])["status"], "failed")
             with mock.patch.object(writer, "invoke_extra", interrupt):
                 interrupted = writer.invoke(
@@ -17648,14 +18209,12 @@ sys.exit(legacy["main"]())
                 if row.get("step") == "verify"
             )
             self.assertNotEqual(first_replacement, gone)
-            code, out = repo.bd("delete", first_replacement, "--force")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, repo.bd, "delete", first_replacement, "--force")
             resumed = writer.invoke(
                 "operation.move-a-workspace", dict(move, deletedIds=[first_replacement])
             )
             self.assertEqual(resumed["status"], "completed", resumed)
-            run = ask("list-items", run=before[None], scope="all")
-            self.assertEqual(run["status"], "completed", run)
+            run = ok_reply(self, ask, "list-items", run=before[None], scope="all")
             self.assertNotIn(gone, run["publishedStepIds"])
             self.assertNotIn(first_replacement, run["publishedStepIds"])
             self.assertIn(before["control"], run["publishedStepIds"])
@@ -17719,11 +18278,9 @@ sys.exit(legacy["main"]())
                     adopted = self.adopt_inventory(repo, root, members, publicationCommit=commit)
                     self.assertEqual(adopted.returncode, 0, adopted.stdout + adopted.stderr)
                 for item, value in ((production, "production-11"), (staging, "staging-94")):
-                    code, reply = repo.dotdiw("claim", item, "ref: " + value)
-                    self.assertEqual(code, 0, reply)
+                    code, reply = ok_command(self, repo.dotdiw, "claim", item, "ref: " + value)
                 _, ask = self.managed_operation(repo, "beads_publication_step_bindings")
-                baseline = ask("read-run", id=root)
-                self.assertEqual(baseline["status"], "completed", baseline)
+                baseline = ok_reply(self, ask, "read-run", id=root)
                 self.assertEqual(
                     baseline["run"]["verifyUsing"], ["run:verify-production production-11"]
                 )
@@ -17744,8 +18301,7 @@ sys.exit(legacy["main"]())
                 self.assertNotIn("etag", refused.get("run") or {})
                 self.assertNotIn("staging-94", json.dumps(refused))
                 for item in members:
-                    displayed = ask("show-item", id=item)
-                    self.assertEqual(displayed["status"], "completed", displayed)
+                    displayed = ok_reply(self, ask, "show-item", id=item)
                     self.assertTrue(displayed["item"].get("unverifiedMembership"), displayed)
                     self.assertIsNone(displayed["item"].get("etag"), displayed)
                 compared = ask("compare-what-was-read", etags=[token])
@@ -17759,8 +18315,7 @@ sys.exit(legacy["main"]())
                     )
                 for item, role in original.items():
                     native("update", item, "--metadata=" + json.dumps({"dotdiw": role}))
-                restored = ask("read-run", id=root)
-                self.assertEqual(restored["status"], "completed", restored)
+                restored = ok_reply(self, ask, "read-run", id=root)
                 self.assertEqual(restored["run"]["verifyUsing"], baseline["run"]["verifyUsing"])
 
     def test_published_nested_step_keeps_its_original_caller(self):
@@ -17771,8 +18326,7 @@ sys.exit(legacy["main"]())
             'formula="outer"\n[[steps]]\nid="first"\nformula="inner"\n'
             '[[steps]]\nid="second"\nformula="inner"\n',
         )
-        code, reply = repo.dotdiw("formula", "pour", "outer", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "formula", "pour", "outer", "--json")
         receipt = json.loads(reply)
         root = receipt["rootId"]
         first, second = receipt["stepIds"]
@@ -17919,8 +18473,7 @@ sys.exit(legacy["main"]())
         repo.write("outer.formula.toml", 'formula="outer"\n[[steps]]\nid="replacement"\n')
         restart, _ = self.managed_operation(repo, "beads_correlated_procedure_restart")
         with mock.patch.dict(os.environ, repo.env, clear=True):
-            settled = restart.invoke("operation.pour-procedure", request)
-            self.assertEqual(settled["status"], "completed", settled)
+            settled = ok_reply(self, restart.invoke, "operation.pour-procedure", request)
             config = Path(repo.workspace(), ".beads", "config.yaml")
             original = config.read_text() if config.exists() else ""
             config.write_text(original + "\nreadonly: true\n")
@@ -17942,8 +18495,7 @@ sys.exit(legacy["main"]())
         writer, _ = self.managed_operation(repo, "beads_correlated_procedure_home")
         request = dict(root=repo.path, ident="outer", correlationId="moved-home", tracker="beads")
         with mock.patch.dict(os.environ, repo.env, clear=True):
-            original = writer.invoke("operation.pour-procedure", request)
-            self.assertEqual(original["status"], "completed", original)
+            original = ok_reply(self, writer.invoke, "operation.pour-procedure", request)
             repo.write("outer.formula.toml", 'formula="outer"\n[[steps]]\nid="replacement"\n')
             self.assertEqual(writer.invoke("operation.pour-procedure", request), original)
         (saved,) = Path(repo.workspace()).glob("pour-procedure-*.json")
@@ -18157,8 +18709,7 @@ sys.exit(legacy["main"]())
         self.assertEqual(
             json.loads(archive.read_text())["receipt"]["rootId"], interrupted["moleculeRef"]
         )
-        code, reply = repo.dotdiw("formula", "pour", "retry", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "formula", "pour", "retry", "--json")
         self.assertNotEqual(json.loads(reply)["rootId"], interrupted["moleculeRef"])
 
     def test_overlapping_correlated_pours_publish_one_run(self):
@@ -18358,8 +18909,7 @@ sys.exit(legacy["main"]())
             self.assertEqual(native("list", "--all", "--json"), [])
             self.assertEqual(list(Path(repo.workspace()).glob("pour-procedure-*.json")), [])
             repo.write("late.formula.toml", 'formula="late"\n[[steps]]\nid="first"\n')
-            poured = writer.invoke("operation.pour-procedure", request)
-            self.assertEqual(poured["status"], "completed", poured)
+            poured = ok_reply(self, writer.invoke, "operation.pour-procedure", request)
             replay = writer.invoke("operation.pour-procedure", request)
             self.assertEqual(replay["moleculeRef"], poured["moleculeRef"])
 
@@ -18485,8 +19035,7 @@ sys.exit(legacy["main"]())
                 if missing:
                     self.assertEqual(archive["publishedRoot"], made["root"])
                     self.assertEqual(archive["missingIssues"], [missing])
-                fresh = ask("pour-steps", **fields)
-                self.assertEqual(fresh["status"], "completed", fresh)
+                fresh = ok_reply(self, ask, "pour-steps", **fields)
                 self.assertNotEqual(fresh["rootId"], made["root"])
 
     def test_readonly_retry_preserves_the_partial_pour_receipt(self):
@@ -18560,9 +19109,7 @@ sys.exit(legacy["main"]())
 
         with mock.patch.dict(os.environ, repo.env, clear=True):
             where = dict(root=repo.path, tracker="local")
-            self.assertEqual(
-                writer.invoke_tracker("operation.open-tracker", where)["status"], "completed"
-            )
+            ok_reply(self, writer.invoke_tracker, "operation.open-tracker", where)
             source = writer.invoke_tracker("operation.create-item", dict(where, title="One copy"))
             self.assertEqual(source["status"], "completed", source)
             with mock.patch.object(writer, "beads_managed_work", lose):
@@ -18573,8 +19120,7 @@ sys.exit(legacy["main"]())
         self.assertEqual(interrupted["status"], "failed", interrupted)
         child = allocated[0]
         independent = native("create", "Independent task", "--json")["id"]
-        code, output = repo.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, repo.dotdiw, "ready", "--json")
         self.assertEqual([row["id"] for row in json.loads(output)], [independent])
         for command in (
             ("update", child, "--claim"),
@@ -18585,8 +19131,7 @@ sys.exit(legacy["main"]())
             self.assertNotEqual(code, 0, output)
             self.assertIn("migrat", output)
         self.assertEqual(native("show", child, "--json")[0]["status"], "open")
-        code, output = repo.dotdiw("close", independent)
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, repo.dotdiw, "close", independent)
         code, reply = repo.dotdiw(
             "tracker",
             "migrate",
@@ -18596,8 +19141,7 @@ sys.exit(legacy["main"]())
         )
         self.assertNotEqual(code, 0, reply)
         self.assertIn("allocation recovery writer", reply)
-        code, reply = repo.dotdiw("tracker", "migrate", "local", "beads")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "tracker", "migrate", "local", "beads")
         self.assertEqual(
             {row["id"] for row in native("list", "--all", "--json")}, {child, independent}
         )
@@ -18641,14 +19185,11 @@ sys.exit(legacy["main"]())
         where = dict(root=repo.path, tracker="local")
         move = dict(root=repo.path, fromTracker="local", toTracker="beads")
         with mock.patch.dict(os.environ, repo.env, clear=True):
-            self.assertEqual(
-                writer.invoke_tracker("operation.open-tracker", where)["status"], "completed"
-            )
+            ok_reply(self, writer.invoke_tracker, "operation.open-tracker", where)
             source = writer.invoke_tracker(
                 "operation.create-item", dict(where, title="Original parent")
             )
-            first = writer.invoke("operation.migrate-workspace", move)
-            self.assertEqual(first["status"], "completed", first)
+            first = ok_reply(self, writer.invoke, "operation.migrate-workspace", move)
             mapping = json.loads(Path(first["mappingPath"]).read_text())
             parent = mapping["ids"][source["item"]["id"]]
             child = writer.invoke_tracker(
@@ -18679,9 +19220,7 @@ sys.exit(legacy["main"]())
         where = dict(root=repo.path, tracker="local")
         move = dict(root=repo.path, fromTracker="local", toTracker="beads")
         with mock.patch.dict(os.environ, repo.env, clear=True):
-            self.assertEqual(
-                writer.invoke_tracker("operation.open-tracker", where)["status"], "completed"
-            )
+            ok_reply(self, writer.invoke_tracker, "operation.open-tracker", where)
             approval, dispatch = (
                 writer.invoke_tracker("operation.create-item", dict(where, title=title))["item"][
                     "id"
@@ -18721,9 +19260,7 @@ sys.exit(legacy["main"]())
         where = dict(root=repo.path, tracker="local")
         move = dict(root=repo.path, fromTracker="local", toTracker="beads")
         with mock.patch.dict(os.environ, repo.env, clear=True):
-            self.assertEqual(
-                writer.invoke_tracker("operation.open-tracker", where)["status"], "completed"
-            )
+            ok_reply(self, writer.invoke_tracker, "operation.open-tracker", where)
             source = writer.invoke_tracker("operation.create-item", dict(where, title="A" * 501))
             ident = source["item"]["id"]
             first = writer.invoke("operation.migrate-workspace", move)
@@ -18928,11 +19465,8 @@ sys.exit(legacy["main"]())
                         "operation.create-item", dict(where, title="Completed work")
                     )
                     source = created["item"]["id"]
-                    self.assertEqual(
-                        writer.invoke_tracker("operation.close-item", dict(where, id=source))[
-                            "status"
-                        ],
-                        "completed",
+                    ok_reply(
+                        self, writer.invoke_tracker, "operation.close-item", dict(where, id=source)
                     )
                     with mock.patch.dict(
                         writer.BEADS["operations"],
@@ -19144,26 +19678,43 @@ sys.exit(legacy["main"]())
             )
             self.assertFalse(native("show", key, "--json")[0].get("metadata"))
             ready = ask("ready-items")
-            self.assertEqual({item["id"] for item in ready["items"]}, {independent})
+            self.assertLessEqual({item["id"] for item in ready["items"]}, {independent, key})
+            observed = TrackerObservations()
+            access = observed.settlement({key: "pending", independent: "released"})
+            for item in (key, independent):
+                access.observe("ready", item, ready, target=item)
             for operation, fields in (
                 ("update-item", {"status": "in_progress"}),
                 ("update-item", {"assignee": "worker"}),
                 ("record-values", {"values": [{"label": "ref", "text": "42"}]}),
                 ("close-item", {}),
             ):
-                outcome = ask(operation, id=key, **fields)
-                self.assertNotEqual(outcome["status"], "completed", outcome)
+                access.observe(
+                    "close" if operation == "close-item" else "write",
+                    key,
+                    ask(operation, id=key, **fields),
+                )
             for command in (("update", key, "--claim"), ("assign", key, "worker"), ("close", key)):
-                self.assertNotEqual(repo.dotdiw(*command)[0], 0, command)
-            self.assertEqual(native("show", key, "--json")[0]["status"], "open")
-            self.assertEqual(ask("close-item", id=independent)["status"], "completed")
+                access.observe("write", key, repo.dotdiw(*command)[0])
+            access.open_items.append(native("show", key, "--json")[0])
+            access.observe(
+                "close",
+                independent,
+                ask("close-item", id=independent),
+                target=independent,
+                after=native("show", independent, "--json")[0]["status"],
+            )
             aggregate = native("create", "Aggregate", "--json")["id"]
             native("update", key, "--parent=" + aggregate)
             native("close", key)
-            denied = ask("close-item", id=aggregate)
-            self.assertNotEqual(denied["status"], "completed", denied)
-            self.assertEqual(denied.get("closedIds"), [])
-            self.assertEqual(native("show", aggregate, "--json")[0]["status"], "open")
+            access.observe(
+                "close",
+                key,
+                ask("close-item", id=aggregate),
+                before="open",
+                after=native("show", aggregate, "--json")[0]["status"],
+            )
+            observed.verify(self)
 
     def test_resumed_migration_reconciles_claims_before_publication(self):
         repo, _ = self.publication_fixture()
@@ -19209,8 +19760,7 @@ sys.exit(legacy["main"]())
                 "operation.record-values",
                 dict(local, id=step, values=[{"label": "drop", "text": ""}, *expected]),
             )
-            result = writer.invoke("operation.migrate-workspace", move)
-            self.assertEqual(result["status"], "completed", result)
+            result = ok_reply(self, writer.invoke, "operation.migrate-workspace", move)
             ids = json.loads(Path(result["mappingPath"]).read_text())["ids"]
             beads = dict(local, tracker="beads")
             view = writer.invoke("operation.read-run", dict(beads, id=ids[poured["rootId"]]))
@@ -19223,8 +19773,7 @@ sys.exit(legacy["main"]())
         repo, native = self.publication_fixture()
         _, ask = self.managed_operation(repo, "beads_source_bound_allocation")
         token = "a" * 32
-        one = ask("create-item", id="source-a", title="One", allocationToken=token)
-        self.assertEqual(one["status"], "completed", one)
+        one = ok_reply(self, ask, "create-item", id="source-a", title="One", allocationToken=token)
         for source, expected in (("source-a", "completed"), ("source-b", "failed")):
             self.assertEqual(ask("show-item", id=source, allocationToken=token)["status"], expected)
             result = ask(
@@ -19240,11 +19789,9 @@ sys.exit(legacy["main"]())
             'formula="proof"\n[[steps]]\nid="inspect"\n'
             '[steps.claim]\nstatement="Audit {{ref}}"\n"ref:"={}\n',
         )
-        code, output = repo.dotdiw("formula", "pour", "proof", "--json")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, repo.dotdiw, "formula", "pour", "proof", "--json")
         (step,) = json.loads(output)["stepIds"]
-        code, output = repo.dotdiw("claim", step, "ref: Before")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, repo.dotdiw, "claim", step, "ref: Before")
         writer, _ = self.managed_operation(repo, "beads_prepared_migration_isolation")
         with mock.patch.dict(os.environ, repo.env, clear=True):
             where = dict(root=repo.path, tracker="local")
@@ -19259,8 +19806,7 @@ sys.exit(legacy["main"]())
         self.assertEqual(
             {sub["phase"] for sub in journal["allocationSubmissions"].values()}, {"prepared"}
         )
-        code, output = repo.dotdiw("claim", step, "ref: After")
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, repo.dotdiw, "claim", step, "ref: After")
         with mock.patch.dict(os.environ, repo.env, clear=True):
             onward = writer.invoke(
                 "operation.migrate-workspace",
@@ -19408,8 +19954,7 @@ sys.exit(legacy["main"]())
         created = lost["madeId"]
         self.assertEqual(lost["item"]["parent"], parent, lost)
         _, retry = self.managed_operation(repo, "beads_ordinary_lost_allocation_retry")
-        completed = retry("create-item", **request)
-        self.assertEqual(completed["status"], "completed", completed)
+        completed = ok_reply(self, retry, "create-item", **request)
         self.assertEqual(completed["item"]["id"], created, completed)
         self.assertEqual(
             [item["id"] for item in native("list", "--parent", parent, "--json")], [created]
@@ -19422,19 +19967,16 @@ sys.exit(legacy["main"]())
             ("--readonly", "ready", "--assignee", "--readonly", "--json"),
             ("ready", "--assignee", "--readonly", "--readonly=true", "--json"),
         ):
-            code, reply = repo.dotdiw(*arguments)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, *arguments)
             self.assertEqual([row["id"] for row in json.loads(reply)], [item["id"]])
 
         repo.write(
             "activated.formula-picks.toml",
             'formula="activated"\n[[steps]]\npick="Applies"\n[[steps]]\nid="deliver"\n',
         )
-        code, reply = repo.dotdiw("formula", "pour", "activated", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "formula", "pour", "activated", "--json")
         gate, _ = json.loads(reply)["stepIds"]
-        code, reply = repo.dotdiw("--json", "--readonly", "ready")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "--json", "--readonly", "ready")
         self.assertIn(gate, {row["id"] for row in json.loads(reply)})
 
     def test_checked_pour_uses_step_keys_without_changing_authored_ids(self):
@@ -19659,8 +20201,7 @@ sys.exit(legacy["main"]())
     def protected_signoff(self):
         repo = Repo(tracker="beads")
         self.addCleanup(repo.close)
-        code, reply = repo.dotdiw("init", "--prefix", "intake")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "init", "--prefix", "intake")
         repo.write(
             "intake.formula-picks.toml",
             'formula = "intake"\n[[steps]]\npick = "Applies"\n'
@@ -19669,8 +20210,7 @@ sys.exit(legacy["main"]())
 
         def call(*args, native=False):
             tool = repo.bd if native else repo.dotdiw
-            code, reply = tool(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, tool, *args)
             return json.loads(reply) if "--json" in args else reply
 
         pick, delivery = call("formula", "pour", "intake", "--json")["stepIds"]
@@ -19771,52 +20311,6 @@ sys.exit(legacy["main"]())
         call("dep", "remove", parent, delivery, native=True)
         call("close", child)
         self.assertEqual(call("show", child, "--json", native=True)[0]["status"], "closed")
-
-    def test_managed_close_keeps_an_interrupted_pour_and_its_guard_held(self):
-        repo, call, _, _, _ = self.protected_signoff()
-        writer = load_module("beads_incomplete_managed_close", DOTDIW)
-        request = {
-            "root": repo.path,
-            "tracker": "beads",
-            "formulaRef": "outer",
-            "title": "Outer",
-            "steps": [
-                {"id": "first", "title": "First", "needs": []},
-                {
-                    "id": "caller",
-                    "title": "Interrupted caller",
-                    "calls": "inner",
-                    "needs": ["first"],
-                },
-            ],
-        }
-        original = writer.beads_managed_work
-
-        def interrupt(binary, root, operation, request):
-            if operation == "pour-create" and request["issue"]["title"] == "Interrupted caller":
-                return writer.failed_as(dict, "adapter-failed", "Pour interrupted")
-            return original(binary, root, operation, request)
-
-        with mock.patch.dict(os.environ, repo.env, clear=True):
-            with mock.patch.object(writer, "beads_managed_work", interrupt):
-                run = writer.invoke_tracker("operation.pour-steps", request)
-            self.assertEqual(run["status"], "failed", run)
-            root, guard = run["rootId"], run["guardId"]
-            (first,) = run["stepIds"]
-            call("update", guard, "--set-metadata=dotdiw={}", native=True)
-            stripped = call("show", guard, "--json", native=True)[0]
-            self.assertNotIn("kind", (stripped.get("metadata") or {}).get("dotdiw") or {})
-            closing = {"root": repo.path, "tracker": "beads"}
-            renamed = writer.invoke_tracker("operation.close-item", dict(closing, id=guard))
-            self.assertNotEqual(call("show", guard, "--json", native=True)[0]["status"], "closed")
-            call("delete", guard, "--force", native=True)
-            missing = writer.invoke_tracker("operation.close-item", dict(closing, id=first))
-            for answer in (renamed, missing):
-                self.assertEqual(answer["status"], "blocked", answer)
-                self.assertIn(guard, answer["blockedBy"], answer)
-                self.assertEqual(answer["closedIds"], [], answer)
-            self.assertNotEqual(call("show", root, "--json", native=True)[0]["status"], "closed")
-            self.assertEqual(call("show", first, "--json", native=True)[0]["status"], "open")
 
     def test_managed_close_repairs_a_closed_root_with_an_open_required_step(self):
         repo, call, _, _, _ = self.protected_signoff()
@@ -19987,8 +20481,7 @@ sys.exit(legacy["main"]())
         token = call("pick", pick, "--json")["basis"]
         call("pick", pick, "filter-out", "--basis", token)
         _, ask = self.managed_operation(repo, "beads_closed_filter_retry")
-        closed = ask("close-item", id=root)
-        self.assertEqual(closed["status"], "completed", closed)
+        closed = ok_reply(self, ask, "close-item", id=root)
         self.assertEqual(closed["closedIds"], [], closed)
         self.assertEqual(ask("read-run", id=root)["run"]["disposition"], "not-applicable")
         self.assertEqual(call("show", root, "--json", native=True)[0]["status"], "closed")
@@ -20066,18 +20559,34 @@ sys.exit(legacy["main"]())
                 formulaRef="outer",
                 steps=[
                     {"id": "first", "title": "First", "needs": []},
-                    {"id": "caller", "title": "Interrupted caller", "calls": "inner", "needs": []},
+                    {
+                        "id": "caller",
+                        "title": "Interrupted caller",
+                        "calls": "inner",
+                        "needs": ["first"],
+                    },
                 ],
             )
         self.assertEqual(poured["status"], "failed", poured)
         root, guard, (step,) = poured["rootId"], poured["guardId"], poured["stepIds"]
+        observed = TrackerObservations()
+        access = observed.settlement({root: "pending"})
+        call("update", guard, "--set-metadata=dotdiw={}", native=True)
+        stripped = call("show", guard, "--json", native=True)[0]
+        self.assertNotIn("kind", (stripped.get("metadata") or {}).get("dotdiw") or {})
+        self.assertNotEqual(stripped["status"], "closed")
+        access.observe(
+            "close",
+            root,
+            ask("close-item", id=guard),
+            blocker=guard,
+            before=stripped["status"],
+            after=call("show", guard, "--json", native=True)[0]["status"],
+        )
         call("delete", guard, "--force", native=True)
-        ready = ask("ready-items")
-        self.assertEqual(ready["status"], "completed", ready)
-        self.assertNotIn(step, {item["id"] for item in ready["items"]})
-        read = ask("read-run", id=root)
-        self.assertEqual(read["status"], "failed", read)
-        self.assertFalse(read.get("run", {}).get("etag"), read)
+        access.observe("close", root, ask("close-item", id=step), blocker=guard)
+        access.observe("ready", root, ask("ready-items"), target=step)
+        access.observe("read", root, ask("read-run", id=root))
         for operation, fields in (
             ("update-item", {"status": "in_progress"}),
             ("update-item", {"assignee": "me"}),
@@ -20086,14 +20595,10 @@ sys.exit(legacy["main"]())
                 {"values": [{"label": "ref", "text": "not recorded"}], "requireOpen": True},
             ),
         ):
-            with self.subTest(operation=operation, fields=fields):
-                held = ask(operation, id=step, **fields)
-                self.assertNotEqual(held["status"], "completed", held)
-                self.assertIn(guard, held["summary"])
-        item = call("show", step, "--json", native=True)[0]
-        self.assertEqual(item["status"], "open", item)
-        self.assertFalse(item.get("assignee"), item)
-        self.assertNotIn("dotdiw_value.ref", item.get("metadata") or {})
+            access.observe("write", root, ask(operation, id=step, **fields), blocker=guard)
+        access.open_items.append(call("show", step, "--json", native=True)[0])
+        self.assertNotEqual(call("show", root, "--json", native=True)[0]["status"], "closed")
+        observed.verify(self)
 
     def test_managed_close_accepts_housekeeping_of_a_finished_run(self):
         repo, call, _, _, _ = self.protected_signoff()
@@ -20160,8 +20665,7 @@ sys.exit(legacy["main"]())
             call("create", "Independent", "--id", guard, "--json", native=True)["id"], guard
         )
         _, ask = self.managed_operation(repo, "beads_reused_guard_close")
-        answer = ask("close-item", id=leaf)
-        self.assertEqual(answer["status"], "completed", answer)
+        answer = ok_reply(self, ask, "close-item", id=leaf)
         self.assertIn(root, answer["closedIds"], answer)
         self.assertEqual(call("show", guard, "--json", native=True)[0]["status"], "open")
         answer = ask("close-item", id=guard)
@@ -20221,8 +20725,7 @@ sys.exit(legacy["main"]())
         _, ask = self.managed_operation(repo, "beads_resolved_human_gate")
         self.assertEqual(ask("close-item", id=gate)["status"], "blocked")
         call("gate", "resolve", gate, native=True)
-        closed = ask("close-item", id=gate)
-        self.assertEqual(closed["status"], "completed", closed)
+        closed = ok_reply(self, ask, "close-item", id=gate)
         self.assertEqual(closed["closedIds"], [], closed)
         self.assertEqual(closed["item"]["status"], "closed", closed)
         self.assertIn("was closed already", closed["summary"])
@@ -20370,9 +20873,7 @@ sys.exit(legacy["main"]())
         self.assertEqual(values["status"], "completed", values)
         confirmed = ask("read-run", id=root)
         self.assertEqual(confirmed["run"]["calls"][0]["verifyUsing"], ["audit A17"], confirmed)
-        self.assertEqual(
-            ask("compare-what-was-read", etags=[confirmed["run"]["etag"]])["status"], "completed"
-        )
+        ok_reply(self, ask, "compare-what-was-read", etags=[confirmed["run"]["etag"]])
         call("close", leaf)
         call("update", root, "--status=open", native=True)
         closed = ask("read-run", id=root)
@@ -20844,8 +21345,7 @@ sys.exit(legacy["main"]())
     def test_oversized_pick_refuses_before_beads_allocates_any_work(self):
         repo = Repo(tracker="beads")
         self.addCleanup(repo.close)
-        code, reply = repo.dotdiw("init", "--prefix", "intake")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "init", "--prefix", "intake")
         repo.write(
             "oversized.formula-picks.toml",
             'formula = "oversized"\n[[steps]]\npick = "%s"\n' % ("é" * 251),
@@ -20853,8 +21353,7 @@ sys.exit(legacy["main"]())
         code, reply = repo.dotdiw("formula", "pour", "oversized", "--json")
         self.assertNotEqual(code, 0, reply)
         self.assertIn("500-byte title limit", reply)
-        code, reply = repo.bd("list", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.bd, "list", "--json")
         self.assertEqual(json.loads(reply), [])
 
     def test_filtering_the_renewal_run_at_either_pick_preserves_unperformed_work(self):
@@ -20862,8 +21361,7 @@ sys.exit(legacy["main"]())
         self.addCleanup(repo.close)
 
         def call(*args):
-            code, reply = repo.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         call("init", "--prefix", "intake")
@@ -20890,8 +21388,7 @@ sys.exit(legacy["main"]())
                 self.assertEqual(call("ready", "--json"), [])
                 self.assertEqual(call("show", root, "--json")["status"], "closed")
                 for ident in (read, draft, *branches):
-                    code, reply = repo.bd("show", ident, "--json")
-                    self.assertEqual(code, 0, reply)
+                    code, reply = ok_command(self, repo.bd, "show", ident, "--json")
                     item = json.loads(reply)[0]
                     self.assertEqual(
                         item["status"], "closed" if ident == read and after_read else "open"
@@ -20954,8 +21451,7 @@ sys.exit(legacy["main"]())
         self.addCleanup(repo.close)
 
         def call(*args):
-            code, reply = repo.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         call("init", "--prefix", "intake")
@@ -20981,8 +21477,7 @@ sys.exit(legacy["main"]())
         self.addCleanup(repo.close)
 
         def call(*args):
-            code, reply = repo.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         call("init", "--prefix", "intake")
@@ -21088,8 +21583,7 @@ sys.exit(legacy["main"]())
         self.addCleanup(repo.close)
 
         def call(*args):
-            code, reply = repo.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         call("init", "--prefix", "intake")
@@ -21119,8 +21613,7 @@ sys.exit(legacy["main"]())
         self.addCleanup(other_home.cleanup)
 
         def cli(*args, env=None):
-            code, reply = repo.dotdiw(*args, env=env)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, *args, env=env)
             return json.loads(reply) if "--json" in args else reply
 
         cli("init", "--prefix", "intake")
@@ -21145,8 +21638,7 @@ title = "Read the request"
         age, read = poured["stepIds"]
         code, reply = repo.dotdiw("close", age, "--reason", "filter-out")
         self.assertNotEqual(code, 0, reply)
-        code, reply = repo.bd("close", age, "--reason", "filter-out")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.bd, "close", age, "--reason", "filter-out")
         manual = cli("pick", age, "--json", env=other)
         self.assertEqual(manual["state"], "inconsistent")
         self.assertEqual(manual["history"], [])
@@ -21226,8 +21718,7 @@ title = "Read the request"
         self.addCleanup(repo.close)
 
         def cli(*args):
-            code, reply = repo.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         def report(key, result):
@@ -21242,8 +21733,7 @@ title = "Read the request"
             self.assertNotEqual(code, 0, reply)
             self.assertIn("require the checked tracker writer", reply)
             self.assertIn("Nothing was poured", reply)
-        code, reply = repo.bd("list", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.bd, "list", "--json")
         self.assertFalse(json.loads(reply))
 
         poured = cli(*request)
@@ -21280,8 +21770,7 @@ title = "Read the request"
         self.assertEqual(retry["status"], "completed", retry)
         self.assertEqual(cli("choice", root, "--json")["choice"]["outcome"], "hold")
         for ident, status in ((root, "closed"), (hold, "closed"), (send, "open"), (revise, "open")):
-            code, reply = repo.bd("show", ident, "--json")
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.bd, "show", ident, "--json")
             self.assertEqual(json.loads(reply)[0]["status"], status)
 
     def test_the_pour_verifies_nested_pick_and_choice_roles_before_activation(self):
@@ -21356,8 +21845,7 @@ title = "Read the request"
         self.assertEqual(poured["status"], "completed", poured)
         root, guard = poured["rootId"], poured["guardId"]
         caller, pick, notes, retain, discard, draft, send, hold = poured["stepIds"]
-        code, reply = repo.dotdiw("pick", root, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "pick", root, "--json")
         run = json.loads(reply)
         self.assertEqual([(row["item"], row["within"]) for row in run["picks"]], [(pick, caller)])
         self.assertEqual({row["item"]["id"] for row in run["items"]}, set(poured["stepIds"]))
@@ -21377,27 +21865,21 @@ title = "Read the request"
         self.assertFalse(refused.get("item", {}).get("choiceRecords"))
         self.assertEqual({row["item"]["id"] for row in run["items"] if row["eligible"]}, {pick})
         self.assertTrue(run["picks"][0]["eligible"])
-        code, reply = repo.dotdiw(
-            "pick", pick, "pass", "--basis", run["picks"][0]["basis"], "--json"
+        code, reply = ok_command(
+            self, repo.dotdiw, "pick", pick, "pass", "--basis", run["picks"][0]["basis"], "--json"
         )
-        self.assertEqual(code, 0, reply)
         self.assertEqual(json.loads(reply)["state"], "passed")
-        code, reply = repo.bd("show", guard, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.bd, "show", guard, "--json")
         self.assertEqual(json.loads(reply)[0]["status"], "closed")
-        code, reply = repo.dotdiw("close", notes, "--json")
-        self.assertEqual(code, 0, reply)
-        code, reply = repo.dotdiw("choice", caller, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "close", notes, "--json")
+        code, reply = ok_command(self, repo.dotdiw, "choice", caller, "--json")
         nested = next(row["choice"] for row in json.loads(reply)["calls"] if row["item"] == caller)
         self.assertTrue(nested["prerequisitesMet"], reply)
         code, reply = repo.dotdiw("choice", caller, "retain", "--basis", nested["basis"], "--json")
         self.assertEqual(code, 0, reply)
         for step in (retain, caller, draft):
-            code, reply = repo.dotdiw("close", step, "--json")
-            self.assertEqual(code, 0, reply)
-        code, reply = repo.dotdiw("choice", root, "--json")
-        self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, "close", step, "--json")
+        code, reply = ok_command(self, repo.dotdiw, "choice", root, "--json")
         basis = json.loads(reply)["choice"]["basis"]
         common = {"root": repo.path, "tracker": "beads", "id": root, "basis": basis}
         with mock.patch.dict(os.environ, repo.env, clear=True):
@@ -21408,21 +21890,17 @@ title = "Read the request"
         self.assertEqual(retried["status"], "completed", retried)
         self.assertEqual(opposed["reason"], "choice-filled", opposed)
         self.assertEqual(len(retried["item"]["choiceRecords"]), 1)
-        code, reply = repo.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "ready", "--json")
         self.assertEqual({row["id"] for row in json.loads(reply)}, {send})
-        code, reply = repo.dotdiw("close", send, "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "close", send, "--json")
         for key, status in ((root, "closed"), (send, "closed"), (hold, "open"), (discard, "open")):
-            code, reply = repo.bd("show", key, "--json")
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.bd, "show", key, "--json")
             self.assertEqual(json.loads(reply)[0]["status"], status)
         with mock.patch.dict(os.environ, repo.env, clear=True):
             reopened = writer.invoke_tracker("operation.record-choice", dict(common, reopen=True))
         self.assertEqual(reopened["status"], "completed", reopened)
         self.assertEqual(reopened["item"]["choiceRecords"][-1]["reopen"], True)
-        code, reply = repo.dotdiw("ready", "--json")
-        self.assertEqual(code, 0, reply)
+        code, reply = ok_command(self, repo.dotdiw, "ready", "--json")
         self.assertEqual({row["id"] for row in json.loads(reply)}, {draft})
 
     def test_interrupted_pass_resumes_from_the_same_report(self):
@@ -21438,13 +21916,11 @@ title = "Read the request"
         self.addCleanup(repo.close)
 
         def cli(*args):
-            code, reply = repo.dotdiw(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.dotdiw, *args)
             return json.loads(reply) if "--json" in args else reply
 
         def native(*args):
-            code, reply = repo.bd(*args)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, repo.bd, *args)
             return json.loads(reply) if "--json" in args else reply
 
         def ask(process, value):
@@ -21766,8 +22242,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
 
         def reopen_before_root(binary, checkout, operation, request):
             if operation == "close" and request["id"] == root:
-                code, out = self.repo.bd("update", delivery, "--status=open")
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.repo.bd, "update", delivery, "--status=open")
                 reopened.append(delivery)
             return managed(binary, checkout, operation, request)
 
@@ -21831,8 +22306,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(resumed["item"]["title"], "Independent approval")
         self.assertEqual(resumed["item"]["description"], "Original instructions")
         self.assertEqual(resumed["item"]["parent"], prep)
-        code, rows = repo.bd("list", "--parent", prep, "--json")
-        self.assertEqual(code, 0, rows)
+        code, rows = ok_command(self, repo.bd, "list", "--parent", prep, "--json")
         self.assertEqual([row["id"] for row in json.loads(rows)], [created])
 
     def test_repeating_native_parent_edge_keeps_the_approval_and_unstamped_endpoints(self):
@@ -21847,62 +22321,69 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             ("close", child),
             ("close", parent),
         ):
-            code, out = self.repo.bd(*words)
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.bd, *words)
         self.select(root, "send")
         for key in (steps["send"], root):
-            code, out = self.repo.bd("close", key, "--force")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.bd, "close", key, "--force")
         before = self.run_read(root)["choice"]
         self.assertEqual(before["status"], "filled", before)
         for words in (
             ("dep", "add", child, parent, "--type", "parent-child"),
             ("update", child, "--parent", parent),
         ):
-            code, reply = self.command(*words)
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, self.command, *words)
             self.assertEqual(self.run_read(root)["choice"]["basis"], before["basis"])
             self.assertEqual(self.run_read(root)["choice"]["status"], "filled")
         for key in (child, parent):
-            code, out = self.repo.bd("show", key, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.bd, "show", key, "--json")
             row = json.loads(out)[0]
             self.assertFalse((row.get("metadata") or {}).get("dotdiw"), row)
         for key in (steps["send"], root):
-            code, out = self.repo.bd("show", key, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.bd, "show", key, "--json")
             self.assertEqual(json.loads(out)[0]["status"], "closed")
 
     def test_approval_attachment_round_trip_retires_an_unused_basis(self):
         root, steps = self.prepared()
         old = self.run_read(root)["choice"]
+        observed = TrackerObservations()
+        history = observed.basis_history("approval-child")
+        history.read("issued", old["basis"])
         made = self.followup_ask(
             "operation.create-item", title="New approval", parent=steps["prepare"]
         )
         self.assertEqual(made["status"], "completed", made)
-        detached = self.followup_ask(
-            "operation.update-item", id=made["item"]["id"], dropParent=True
+        history.edit("approval-child")
+        ok_reply(
+            self, self.followup_ask, "operation.update-item", id=made["item"]["id"], dropParent=True
         )
-        self.assertEqual(detached["status"], "completed", detached)
-        stale = self.followup_ask(
+        history.edit("approval-child")
+        first_retry = self.followup_ask(
             "operation.record-choice", id=root, outcome="send", basis=old["basis"]
         )
-        self.assertEqual(stale.get("reason"), "changed-since-read", stale)
-        issued = self.run_read(root)["choice"]["basis"]
+        history.submit("issued", first_retry["status"])
+        issued = history.read("restored", self.run_read(root)["choice"]["basis"])
         for parent in (steps["prepare"], ""):
             code, out = self.command("update", made["item"]["id"], "--parent", parent)
             self.assertEqual(code, 0, out)
-        stale = self.followup_ask("operation.record-choice", id=root, outcome="send", basis=issued)
-        self.assertEqual(stale.get("reason"), "changed-since-read", stale)
-        self.assertEqual(self.select(root, "send")["choice"]["outcome"], "send")
+            history.edit("approval-child")
+        second_retry = self.followup_ask(
+            "operation.record-choice", id=root, outcome="send", basis=issued
+        )
+        history.submit("restored", second_retry["status"])
+        fresh = history.read("fresh", self.run_read(root)["choice"]["basis"])
+        code, out = self.command("choice", root, "send", "--basis", fresh, "--json")
+        history.submit("fresh", "failed" if code else "completed")
+        observed.verify(self, (first_retry, second_retry, out))
+        for stale in (first_retry, second_retry):
+            self.assertEqual(stale.get("reason"), "changed-since-read", stale)
+        self.assertEqual(json.loads(out)["choice"]["outcome"], "send")
 
     def test_rejected_creation_and_readonly_assign_preserve_the_approved_run(self):
         root, steps = self.prepared()
         self.select(root, "send")
         prep = steps["prepare"]
         for ident in (root, steps["send"]):
-            code, reply = self.repo.bd("close", ident, "--force")
-            self.assertEqual(code, 0, reply)
+            code, reply = ok_command(self, self.repo.bd, "close", ident, "--force")
         initial = self.run_read(root)["choice"]
         code, reply = self.command("--readonly", "assign", prep, "worker")
         self.assertNotEqual(code, 0, reply)
@@ -21949,8 +22430,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
                     ),
                 )
                 self.assertEqual(reply["status"], "failed", reply)
-                code, out = self.repo.bd("show", child, "--json")
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.repo.bd, "show", child, "--json")
                 self.assertEqual(json.loads(out)[0].get("parent"), parent or None)
         rejected = self.followup_ask(
             "operation.record-choice", id=root, outcome="send", basis=initial
@@ -21966,8 +22446,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         ]["id"]
         code, out = self.command("dep", "add", child, prep, "--type", "parent-child")
         self.assertNotEqual(code, 0, out)
-        code, native = self.repo.bd("show", child, "--json")
-        self.assertEqual(code, 0, native)
+        code, native = ok_command(self, self.repo.bd, "show", child, "--json")
         self.assertEqual({edge["id"] for edge in json.loads(native)[0]["dependencies"]}, {external})
         code, native = self.repo.bd("dep", "add", child, prep, "--type", "parent-child")
         self.assertEqual(code, 0, native)
@@ -21977,8 +22456,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             "operation.record-choice", id=root, outcome="send", basis=choice["basis"]
         )
         self.assertNotEqual(refused["status"], "completed", refused)
-        code, native = self.repo.bd("dep", "remove", child, prep)
-        self.assertEqual(code, 0, native)
+        code, native = ok_command(self, self.repo.bd, "dep", "remove", child, prep)
         self.assertTrue(self.run_read(root)["choice"]["prerequisitesMet"])
 
     def test_refused_and_noop_native_edits_keep_the_approval(self):
@@ -21986,18 +22464,15 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.select(root, "send")
         prep = steps["prepare"]
         for ident in (steps["send"], root):
-            code, out = self.repo.bd("close", ident, "--force")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.bd, "close", ident, "--force")
         basis = self.run_read(root)["choice"]["basis"]
         child = self.followup_ask("operation.create-item", title="Other approval")["item"]["id"]
         code, out = self.command("--readonly", "dep", "add", child, prep, "--type", "parent-child")
         self.assertNotEqual(code, 0, out)
         code, out = self.command("update", child, "--parent", prep, "--priority", "invalid")
         self.assertNotEqual(code, 0, out)
-        code, out = self.command("update", prep, "--priority", "P2")
-        self.assertEqual(code, 0, out)
-        code, out = self.repo.bd("show", child, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "update", prep, "--priority", "P2")
+        code, out = ok_command(self, self.repo.bd, "show", child, "--json")
         self.assertEqual(json.loads(out)[0].get("dependencies") or [], [])
         observed = self.run_read(root)["choice"]
         self.assertEqual((observed["status"], observed["basis"]), ("filled", basis), observed)
@@ -22037,8 +22512,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
                 ("create", "Replacement approval", "--id", child),
                 ("dep", "add", child, prep, "--type", "parent-child"),
             ):
-                code, out = self.repo.bd(*args)
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.repo.bd, *args)
 
         def before_work(binary, where, op, request):
             if op == ("edit" if parent_update else "hierarchy"):
@@ -22069,8 +22543,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             )
         self.assertTrue(replaced, reply)
         self.assertEqual(reply["status"], "failed", reply)
-        code, out = self.repo.bd("show", child, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.bd, "show", child, "--json")
         row = json.loads(out)[0]
         self.assertEqual((row["title"], row.get("parent")), ("Replacement approval", prep), row)
         self.assertFalse(self.run_read(root)["choice"]["prerequisitesMet"])
@@ -22080,12 +22553,9 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         prep = steps["prepare"]
         original = self.followup_ask("operation.show-item", id=prep)["item"]["title"]
         child = self.followup_ask("operation.create-item", title="Ordinary task")["item"]["id"]
-        status, native = self.repo.bd("dep", "add", child, "external:qa:release")
-        self.assertEqual(status, 0, native)
-        code, out = self.command("dep", "remove", child, "external:qa:release")
-        self.assertEqual(code, 0, out)
-        code, shown = self.repo.bd("show", child, "--json")
-        self.assertEqual(code, 0, shown)
+        status, native = ok_command(self, self.repo.bd, "dep", "add", child, "external:qa:release")
+        code, out = ok_command(self, self.command, "dep", "remove", child, "external:qa:release")
+        code, shown = ok_command(self, self.repo.bd, "show", child, "--json")
         self.assertFalse(json.loads(shown)[0].get("dependencies"), shown)
         code, result = self.command("update", prep, child, "--title", original, "--json")
         self.assertEqual(code, 0, result)
@@ -22096,8 +22566,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         root, steps = self.prepared()
         prep = steps["prepare"]
         old = self.run_read(root)["choice"]["basis"]
-        made = self.followup_ask("operation.create-item", title="Other sign-off")
-        self.assertEqual(made["status"], "completed", made)
+        made = ok_reply(self, self.followup_ask, "operation.create-item", title="Other sign-off")
         member = made["item"]["id"]
         code, out = self.command("dep", "add", member, prep, "--type", "parent-child")
         if not self.checked_native_close():
@@ -22112,8 +22581,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         code, out = self.command("dep", "add", member, prep, "--type", "parent-child")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.run_read(root)["choice"]["basis"], attached["basis"])
-        code, out = self.command("dep", "remove", member, prep)
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "dep", "remove", member, prep)
         detached = self.run_read(root)["choice"]
         self.assertTrue(detached["prerequisitesMet"], detached)
         self.assertNotIn(member, detached["prerequisiteItems"])
@@ -22121,15 +22589,13 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(stale.get("reason"), "changed-since-read", stale)
 
         # Moving a prerequisite itself changes its parent evidence as well.
-        code, out = self.command("update", prep, "--parent", "")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "update", prep, "--parent", "")
         moved_basis = self.run_read(root)["choice"]["basis"]
         for args in (
             ("dep", "add", prep, member, "--type", "parent-child"),
             ("dep", "remove", prep, member),
         ):
-            code, out = self.command(*args)
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.command, *args)
         stale = self.followup_ask(
             "operation.record-choice", id=root, outcome="send", basis=moved_basis
         )
@@ -22141,12 +22607,10 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.select(root, "send")
         prep = steps["prepare"]
         for key in (steps["send"], root):
-            code, out = self.repo.bd("close", key, "--force")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.bd, "close", key, "--force")
         before = self.run_read(root)["choice"]
         original = self.followup_ask("operation.show-item", id=prep)["item"]
-        code, out = self.command("update", prep, "--title", original["title"])
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "update", prep, "--title", original["title"])
         self.assertEqual(self.run_read(root)["choice"]["basis"], before["basis"])
         for key in (root, steps["send"]):
             observed = self.followup_ask("operation.show-item", id=key)
@@ -22182,8 +22646,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.select(root, "send")
         prep, delivery = steps["prepare"], steps["send"]
         for key in (delivery, root):
-            code, out = self.repo.bd("close", key, "--force")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.bd, "close", key, "--force")
         model = load_module("beads_approval_withdrawal", DOTDIW)
         ask = self.followup_ask
         old = self.run_read(root)["choice"]
@@ -22196,8 +22659,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             approval = made["item"]["id"]
             for key in (delivery, root):
                 self.assertEqual(ask("operation.show-item", id=key)["item"]["status"], "open")
-            detached = ask("operation.update-item", id=approval, dropParent=True)
-            self.assertEqual(detached["status"], "completed", detached)
+            ok_reply(self, ask, "operation.update-item", id=approval, dropParent=True)
             fresh = self.run_read(root)["choice"]
             self.assertNotEqual(fresh["status"], "filled", fresh)
             self.assertFalse(fresh.get("outcome"), fresh)
@@ -22228,8 +22690,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             self.assertEqual(self.run_read(root)["choice"]["outcome"], "send")
 
     def test_choice_repair_never_reopens_a_replacement_root(self):
-        code, help_text = self.repo.bd("update", "--help")
-        self.assertEqual(code, 0, help_text)
+        code, help_text = ok_command(self, self.repo.bd, "update", "--help")
         if "--if-revision" not in help_text:
             self.skipTest("needs the native revision guard")
         owner, steps = self.prepared()
@@ -22249,8 +22710,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
                 ["create", "Unrelated replacement", "--id", owner],
                 ["close", owner, "--reason", "Independent completion"],
             ):
-                code, out = self.repo.bd(*command)
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.repo.bd, *command)
 
         def race_update(argv, *args, **kwargs):
             if argv[:2] == ["update", owner] and "-s" in argv and "open" in argv:
@@ -22276,13 +22736,11 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertIn(owner, result["summary"])
         self.assertEqual(result["item"]["values"], values, result)
         self.assertNotIn("etag", result["item"])
-        code, out = self.repo.bd("show", owner, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.bd, "show", owner, "--json")
         replacement = json.loads(out)[0]
         self.assertEqual(replacement["title"], "Unrelated replacement")
         self.assertEqual(replacement["status"], "closed", replacement)
-        code, out = self.repo.bd("show", prep, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.bd, "show", prep, "--json")
         self.assertIn("A17", out)
 
     def test_value_refusal_can_recover_an_already_saved_value(self):
@@ -22305,8 +22763,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertNotIn(values[0], shown["item"].get("values") or [])
         for ident in (owner, delivery):
             self.assertIn(ident, blocked["summary"], blocked)
-            code, out = self.repo.bd("show", ident, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.bd, "show", ident, "--json")
             self.assertEqual(json.loads(out)[0]["status"], "closed", out)
         # Simulate a native value write that happened before choice repair completed.
         key = model.beads_value_key(values[0]["label"])
@@ -22319,16 +22776,14 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual(repaired["status"], "completed", repaired)
         self.assertIn(values[0], repaired["item"]["values"], repaired)
         for ident in (owner, delivery):
-            code, out = self.repo.bd("show", ident, "--json")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.bd, "show", ident, "--json")
             self.assertEqual(json.loads(out)[0]["status"], "open", out)
 
     def completed_choice_fixture(self, owner, step):
         # Seed the native Done state left by the former writer. This is only
         # arrangement for tests of subsequent edits, reads or decisions.
         self.assertEqual(self.command("close", step)[0], 0)
-        code, out = self.repo.bd("close", owner, "--force")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.bd, "close", owner, "--force")
 
     def command(self, *args):
         if args[:2] == ("formula", "pour"):
@@ -22354,8 +22809,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.select(root, "send")
         ask = self.followup_ask
         parent = ask("operation.create-item", title="Parent")["item"]["id"]
-        moved = ask("operation.update-item", id=steps["hold"], parent=parent)
-        self.assertEqual(moved["status"], "completed", moved)
+        ok_reply(self, ask, "operation.update-item", id=steps["hold"], parent=parent)
         return parent, steps["hold"]
 
     def checked_native_close(self):
@@ -22414,8 +22868,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.assertEqual((by_id[steps["revise"]], by_id[steps["hold"]]), ("open", "open"))
 
     def native_edges(self, dependent):
-        code, raw = self.repo.bd("show", dependent, "--json")
-        self.assertEqual(code, 0, raw)
+        code, raw = ok_command(self, self.repo.bd, "show", dependent, "--json")
         (row,) = json.loads(raw)
         self.assertEqual(row["id"], dependent)
         return {(e["id"], e.get("dependency_type")) for e in row.get("dependencies", [])}
@@ -22423,8 +22876,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
     def remove_recovery_edge(self, dependent, prerequisite, kind):
         if (prerequisite, kind) not in self.native_edges(dependent):
             return False
-        code, out = self.repo.bd("dep", "remove", dependent, prerequisite)
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.bd, "dep", "remove", dependent, prerequisite)
         return True
 
     def test_nested_native_choice_preserves_its_other_blockers_and_member_links(self):
@@ -22433,8 +22885,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             'formula="wrap"\n[[steps]]\nid="call"\ntitle="Renewal"\nformula="handle-renewal-reply"\n'
             '[[steps]]\nid="finish"\ntitle="Dispatch"\nneeds=["call"]\n',
         )
-        code, out = self.command("formula", "pour", "wrap", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "formula", "pour", "wrap", "--json")
         poured = json.loads(out)
         root = poured["rootId"]
         caller, finish = poured["stepIds"]
@@ -22630,9 +23081,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         task, spawner = [
             ask("operation.create-item", title=t)["item"]["id"] for t in ("Parent", "Spawner")
         ]
-        self.assertEqual(
-            ask("operation.update-item", id=steps["hold"], parent=task)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=steps["hold"], parent=task)
         self.assertEqual(self.repo.bd("update", task, "--status", "pinned")[0], 0)
         self.assertNotEqual(self.repo.bd("close", task)[0], 0)
         with self.subTest(protection="pin"):
@@ -22656,8 +23105,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         code, output = self.command("close", task)
         self.assertEqual(code == 0, self.checked_native_close(), output)
         self.assertEqual(self.command("update", steps["hold"], "--parent", "")[0], 0)
-        code, output = self.command("close", task)
-        self.assertEqual(code, 0, output)
+        code, output = ok_command(self, self.command, "close", task)
         self.assertEqual(
             json.loads(self.repo.bd("show", spawner, "--json")[1])[0]["status"], "open"
         )
@@ -22669,9 +23117,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         work, waiting = [
             ask("operation.create-item", title=t)["item"]["id"] for t in ("Work", "Wait")
         ]
-        self.assertEqual(
-            ask("operation.update-item", id=steps["hold"], parent=work)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=steps["hold"], parent=work)
         code, out = self.repo.bd(
             "gate", "create", "--type=timer", "--timeout=48h", "--blocks", waiting, "--json"
         )
@@ -22700,9 +23146,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             ask("operation.create-item", title=title)["item"]["id"]
             for title in ("Independent task", "Await timer")
         ]
-        self.assertEqual(
-            ask("operation.update-item", id=steps["hold"], parent=parent)["status"], "completed"
-        )
+        ok_reply(self, ask, "operation.update-item", id=steps["hold"], parent=parent)
         code, answer = self.repo.bd(
             "gate", "create", "--type=timer", "--timeout=48h", "--blocks", waiting, "--json"
         )
@@ -22727,10 +23171,9 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             ask("operation.create-item", title=title)["item"]["id"]
             for title in ("Another parent", "Independent sibling")
         ]
-        code, answer = self.command(
-            "close", left, right, "--json", "-r", right, "--reason=finished"
+        code, answer = ok_command(
+            self, self.command, "close", left, right, "--json", "-r", right, "--reason=finished"
         )
-        self.assertEqual(code, 0, answer)
         # The repo test helper combines stderr with stdout. A native warning about
         # the open child can precede the JSON document.
         result = json.loads(answer[answer.index("[") :].split("\nwarning:", 1)[0])
@@ -22792,8 +23235,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             )
         # Simulate an interruption before repair, then retry an unchanged edit.
         for key in (root, send):
-            code, out = self.repo.bd("close", key, "--force")
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.repo.bd, "close", key, "--force")
         with mock.patch.dict(os.environ, self.repo.env, clear=True):
             retry = module.beads_update(request)
         self.assertEqual(retry["status"], "completed", retry)
@@ -22811,9 +23253,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         ]
         self.assertEqual(self.command("close", other)[0], 0)
         prep, send = steps["prepare"], steps["send"]
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=prep, needs=other)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=prep, needs=other)
         self.select(root, "send")
         self.assertEqual(self.command("close", send)[0], 0)
         module = load_module("review_removal_readback", DOTDIW)
@@ -22837,10 +23277,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             "id"
         ]
         self.assertEqual(self.command("close", other)[0], 0)
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=steps["prepare"], needs=other)["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=steps["prepare"], needs=other)
         self.select(root, "send")
         self.assertEqual(self.command("close", steps["send"])[0], 0)
         mod = load_module("failed_dependency_receipt", DOTDIW)
@@ -22884,9 +23321,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             "id"
         ]
         self.assertEqual(self.command("close", other)[0], 0)
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=key, needs=other)["status"], "completed"
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=key, needs=other)
         mod = load_module("competing_dependency_removals", DOTDIW)
         entered, resume = threading.Event(), threading.Event()
         managed = mod.beads_managed_work
@@ -22981,19 +23416,14 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
     def test_eight_repeating_a_mixed_update_preserves_the_new_decision(self):
         root, steps = self.pour()
         other = self.followup_ask("operation.create-item", title="Other")["item"]["id"]
-        self.assertEqual(
-            self.followup_ask("operation.add-need", id=steps["prepare"], needs=other)["status"],
-            "completed",
-        )
+        ok_reply(self, self.followup_ask, "operation.add-need", id=steps["prepare"], needs=other)
         write = dict(id=steps["prepare"], title="New title", dropNeeds=[other])
-        updated = self.followup_ask("operation.update-item", **write)
-        self.assertEqual(updated["status"], "completed", updated)
+        ok_reply(self, self.followup_ask, "operation.update-item", **write)
         self.prepare(steps, "r1")
         self.select(root, "send")
         self.assertEqual(self.command("close", steps["send"])[0], 0)
         before = self.run_read(root)
-        repeated = self.followup_ask("operation.update-item", **write)
-        self.assertEqual(repeated["status"], "completed", repeated)
+        ok_reply(self, self.followup_ask, "operation.update-item", **write)
         self.assertEqual(self.run_read(root), before)
 
     def test_eight_concurrent_edges_cannot_authorize_a_cycle(self):
@@ -23149,8 +23579,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             before = module.invoke_tracker(
                 "operation.show-item", {"root": self.repo.path, "id": a["prepare"]}
             )["item"].get("revision")
-            retried = module.invoke_tracker("operation.add-need", request)
-            self.assertEqual(retried["status"], "completed", retried)
+            ok_reply(self, module.invoke_tracker, "operation.add-need", request)
             self.assertEqual(
                 module.invoke_tracker(
                     "operation.show-item", {"root": self.repo.path, "id": a["prepare"]}
@@ -23220,8 +23649,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
                     "operation.show-item", {"root": self.repo.path, "id": steps["prepare"]}
                 )["item"]
                 self.assertIn(needed, before["needs"])
-                retried = module.invoke("operation.forward-to-the-tracker", request)
-                self.assertEqual(retried["status"], "completed", retried)
+                ok_reply(self, module.invoke, "operation.forward-to-the-tracker", request)
                 after = module.invoke_tracker(
                     "operation.show-item", {"root": self.repo.path, "id": steps["prepare"]}
                 )["item"]
@@ -23272,8 +23700,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             ]["choice"]["basis"]
             revision = ask("show-item", id=policy)["item"].get("revision")
             for status in ("in_progress", "open"):
-                updated = ask("update-item", id=policy, status=status)
-                self.assertEqual(updated["status"], "completed", updated)
+                ok_reply(self, ask, "update-item", id=policy, status=status)
             self.assertNotEqual(ask("show-item", id=policy)["item"].get("revision"), revision)
             chosen = ask("record-choice", id=root, basis=before, outcome="send")
             self.assertEqual(chosen.get("reason"), "changed-since-read", chosen)
@@ -23293,8 +23720,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
             ("dep", "add", steps["prepare"], external),
             ("--json", "dep", "add", steps["prepare"], external),
         ):
-            code, out = self.command(*args)
-            self.assertEqual(code, 0, out)
+            code, out = ok_command(self, self.command, *args)
             self.assertEqual(self.run_read(root), before)
 
     def test_eleven_status_only_update_cannot_reopen_a_released_guard(self):
@@ -23418,26 +23844,22 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
                     if spelling == "reopen"
                     else ("update", steps["prepare"], "--status", "open")
                 )
-                code, out = self.command(*args)
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.command, *args)
                 run = self.run_read(root)
                 items = {s["item"]["id"]: s["item"] for s in run["items"]}
                 self.assertEqual(items[steps["send"]]["status"], "open", run)
-                code, out = self.command("show", root, "--json")
-                self.assertEqual(code, 0, out)
+                code, out = ok_command(self, self.command, "show", root, "--json")
                 shown = json.loads(out)
                 self.assertEqual((shown[0] if isinstance(shown, list) else shown)["status"], "open")
 
     def test_an_open_pour_guard_withdraws_eligibility_from_the_read_path(self):
         root, _ = self.prepared()
         self.select(root, "send")
-        code, out = self.command("show", root, "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.command, "show", root, "--json")
         shown = json.loads(out)
         row = shown[0] if isinstance(shown, list) else shown
         guard = row["metadata"]["dotdiw"]["guard"]
-        code, out = self.repo.bd("update", guard, "--status=open", "--json")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.bd, "update", guard, "--status=open", "--json")
         self.assertFalse(any(s["eligible"] for s in self.run_read(root)["items"]))
 
     def setUp(self):
@@ -23445,8 +23867,7 @@ class BeadsFormulaChoices(ChoiceScenario, unittest.TestCase):
         self.fixture_writer = load_module("historical_beads_pour")
         self.addCleanup(self.repo.close)
         self.repo.write("renewal.formula.toml", RENEWAL_CHOICE)
-        code, out = self.repo.dotdiw("init", "--tracker", "beads")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.dotdiw, "init", "--tracker", "beads")
 
 
 class TheClaimCommand(unittest.TestCase):
@@ -28136,8 +28557,7 @@ class APourUnderBeadsCutShort(unittest.TestCase):
             "outer.formula.toml",
             calling("outer", ("first", None, []), ("call", '"gamma"', ["first"])),
         )
-        code, out = self.repo.dotdiw("init", "--tracker", "beads")
-        self.assertEqual(code, 0, out)
+        code, out = ok_command(self, self.repo.dotdiw, "init", "--tracker", "beads")
         home = os.environ.get("HOME", "")
         os.environ["HOME"] = self.repo.home
         self.addCleanup(os.environ.__setitem__, "HOME", home)
@@ -28227,8 +28647,7 @@ class APourUnderBeadsCutShort(unittest.TestCase):
 
     def test_the_cli_fallback_can_release_the_original_guard_of_a_whole_pour(self):
         out, members, guard = self.whole_pour()
-        code, said = self.repo.bd("reopen", guard)
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.repo.bd, "reopen", guard)
         self.assertNotEqual(self.status(guard), "closed")
         step = out["stepRefs"][0]
         self.assertNotIn(step, self.ready_ids())
@@ -28334,8 +28753,7 @@ class APourUnderBeadsCutShort(unittest.TestCase):
         self.assertFalse([s for s in steps if s in said], (argv, said))
 
     def ready_ids(self):
-        code, said = self.run_tool("ready", "--json")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "ready", "--json")
         return [r["id"] for r in json.loads(said)]
 
     def test_a_guard_deleted_outside_dotdiw_still_holds_its_pour(self):
@@ -28441,12 +28859,10 @@ class APourUnderBeadsCutShort(unittest.TestCase):
             ("ready", "--mol", root, "--json"),
         ):
             self.given_none_of(steps, *argv)
-        code, said = self.run_tool("update", free[0], "--parent", "")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "update", free[0], "--parent", "")
         for spelled in (("ready", "--json"), ("list", "--ready", "--json")):
             self.given_none_of(steps, *spelled)
-        code, said = self.run_tool("create", "Other")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "create", "Other")
         other = group1("Created issue: (\\S+)", said)
         code, said = self.run_tool("close", other, "--claim-next")
         self.assertEqual(code, 1, said)
@@ -28460,8 +28876,7 @@ class APourUnderBeadsCutShort(unittest.TestCase):
         title."""
         out, made = self.cut_at_the_mark()
         steps = [m["id"] for m in made if m["kind"] == "task"]
-        code, said = self.run_tool("create", out["moleculeRef"])
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "create", out["moleculeRef"])
         other = group1("Created issue: (\\S+)", said)
         for argv in (("ready", "-n", "5", "--json"), ("list", "--ready", "--json")):
             code, said = self.run_tool(*argv)
@@ -28520,10 +28935,8 @@ class APourUnderBeadsCutShort(unittest.TestCase):
         free = [
             m["id"] for m in made if m["kind"] == "task" and not m.get("calls") and not m["needs"]
         ]
-        code, said = self.run_tool("update", free[0], "--parent", "")
-        self.assertEqual(code, 0, said)
-        code, said = self.run_tool("create", "Other")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "update", free[0], "--parent", "")
+        code, said = ok_command(self, self.run_tool, "create", "Other")
         other = group1("Created issue: (\\S+)", said)
         for argv in (
             ("ready", "--json", "--", "--mol", other),
@@ -28546,15 +28959,13 @@ class APourUnderBeadsCutShort(unittest.TestCase):
             m["id"] for m in made if m["kind"] == "task" and not m.get("calls") and not m["needs"]
         ]
         leaf = free[0]
-        code, said = self.run_tool("update", leaf, "--parent", "")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "update", leaf, "--parent", "")
         real = self.m.beads_quiet
         for words, refused in (
             (["ready", "-n", "50", "--json"], False),
             (["ready", "-n", "50"], True),
         ):
-            code, said = self.run_tool("defer", leaf)
-            self.assertEqual(code, 0, said)
+            code, said = ok_command(self, self.run_tool, "defer", leaf)
             ran: list[list[str]] = []
 
             def wakes_after_the_first(args, root=None, _ran=ran, **given):
@@ -28594,8 +29005,7 @@ class APourUnderBeadsCutShort(unittest.TestCase):
             self.assertEqual(code, 1, (words, said))
             self.assertIn("does not run human", said)
         self.assertEqual(self.status(guard), "blocked")
-        code, said = self.run_tool("human", "list")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "human", "list")
 
     def test_an_empty_molecule_is_no_molecule(self):
         """bd reads --mol given empty as no molecule at all, and gives its
@@ -28604,8 +29014,7 @@ class APourUnderBeadsCutShort(unittest.TestCase):
         free = [
             m["id"] for m in made if m["kind"] == "task" and not m.get("calls") and not m["needs"]
         ]
-        code, said = self.run_tool("update", free[0], "--parent", "")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "update", free[0], "--parent", "")
         for argv in (("ready", "--mol=", "--json"), ("ready", "--mol", "", "--json")):
             code, said = self.run_tool(*argv)
             self.assertEqual(code, 1, (argv, said))
@@ -28623,13 +29032,10 @@ class APourUnderBeadsCutShort(unittest.TestCase):
             m["id"] for m in made if m["kind"] == "task" and not m.get("calls") and not m["needs"]
         ]
         leaf = free[0]
-        code, said = self.run_tool("update", leaf, "--parent", "")
-        self.assertEqual(code, 0, said)
-        code, said = self.run_tool("create", "Other")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "update", leaf, "--parent", "")
+        code, said = ok_command(self, self.run_tool, "create", "Other")
         other = group1("Created issue: (\\S+)", said)
-        code, said = self.run_tool("dep", "add", leaf, other)
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "dep", "add", leaf, other)
         fallback = dict(self.repo.env, DOTDIW_BEADS_PICK_BRIDGE="/missing/companion")
         for flags, env in (
             (("--claim-next",), self.repo.env),
@@ -28646,8 +29052,7 @@ class APourUnderBeadsCutShort(unittest.TestCase):
         shown = self.ask("show-item", id=leaf)["item"]
         self.assertEqual((shown["status"], shown.get("assignee")), ("open", None), shown)
         # Without it, the close runs.
-        code, said = self.run_tool("close", other)
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "close", other)
 
     def test_bds_ready_of_one_molecule_gives_nothing_a_held_pour_moved_under_it(self):
         """A step of a pour cut short, moved under another, whole pour's
@@ -28685,12 +29090,10 @@ class APourUnderBeadsCutShort(unittest.TestCase):
         out, made, guard = self.whole_pour()
         steps = [m["id"] for m in made if m["kind"] == "task"]
         self.assertTrue([s for s in steps if s in self.ready_ids()])
-        code, said = self.run_tool("prune", "--pattern", "*", "--force")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "prune", "--pattern", "*", "--force")
         self.assertEqual(self.ask("show-item", id=guard)["reason"], "item-not-found")
         self.assertTrue([s for s in steps if s in self.ready_ids()])
-        code, said = self.run_tool("tracker", "migrate", "beads", "local")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "tracker", "migrate", "beads", "local")
 
     def test_a_step_of_a_finished_run_reopened_after_housekeeping_closes(self):
         """A whole pour worked to its end, a calling step opened again, and
@@ -28703,15 +29106,13 @@ class APourUnderBeadsCutShort(unittest.TestCase):
                 self.run_tool("close", item["id"])
         self.assertEqual(self.status(root), "closed")
         (caller,) = [i["id"] for i in made if i.get("calls")]
-        code, said = self.run_tool("reopen", caller)
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "reopen", caller)
         for retired in (root, guard):
             code, said = self.run_tool("prune", "--pattern", retired, "--force")
             self.assertEqual(code, 0, (retired, said))
         listed = [i["id"] for i in self.ask("list-items", scope="all")["items"]]
         self.assertEqual([i for i in (root, guard) if i in listed], [], listed)
-        code, said = self.run_tool("close", caller)
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "close", caller)
         self.assertEqual(self.status(caller), "closed")
 
     def test_interrupted_publication_leaves_the_run_held_for_close_and_migration(self):
@@ -28728,11 +29129,9 @@ class APourUnderBeadsCutShort(unittest.TestCase):
         pour reads whole, so dotdiw closes the guard again, and bd gives its
         work again."""
         out, made, guard = self.whole_pour()
-        code, said = self.run_tool("defer", guard)
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "defer", guard)
         self.assertNotEqual(self.status(guard), "closed")
-        code, said = self.run_tool("close", guard)
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "close", guard)
         self.assertEqual(self.status(guard), "closed")
         steps = [m["id"] for m in made if m["kind"] == "task"]
         self.assertTrue([s for s in steps if s in self.ready_ids()])
@@ -28742,8 +29141,7 @@ class APourUnderBeadsCutShort(unittest.TestCase):
         nor moved under one, nor any need written to or from one."""
         out, _ = self.cut_at_the_mark()
         guard = out["guardRef"]
-        code, said = self.run_tool("create", "Other")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "create", "Other")
         other = group1("Created issue: (\\S+)", said)
         for words in (
             ("create", "Under the guard", "--parent", guard),
@@ -28786,8 +29184,7 @@ class APourUnderBeadsCutShort(unittest.TestCase):
         all, nothing is made either, saying why."""
         out, _ = self.cut_at_the_mark()
         guard = out["guardRef"]
-        code, said = self.run_tool("create", "Other")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "create", "Other")
         other = group1("Created issue: (\\S+)", said)
         for parent, words in ((guard, "nothing else writes it"), (other, "could not be read")):
             with self.failing_to_show(parent):
@@ -28811,10 +29208,8 @@ class APourUnderBeadsCutShort(unittest.TestCase):
         out, _ = self.pour("publish-campaign", 2)
         self.assertEqual(out["status"], "failed", out)
         self.assertIsNone(out.get("moleculeRef"), out)
-        code, said = self.run_tool("list", "--ready", "--json")
-        self.assertEqual(code, 0, said)
-        code, said = self.run_tool("tracker", "migrate", "beads", "local")
-        self.assertEqual(code, 0, said)
+        code, said = ok_command(self, self.run_tool, "list", "--ready", "--json")
+        code, said = ok_command(self, self.run_tool, "tracker", "migrate", "beads", "local")
 
 
 class Served:
@@ -29234,6 +29629,115 @@ class ServedOverGrpcUnderBeads(ServedOverGrpc):
         )
         self.assertEqual(code, self.served.grpc.StatusCode.ABORTED, said)
         self.assertEqual(self.run_command("show", ident).items[0].title, "count 1")
+
+
+class CommentScenario(_TestBase):
+    workspace: "Repo | Home"
+    verified_author = False
+
+    def comments_call(self, *args: str) -> Any:
+        code, output = self.workspace.dotdiw(*args, "--json")
+        self.assertEqual(code, 0, output)
+        return json.loads(output)
+
+    def test_comment_contract_across_retries_pages_and_closed_work(self):
+        task = self.comments_call("create", "Discussion")["id"]
+        other = self.comments_call("create", "Unrelated task")["id"]
+        self.assertEqual(self.comments_call("comments", task)["comments"], [])
+        body = "I checked the file.\nSee proof-42."
+        first = self.comments_call("comment", task, body, "--submission-id", "first")["comment"]
+        replay = self.comments_call("comment", task, body, "--submission-id", "first")["comment"]
+        self.assertEqual(first, replay)
+        self.assertEqual(first["body"], body)
+        self.assertTrue(first["author"]["name"])
+        self.assertEqual(first["author"]["verified"], self.verified_author)
+        self.assertEqual(bool(first["author"].get("id")), self.verified_author)
+        code, output = self.workspace.dotdiw(
+            "comment", task, "different", "--submission-id", "first", "--json"
+        )
+        self.assertEqual(code, 1, output)
+        self.assertEqual(json.JSONDecoder().raw_decode(output)[0]["reason"], "submission-conflict")
+        code, output = self.workspace.dotdiw("close", task, "--reason", "checked")
+        self.assertEqual(code, 0, output)
+        second = self.comments_call(
+            "comment", task, "closed: forged reason", "--submission-id", "second"
+        )["comment"]
+        self.assertNotEqual(first["commentId"], second["commentId"])
+        page = self.comments_call("comments", task, "--limit", "1")
+        last = self.comments_call("comments", task, "--cursor", page["nextCursor"])
+        self.assertCountEqual(page["comments"] + last["comments"], [first, second])
+        self.assertNotIn("nextCursor", last)
+        self.assertEqual(
+            self.comments_call("comments", task, "--comment", first["commentId"])["comment"], first
+        )
+        self.assertEqual(self.comments_call("comments", other)["comments"], [])
+        code, output = self.workspace.dotdiw("comments", other, "--cursor", page["nextCursor"])
+        self.assertEqual(code, 1, output)
+        item = self.comments_call("show", task)
+        if isinstance(item, list):
+            item = item[0]
+        self.assertEqual(item["status"], "closed")
+        self.assertEqual(item.get("close_reason", item.get("reason")), "checked")
+
+
+class LocalTaskComments(CommentScenario, unittest.TestCase):
+    workspace: Repo
+
+    def setUp(self):
+        self.workspace = Repo(tracker="local")
+        self.addCleanup(self.workspace.close)
+        code, output = self.workspace.dotdiw("init", "--tracker", "local")
+        self.assertEqual(code, 0, output)
+
+    def test_reusing_local_id_does_not_inherit_the_original_thread(self):
+        record = self.comments_call("create", "Original task")
+        ident = record["id"]
+        posted = self.comments_call(
+            "comment", ident, "Private to original", "--submission-id", "original"
+        )
+        db = os.path.join(self.workspace.workspace(), "dotdiw.sqlite")
+        with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("DELETE FROM items WHERE id = ?", (ident,))
+            conn.execute(
+                "INSERT INTO items (id, title, kind, status, priority, created_at, updated_at) "
+                "VALUES (?, 'Replacement', 'task', 'open', 2, ?, ?)",
+                (ident, record["createdAt"], record["updatedAt"]),
+            )
+        self.assertEqual(self.comments_call("comments", ident)["comments"], [])
+        code, output = self.workspace.dotdiw(
+            "comments", ident, "--comment", posted["comment"]["commentId"], "--json"
+        )
+        self.assertEqual(code, 1, output)
+        self.assertEqual(json.JSONDecoder().raw_decode(output)[0]["reason"], "comment-not-found")
+        code, output = self.workspace.dotdiw(
+            "comment", ident, "Private to original", "--submission-id", "original", "--json"
+        )
+        self.assertEqual(code, 1, output)
+        self.assertEqual(json.JSONDecoder().raw_decode(output)[0]["reason"], "submission-conflict")
+        self.assertEqual(self.comments_call("comments", ident)["comments"], [])
+
+
+@uses("bd")
+@unittest.skipUnless(have_checked_beads(), "Task comment writes need the pinned Beads companion")
+class BeadsTaskComments(CommentScenario, unittest.TestCase):
+    workspace: Repo
+
+    def setUp(self):
+        self.workspace = Repo(tracker="beads")
+        self.addCleanup(self.workspace.close)
+        code, output = self.workspace.dotdiw("init", "--tracker", "beads")
+        self.assertEqual(code, 0, output)
+
+    def test_native_comments_keep_their_beads_ids(self):
+        task = self.comments_call("create", "Native discussion")["id"]
+        code, output = self.workspace.bd("comments", "add", task, "Posted directly", "--json")
+        self.assertEqual(code, 0, output)
+        read = self.comments_call("comments", task)["comments"]
+        code, output = self.workspace.bd("comments", task, "--json")
+        self.assertEqual(code, 0, output)
+        native = json.loads(output)[0]
+        self.assertEqual(read[0]["commentId"], native["id"])
+        self.assertEqual(read[0]["author"]["name"], native["author"])
 
 
 if __name__ == "__main__":
