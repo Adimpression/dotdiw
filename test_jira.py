@@ -31561,6 +31561,82 @@ class JiraTaskComments(CommentScenario, unittest.TestCase):
         stub.changed(audit, [{"field": "summary", "fromString": "Other", "toString": "Audit"}])
         self.assertNotEqual(self.comments_call("choice", root)["choice"]["basis"], current["basis"])
 
+    def test_unread_feed_fails_without_a_receipt_when_a_discussion_is_unavailable(self):
+        first = self.comments_call("create", "Readable")["id"]
+        second = self.comments_call("create", "Temporarily unavailable discussion")["id"]
+        message = self.comments_call("message", first, "Still unseen")["message"]
+        native = self.site.stub.issues[second]["_nativeId"]
+        dispatch = self.site.stub.dispatch
+
+        def unavailable(method, path, query, body):
+            if method == "GET" and path.endswith(f"/issue/{native}/comment"):
+                return 503, {"errorMessages": ["Discussion temporarily unavailable"]}
+            return dispatch(method, path, query, body)
+
+        with mock.patch.object(self.site.stub, "dispatch", side_effect=unavailable):
+            code, output = self.workspace.dotdiw("messages", "--json")
+            self.assertEqual(code, 1, output)
+            refused = json.JSONDecoder().raw_decode(output)[0]
+            self.assertNotIn("markedCount", refused)
+            self.assertIn(second, refused["summary"])
+        self.assertEqual(self.comments_call("messages")["messages"], [message])
+
+    def test_read_marker_skips_a_concurrent_arrival_and_needs_no_local_journal(self):
+        task = self.comments_call("create", "Concurrent discussion")["id"]
+        native = self.site.stub.issues[task]["_nativeId"]
+        dispatch = self.site.stub.dispatch
+        path = f"/rest/api/3/issue/{native}/comment"
+
+        def native_body(text):
+            return {
+                "body": {
+                    "type": "doc",
+                    "version": 1,
+                    "content": [
+                        {"type": "paragraph", "content": [{"type": "text", "text": text}]},
+                    ],
+                }
+            }
+
+        _, first = dispatch("POST", path, {}, native_body("Original message"))
+
+        def arrive(method, address, query, body):
+            if method == "POST" and address == path and "Dotdiw messages:" in json.dumps(body):
+                dispatch("POST", path, {}, native_body("Arrived during mark"))
+            return dispatch(method, address, query, body)
+
+        with mock.patch.object(self.site.stub, "dispatch", side_effect=arrive):
+            marked = self.comments_call("messages", "read", task)
+        self.assertEqual(marked["markedCount"], 1)
+        self.assertEqual([m["messageId"] for m in marked["messages"]], [first["id"]])
+        self.assertEqual(
+            [m["body"] for m in self.comments_call("messages", task)["messages"]],
+            ["Arrived during mark"],
+        )
+        _, native_messages = dispatch("GET", path, {}, None)
+        self.assertEqual(len(native_messages["comments"]), 3)
+        key = subprocess.check_output(
+            ["git", "config", "--local", "--get", "dotdiw.workspace"],
+            cwd=self.workspace.path,
+            text=True,
+        ).strip()
+        self.assertFalse(
+            (
+                Path(self.workspace.home) / ".dotdiw" / key / "jira-comment-submissions.sqlite"
+            ).exists()
+        )
+
+    def test_marked_messages_follow_the_native_issue_across_jira_key_reuse(self):
+        task = self.comments_call("create", "Original")["id"]
+        replacement = self.comments_call("create", "Replacement")["id"]
+        old = self.comments_call("message", task, "Already seen")["message"]
+        self.assertEqual(self.comments_call("messages", "read", task)["markedCount"], 1)
+        self.site.stub.reassign_key(task, "CHK-900", replacement)
+        self.assertEqual(self.comments_call("messages", "CHK-900")["messages"], [])
+        new = self.comments_call("message", task, "Only the replacement has this")["message"]
+        self.assertNotEqual(old["messageId"], new["messageId"])
+        self.assertEqual(self.comments_call("messages")["messages"], [new])
+
     def test_lost_reply_recovers_same_native_comment_and_key_reuse_keeps_threads_separate(self):
         task = self.comments_call("create", "Original task")["id"]
         replacement = self.comments_call("create", "Replacement task")["id"]

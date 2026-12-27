@@ -1,0 +1,22 @@
+initial:
+  release: {status: open, title: Release, needs: [approval]}
+  approval: {status: open, title: Approval}
+events:
+  - operation: close-item
+    request: {id: release}
+    reply: {status: blocked, summary: Approval is still open}
+    saved:
+      release: {status: open, title: Release, needs: [approval]}
+      approval: {status: open, title: Approval}
+  - operation: close-item
+    request: {id: approval}
+    reply: {status: completed, summary: Closed Approval, closedIds: [approval]}
+    saved:
+      release: {status: open, title: Release, needs: [approval]}
+      approval: {status: closed, title: Approval}
+  - operation: close-item
+    request: {id: release}
+    reply: {status: completed, summary: Closed Release, closedIds: [release]}
+    saved:
+      release: {status: closed, title: Release, needs: [approval]}
+      approval: {status: closed, title: Approval}

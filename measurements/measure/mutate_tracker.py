@@ -2496,7 +2496,7 @@ MUTATIONS = [
     (
         "another interface is accepted",
         "dotdiw",
-        "    if declared != TRACKER_INTERFACE or isinstance(declared, bool):\n",
+        "    if declared not in (4, TRACKER_INTERFACE) or isinstance(declared, bool):\n",
         "    if False:\n",
         ["test_promise.py", "TheTrackerDoor.test_a_module_says_which_interface_it_was_written_for"],
     ),
@@ -3430,8 +3430,8 @@ MUTATIONS = [
     (
         "a file written for interface 1 loads",
         "dotdiw",
-        "    if declared != TRACKER_INTERFACE or isinstance(declared, bool):\n",
-        "    if declared not in (1, TRACKER_INTERFACE) or isinstance(declared, bool):\n",
+        "    if declared not in (4, TRACKER_INTERFACE) or isinstance(declared, bool):\n",
+        "    if declared not in (1, 4, TRACKER_INTERFACE) or isinstance(declared, bool):\n",
         ["test_promise.py", "TheTrackerDoor.test_a_module_says_which_interface_it_was_written_for"],
     ),
     (
@@ -4689,10 +4689,10 @@ MUTATIONS = [
         ["test_dotdiw.py", "TheLocalCommandLine.test_create_pour_and_init_read_their_own_flags"],
     ),
     (
-        "a module written for the interface before this one loads",
+        "a module written for interface 3 loads",
         "dotdiw",
-        "    if declared != TRACKER_INTERFACE or isinstance(declared, bool):\n",
-        "    if declared not in (TRACKER_INTERFACE - 1, TRACKER_INTERFACE) or isinstance(declared, bool):\n",
+        "    if declared not in (4, TRACKER_INTERFACE) or isinstance(declared, bool):\n",
+        "    if declared not in (3, 4, TRACKER_INTERFACE) or isinstance(declared, bool):\n",
         ["test_promise.py", "TheTrackerDoor.test_a_module_says_which_interface_it_was_written_for"],
     ),
     (

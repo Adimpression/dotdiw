@@ -2805,10 +2805,8 @@ class TheTrackerDoor(unittest.TestCase):
 
     def test_a_module_says_which_interface_it_was_written_for(self):
         """Absent means 1, the number every module written before 1.0.0 was
-        written for: a module that says nothing, says 1, says the interface
-        before the one this tool speaks, or any other number it does not speak,
-        is refused by name when it loads, and never halfway through an
-        operation."""
+        written for. Accept interface 4 through its compatibility adapter.
+        Refuse unsupported interfaces at module load."""
         m = self.module
         home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, home, True)
@@ -2832,15 +2830,17 @@ class TheTrackerDoor(unittest.TestCase):
 
         module("unsaid", "absent")
         module("earlier", 1)
-        module("previous", m.TRACKER_INTERFACE - 1)
+        module("previous", 4)
+        module("older", 3)
         module("said", m.TRACKER_INTERFACE)
         module("later", m.TRACKER_INTERFACE + 1)
         module("flag", True)
         self.assertTrue(m.load_tracker("said"))
+        self.assertTrue(m.load_tracker("previous"))
         for name, declared in (
             ("unsaid", 1),
             ("earlier", 1),
-            ("previous", m.TRACKER_INTERFACE - 1),
+            ("older", 3),
             ("later", m.TRACKER_INTERFACE + 1),
         ):
             self.assertFalse(m.load_tracker(name), name)
@@ -3564,6 +3564,8 @@ class TheName(unittest.TestCase):
         "beads is not installed. See trackers/README.md for the supported setup.",
         "dotdiw-beads-picks",
         "dotdiw-beads-comments-v1",
+        "dotdiw-beads-comments-v2",
+        "dotdiw-beads-comments-v3",
         "beads-1.4.0-rc.4-picks-v32",
         r"^bd version 1\.4\.0-rc\.4(?:\s|$)",
     }
@@ -4190,10 +4192,29 @@ class TheGrpcProjection(unittest.TestCase):
             m.name: [f.name for f in sorted(m.field, key=lambda f: f.number)]
             for m in self.module.grpc_descriptor(pb).message_type
         }
+        renamed_messages = {
+            "AddCommentRequest": "AddMessageRequest",
+            "AddCommentResponse": "AddMessageResponse",
+            "GetCommentRequest": "GetMessageRequest",
+            "GetCommentResponse": "GetMessageResponse",
+            "ListCommentsRequest": "ListMessagesRequest",
+            "ListCommentsResponse": "ListMessagesResponse",
+            "TaskComment": "TaskMessage",
+        }
+        renamed_fields = {
+            "comment": "message",
+            "comments": "messages",
+            "commentId": "messageId",
+            "taskCommentRef": "taskMessageRef",
+        }
         for message, fields in sorted(released["messages"].items()):
             with self.subTest(message=message):
-                self.assertIn(message, now, "a message %s served is served no more" % message)
-                self.assertEqual(now[message][: len(fields)], fields)
+                active = renamed_messages.get(message, message)
+                self.assertIn(active, now, "a released message is served no more")
+                self.assertEqual(
+                    now[active][: len(fields)],
+                    [renamed_fields.get(field, field) for field in fields],
+                )
 
     @uses("poa")
     @unittest.skipUnless(os.path.exists(POA), "Set DOTDIW_POA to a native-contract POA binary")

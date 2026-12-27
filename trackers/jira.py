@@ -654,9 +654,7 @@ def close_reason_comment(reason: str) -> dict[str, Any]:
 def lifecycle_comment(comment: Mapping[str, Any]) -> bool:
     if comment_property(comment, DISCUSSION_PROPERTY) is not None or discussion_quote(comment):
         return False
-    return comment_property(comment, CLOSE_COMMENT_PROPERTY) is True or plain(
-        comment.get("body")
-    ).startswith("closed: ")
+    return comment_property(comment, CLOSE_COMMENT_PROPERTY) is True
 
 
 def discussion_work_signature(issue: Mapping[str, Any]) -> list[Any] | None:
@@ -2374,7 +2372,10 @@ def record(
     typed_reason = None
     since = moment(f.get("statuscategorychangedate"))
     for comment in (f.get("comment") or {}).get("comments") or []:
-        if not lifecycle_comment(comment):
+        marked = lifecycle_comment(comment)
+        if not marked and (
+            comment_property(comment, DISCUSSION_PROPERTY) is not None or discussion_quote(comment)
+        ):
             continue
         text = plain(comment.get("body"))
         made = moment(comment.get("created"))
@@ -2382,7 +2383,7 @@ def record(
             continue
         if text.startswith("closed: "):
             reason = text[len("closed: ") :] or None
-            if comment_property(comment, CLOSE_COMMENT_PROPERTY) is True:
+            if marked:
                 typed_reason = reason
     name = (f.get("priority") or {}).get("name")
     assignee = f.get("assignee") or {}
@@ -4294,7 +4295,7 @@ def jira_describe(request: Request) -> Response:
             "version": version,
             "origin": "loaded",
             "nativeNeeds": True,
-            "comments": True,
+            "messages": True,
             "nativeRelationshipIds": True,
             "nests": True,
             "choices": True,
@@ -14988,7 +14989,7 @@ def jira_comment_record(comment: Mapping[str, Any], issue: Mapping[str, Any]) ->
     if account:
         attributed["id"] = account
     return {
-        "commentId": ident,
+        "messageId": ident,
         "itemId": issue["key"],
         "body": plain(comment["body"]),
         "author": attributed,
@@ -15052,7 +15053,7 @@ def jira_read_item_comments(request: Request) -> Response:
         if issue is None:
             raise JiraError(404, "No visible task has that address.")
         native = issue["id"]
-        if ident := request.get("commentId"):
+        if ident := request.get("messageId"):
             try:
                 one = call("GET", of(native, "comment", ident), query={"expand": "properties"})
             except JiraError as error:
@@ -15072,8 +15073,9 @@ def jira_read_item_comments(request: Request) -> Response:
             "status": "completed",
             "summary": "Read the Jira discussion.",
             "exitCode": 0,
+            "allocationIdentity": native,
             "threadId": hashlib.sha256(json.dumps([cfg[0], native]).encode()).hexdigest(),
-            "comments": [
+            "messages": [
                 jira_comment_record(row, current) for row in rows if not lifecycle_comment(row)
             ],
         }
@@ -15123,6 +15125,78 @@ def jira_find_submission(native: str, submission: str, account: str, digest: str
     return matches[0] if matches else None
 
 
+def jira_write_read_marker(
+    issue: Record, project: str, account: str, request: Request, digest: str
+) -> Response:
+    native = issue["id"]
+    anchor = request["afterMessageId"]
+    submission = request["submissionId"]
+    if request.get("readBy") != account:
+        return {
+            "status": "failed",
+            "exitCode": 1,
+            "reason": "changed-since-read",
+            "summary": "The tracker reader changed.",
+        }
+    try:
+        original = call("GET", of(native, "comment", anchor))
+    except JiraError as error:
+        if error.status != 404:
+            raise
+        original = None
+    if not isinstance(original, dict) or original.get("id") != anchor:
+        return {
+            "status": "failed",
+            "exitCode": 1,
+            "reason": "changed-since-read",
+            "summary": "The read marker's message is no longer on the task.",
+        }
+    saved = jira_find_submission(native, submission, account, digest)
+    if saved is None:
+        current = fetch_here(native, project)
+        if current is None or current["id"] != native:
+            raise JiraError(404, "The task could not be verified before posting.")
+        prop = {"submissionId": submission, "digest": digest}
+        if signature := discussion_work_signature(current):
+            prop.update(workSignature=signature, workUpdated=discussion_work_updated(current))
+        try:
+            saved = call(
+                "POST",
+                of(native, "comment"),
+                {
+                    "body": discussion_markup(request["body"]),
+                    "properties": [{"key": DISCUSSION_PROPERTY, "value": prop}],
+                },
+            )
+        except JiraError as error:
+            if error.status in (400, 401, 403, 404, 413, 422):
+                raise
+            try:
+                saved = jira_find_submission(native, submission, account, digest)
+            except JiraError:
+                saved = None
+    if (
+        not isinstance(saved, dict)
+        or not saved.get("id")
+        or (saved.get("author") or {}).get("accountId") != account
+        or plain(saved.get("body")) != request["body"]
+    ):
+        return {
+            "status": "failed",
+            "exitCode": 1,
+            "reason": "outcome-unknown",
+            "summary": "Jira could not confirm the read comment. Refresh messages before retrying.",
+            "submissionId": submission,
+        }
+    return {
+        "status": "completed",
+        "exitCode": 0,
+        "summary": "Recorded the read comment.",
+        "message": jira_comment_record(saved, issue),
+        "submissionId": submission,
+    }
+
+
 @journey("journey.answer-through-the-tracker")
 def jira_write_item_comment(request: Request) -> Response:
     cfg = config()
@@ -15144,6 +15218,8 @@ def jira_write_item_comment(request: Request) -> Response:
         account = myself().get("accountId")
         if not isinstance(account, str) or not account:
             raise JiraError(401, "Jira did not identify the posting account.")
+        if request.get("afterMessageId"):
+            return jira_write_read_marker(issue, project, account, request, digest)
         path = os.path.join(os.path.dirname(workspace_file), "jira-comment-submissions.sqlite")
         key = hashlib.sha256(json.dumps([cfg[0], account, submission]).encode()).hexdigest()
         new, known = jira_comment_reservation(path, key, native, digest)
@@ -15210,7 +15286,7 @@ def jira_write_item_comment(request: Request) -> Response:
                 "reason": "changed-since-read",
                 "summary": "Jira saved the comment. The task's current address is unverified.",
                 "submissionId": submission,
-                "comment": jira_comment_record(saved, {"key": native}),
+                "message": jira_comment_record(saved, {"key": native}),
             }
         if plain(saved.get("body")) != body:
             return {
@@ -15219,14 +15295,14 @@ def jira_write_item_comment(request: Request) -> Response:
                 "reason": "changed-since-read",
                 "summary": "The submitted comment exists, but its body has since changed.",
                 "submissionId": submission,
-                "comment": jira_comment_record(saved, current),
+                "message": jira_comment_record(saved, current),
             }
         return {
             "status": "completed",
             "exitCode": 0,
             "summary": "Confirmed the comment.",
             "submissionId": submission,
-            "comment": jira_comment_record(saved, current),
+            "message": jira_comment_record(saved, current),
         }
     except (JiraError, sqlite3.Error) as error:
         if isinstance(error, JiraError) and error.status == 409:
@@ -17695,10 +17771,10 @@ TRACKER: dict[str, Any] = {
     "info": {
         "name": "jira",
         "version": VERSION,
-        "interface": 4,
+        "interface": 5,
         "origin": "loaded",
         "nativeNeeds": True,
-        "comments": True,
+        "messages": True,
         "nativeRelationshipIds": True,
         "nests": True,
         "choices": True,
@@ -17721,8 +17797,8 @@ TRACKER: dict[str, Any] = {
         "operation.update-item": jira_update,
         "operation.ready-items": jira_ready,
         "operation.record-values": jira_record_values,
-        "operation.write-item-comment": jira_write_item_comment,
-        "operation.read-item-comments": jira_read_item_comments,
+        "operation.write-item-message": jira_write_item_comment,
+        "operation.read-item-messages": jira_read_item_comments,
         "operation.record-choice": jira_record_choice,
         "operation.record-pick": jira_record_pick,
     },
