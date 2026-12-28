@@ -2320,7 +2320,7 @@ PROG = "dotdiw"
 # Its own, not the version of the tool it wraps. `--version` used to forward to
 # bd, whose answer then had bd's name rewritten to this one -- so the tool
 # reported another tool's version as its own.
-VERSION = "6.2.2"
+VERSION = "6.2.3"
 
 TOP_N = 3
 
