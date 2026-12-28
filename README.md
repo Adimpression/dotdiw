@@ -394,8 +394,8 @@ When the evidence changes, earlier reports go stale for the work still ahead,
 but they stay in the run's history.
 
 What each tracker supports is listed under [Trackers](#trackers). The exact
-rules for choices and picks are in
-[REFERENCE.md](REFERENCE.md#choices-in-a-run).
+rules are in the reference, under
+[Choices](REFERENCE.md#choices) and [Picks](REFERENCE.md#picks).
 
 ## Messages
 
@@ -772,7 +772,7 @@ git:
 
 - `fast` uses CUE (v0.11 or newer) for the tracker contracts.
 - `bd` runs the beads tracker's own binary.
-- `poa` runs [POA](REFERENCE.md#working-on-it).
+- `poa` runs [POA](REFERENCE.md#working-on-dotdiw).
 
 `all` runs all three. The `mol-check-promise-artifacts` formula is the whole
 sequence, re-derivation and conformance included.
@@ -797,7 +797,7 @@ tag is upstream and merged, then moves the formula to it.
 
 | | |
 |---|---|
-| [REFERENCE.md](REFERENCE.md) | The exact rules each feature keeps: guarantees, edge cases, refusals |
+| [REFERENCE.md](REFERENCE.md) | Every command, option, formula key, file and rule, exactly |
 | [SPEC.md](SPEC.md) | What a project needs and declares, without naming a tool |
 | [DAY_0.md](DAY_0.md), [DAY_1.md](DAY_1.md) | The day dotdiw goes on a machine, and the first day someone works in a project |
 | [trackers/README.md](trackers/README.md) | Writing a tracker adapter, and setting up beads and Jira |
