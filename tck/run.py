@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Execute the CUE-generated tracker certification cases through the product POA."""
+"""Execute the CUE-generated tracker certification cases through the product POA.
+
+Everything the cases and paths are derived from is data handed to CUE: the
+IDL, the product model it names as its source, and the event-structure
+contracts it names. The runner adds the report: each call's request, reply,
+and the witness events the door logged while answering it.
+"""
 
 from __future__ import annotations
 
@@ -15,7 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -25,6 +31,10 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent
 BRIDGE = "operation.answer-through-the-tracker"
+# Each data file is placed under `input`, by its file name.
+PLACEMENT = ("--with-context", "-l", "input:", "-l", "path.Base(filename)", "--list")
+# Witness fields that differ on every run and carry no meaning for a case.
+VOLATILE = ("observedEventId", "occurredAt", "observedAt", "startedAt")
 
 
 def load(path: Path, name: str) -> ModuleType:
@@ -61,34 +71,21 @@ def environment(values: dict[str, str], root: Path) -> Iterator[None]:
 class Product:
     """The typed POA entry point, including its tracker-facing operation."""
 
-    def __init__(self, binary: Path, idl: dict[str, Any], tracker: str):
+    def __init__(self, binary: Path, tracker: str):
         self.module = load(binary, "tck_product")
         self.tracker = tracker
-        types = {item["typeId"]: item for item in idl["types"]}
-        self.surface = {}
-        for op in idl["operations"]:
-            name = op["operationId"].removeprefix("operation.")
-            request = types[op["requestType"]]["fields"]
-            response = types[op["responseType"]]["fields"]
-            journeys = (op.get("tracesTo") or {}).get("journeyIds")
-            tracker_operation = (
-                journeys == ["journey.answer-through-the-tracker"] and op["operationId"] != BRIDGE
-            )
-            contract = [
-                op.get(key)
-                for key in ("preconditions", "postconditions", "failureTypes", "idempotency")
-            ]
-            self.surface[name] = {
-                "contract": hashlib.sha256(
-                    json.dumps(contract, sort_keys=True).encode()
-                ).hexdigest(),
-                "route": "tracker" if tracker_operation else "product",
-                "request": sorted(f["name"] for f in request),
-                "requireRequest": sorted(f["name"] for f in request if f.get("required")),
-                "response": sorted(f["name"] for f in response),
-                "requireResponse": sorted(f["name"] for f in response if f.get("required")),
-            }
         self.routes: dict[str, Any] = {}
+
+    def witnessed(self, root: Path) -> tuple[str | None, list[str]]:
+        """The checkout's witness log, as lines, oldest first."""
+        ws = self.module.workspace(str(root))
+        if not ws:
+            return None, []
+        try:
+            text = (Path(ws) / self.module.WITNESS_FILE).read_text(encoding="utf-8")
+        except OSError:
+            return ws, []
+        return ws, text.splitlines()
 
     def invoke(self, name: str, request: dict[str, Any], root: Path) -> dict[str, Any]:
         operation = "operation." + name
@@ -123,6 +120,8 @@ def execute(
     order: list[str] = []
     replies: dict[str, Any] = {}
     requests: dict[str, Any] = {}
+    witness: dict[str, list[dict[str, Any]]] = {}
+    seen: dict[str, int] = {}
     calls = 0
     for event in events:
         label = event["name"]
@@ -136,8 +135,17 @@ def execute(
                 "status": "execution-error",
                 "detail": f"{type(error).__name__}: {error}",
             }
+        # What the door logged while answering this call, and nothing earlier.
+        ws, lines = product.witnessed(root)
+        fresh = lines[seen.get(ws or "", 0) :]
+        seen[ws or ""] = len(lines)
+        witness[label] = [
+            {key: value for key, value in json.loads(line).items() if key not in VOLATILE}
+            for line in fresh
+            if line.strip()
+        ]
         order.append(label)
-    return {"order": order, "requests": requests, "replies": replies}, calls
+    return {"order": order, "requests": requests, "replies": replies, "witness": witness}, calls
 
 
 class Sandbox:
@@ -190,7 +198,12 @@ class Sandbox:
             shutil.copy(path, adapters / path.name)
         # The built-in local fixture partitions its in-memory site by this key.
         prefix = (self.args.prefix + f"{index:05d}").upper()
-        settings = {"HOME": str(home), "JIRA_PROJECT": prefix, **self.external}
+        settings = {
+            "HOME": str(home),
+            "JIRA_PROJECT": prefix,
+            "DOTDIW_WITNESS": "1",
+            **self.external,
+        }
         return root, {"prefix": prefix, "root": str(root)}, settings
 
 
@@ -198,22 +211,53 @@ def worker(
     args: tuple[list[dict[str, Any]], tuple[Path, dict[str, Any], dict[str, str]]],
     *,
     binary: Path,
-    idl: dict[str, Any],
     tracker: str,
     routes: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
     events, (root, context, settings) = args
     with environment(settings, root):
-        product = Product(binary, idl, tracker)
+        product = Product(binary, tracker)
         product.routes = routes
         return execute(product, events, root, context)
 
 
-def cue(data: Path, *expressions: str) -> str:
-    command = ["cue", "export", *(str(path) for path in sorted(HERE.glob("*.cue"))), str(data)]
-    for expression in expressions:
+def sources(idl_path: Path) -> list[Path]:
+    """The IDL and every file it names: the product model it was derived
+    from, its event-structure contracts and the witness logs they classify.
+    CUE reads the names out of the files handed to it so far, until no new
+    name appears."""
+    inputs = [idl_path]
+    while True:
+        named = cue(inputs, "sourceFiles")
+        found = [(idl_path.parent / name).resolve() for name in named]
+        fresh = [path for path in found if path not in inputs]
+        if not fresh:
+            return inputs
+        inputs += fresh
+
+
+# The typed evaluation loads only these: holding every call to its IDL type
+# beside the rest of the TCK more than doubles one evaluation's memory.
+TYPED = (HERE / "idl.cue", HERE / "typed.cue")
+TYPED_CHUNK = 200
+
+
+def cue(inputs: list[Path], expression: str | None = None, files: Sequence[Path] = ()) -> Any:
+    """Export the whole package, or one field of it, from one evaluation.
+
+    A run's verdict reads the whole package: every check is a constraint
+    evaluated where it is declared, and the export fails if any one fails.
+    Never export a list or struct of fields instead: in CUE v0.11 a field
+    exported inside a new value is evaluated again there, and references
+    within it can be left incomplete, failing checks that hold. Several -e
+    flags would evaluate the package once for each."""
+    package = files or sorted(HERE.glob("*.cue"))
+    command = ["cue", "export", "--out", "json", *(str(path) for path in package)]
+    command += [str(path) for path in inputs]
+    command += PLACEMENT
+    if expression:
         command.extend(("-e", expression))
-    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    return json.loads(subprocess.run(command, check=True, capture_output=True, text=True).stdout)
 
 
 def main() -> int:
@@ -241,35 +285,28 @@ def main() -> int:
     if args.tracker not in ("local", "beads") and not args.jira_fixture and not args.prefix:
         parser.error("an external tracker needs --prefix naming reserved scratch projects")
     args.prefix = args.prefix or "TCK"
-    subprocess.run(
-        ["cue", "export", "./tck", "-e", "modelGate"],
-        cwd=PROJECT,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
     binary, idl_path = args.product.resolve(), args.idl.resolve()
     args.adapter = [path.resolve() for path in args.adapter]
     evidence_path = args.evidence.resolve() if args.evidence else None
     raw_idl = idl_path.read_bytes()
     idl = json.loads(raw_idl)
-    product = Product(binary, idl, args.tracker)
+    inputs = sources(idl_path)
+    product = Product(binary, args.tracker)
     with tempfile.TemporaryDirectory(prefix="dotdiw-tck-") as scratch:
         directory = Path(scratch)
-        input_file = directory / "input.json"
+        report_file = directory / "report.json"
+        run = [*inputs, report_file]
         profile: dict[str, Any] = {
             "tracker": args.tracker,
             "adversary": args.peer or ("beads" if args.tracker == "local" else "local"),
         }
-        seed = {"profile": profile, "poaSurface": product.surface}
-        input_file.write_text(json.dumps(seed))
-        probe, product.routes = json.loads(cue(input_file, "[probe, signatureAgreement]"))
-        product.routes.pop("count")
+        report_file.write_text(json.dumps({"profile": profile}))
+        package = cue(run)
+        probe, product.routes = package["probe"], package["routes"]
         with Sandbox(binary, args, directory) as sandbox:
             evidence, _ = worker(
                 (probe, sandbox.case(0)),
                 binary=binary,
-                idl=idl,
                 tracker=args.tracker,
                 routes=product.routes,
             )
@@ -283,18 +320,31 @@ def main() -> int:
                     for name in ("choices", "picks", "nests", "messages", "nativeNeeds")
                 }
             )
-            input_file.write_text(json.dumps(seed))
-            cases, uncovered = json.loads(cue(input_file, "[cases, missing]"))
+            profile["checks"] = bool(info.get("checkTarget"))
+            # Only a peer that says it cannot recover allocations is taken
+            # at its word: one that does not say keeps none to recover.
+            peer = evidence["replies"].get("describe-peer", {}).get("info") or {}
+            profile["peerRecovers"] = peer.get("recoverableAllocations") is not False
+            report_file.write_text(json.dumps({"profile": profile}))
+            package = cue(run)
+            cases, uncovered = package["cases"], package["missing"]
+            planned_paths = package["plannedPaths"]["summary"]
             selection = sorted(
                 name for name in cases if not args.select or fnmatch.fnmatchcase(name, args.select)
             )
             if args.plan:
-                print(json.dumps({"cases": selection, "missingOperations": uncovered}, indent=2))
-                return int(bool(uncovered))
+                plan = {
+                    "profile": profile,
+                    "cases": selection,
+                    "missingOperations": uncovered,
+                    "paths": planned_paths,
+                }
+                print(json.dumps(plan, indent=2))
+                return int(bool(uncovered) or bool(planned_paths["unaccounted"]))
             if not selection:
                 parser.error("the selection matched no generated case")
             report: dict[str, Any] = {
-                **seed,
+                "profile": profile,
                 "selection": selection,
                 "observations": {},
                 "requireFullCoverage": args.select is None,
@@ -309,9 +359,7 @@ def main() -> int:
                 (cases[name]["events"], sandbox.case(index))
                 for index, name in enumerate(selection, 1)
             ]
-            run_case = partial(
-                worker, binary=binary, idl=idl, tracker=args.tracker, routes=product.routes
-            )
+            run_case = partial(worker, binary=binary, tracker=args.tracker, routes=product.routes)
             with contextlib.ExitStack() as cleanup:
                 if args.jobs > 1:
                     pool = cleanup.enter_context(ProcessPoolExecutor(max_workers=args.jobs))
@@ -326,23 +374,58 @@ def main() -> int:
                     if index % 10 == 0:
                         progress = f"{args.tracker}: {index}/{len(selection)} cases executed"
                         print(progress, file=sys.stderr)
-        input_file.write_text(json.dumps(report))
+        # Every call, held to its IDL types by CUE in its own evaluation, a
+        # chunk at a time; the main evaluation requires the result complete.
+        calls = [
+            {
+                "case": name,
+                "event": event["name"],
+                "call": event["call"],
+                "request": report["observations"][name]["requests"][event["name"]],
+                "reply": report["observations"][name]["replies"][event["name"]],
+            }
+            for name in report["observations"]
+            for event in cases[name]["events"]
+            if event["name"] in report["observations"][name]["replies"]
+        ]
+        report["typed"] = {}
+        typed_file = directory / "typed-calls.json"
+        for start in range(0, len(calls), TYPED_CHUNK):
+            typed_file.write_text(json.dumps({"typedCalls": calls[start : start + TYPED_CHUNK]}))
+            report["typed"].update(
+                cue([*inputs, typed_file], files=TYPED)["typedBreaks"]
+            )
+        report_file.write_text(json.dumps(report))
+        # Every check is a CUE constraint, so the run passed exactly when the
+        # package exports; a failure names each check that does not hold.
         try:
-            cue(input_file, "coverage")
-            cue(input_file, "verified")
-            verdict = json.loads(cue(input_file, "certification"))
+            package = cue(run)
+            paths = package["observedPaths"]["summary"]
+            verdict = {"passed": True, "certified": package["certification"]["certified"]}
         except subprocess.CalledProcessError as error:
             print(error.stderr, file=sys.stderr)
             verdict = {"passed": False, "certified": False}
+            try:
+                paths = cue(run, "observedPaths.summary")
+            except subprocess.CalledProcessError:
+                paths = None
         result = {
             "tracker": args.tracker,
             "version": info.get("version"),
+            "profile": profile,
             "contract": idl.get("idlVersion"),
             "idlSha256": hashlib.sha256(raw_idl).hexdigest(),
+            "sources": {
+                str(path.relative_to(PROJECT)) if path.is_relative_to(PROJECT) else str(path): (
+                    hashlib.sha256(path.read_bytes()).hexdigest()
+                )
+                for path in inputs
+            },
             "cases": len(selection),
             "plannedCalls": planned,
             "executedCalls": executed,
             "missingOperations": uncovered,
+            "paths": paths,
             **verdict,
         }
         if evidence_path:
