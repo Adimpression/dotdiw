@@ -2320,7 +2320,7 @@ PROG = "dotdiw"
 # Its own, not the version of the tool it wraps. `--version` used to forward to
 # bd, whose answer then had bd's name rewritten to this one -- so the tool
 # reported another tool's version as its own.
-VERSION = "6.2.0"
+VERSION = "6.2.1"
 
 TOP_N = 3
 
@@ -7535,6 +7535,12 @@ def RecordTheChoice(request: RecordTheChoiceRequest) -> RecordTheChoiceResponse:
                     "exitCode": written.get("exitCode") or 1,
                 }
     read = invoke("operation.read-run", dict(where, id=address))
+    if read["status"] != "completed" and not writing:
+        # read-run declares no reason for a checkout with no tracker or a
+        # tracker not installed; show-item does, and that reason is the answer.
+        shown = invoke_tracker("operation.show-item", dict(where, id=address))
+        if shown.get("reason") in ("no-workspace", "not-installed", "tracker-unknown"):
+            return failed_as(RecordTheChoiceResponse, shown["reason"], shown["summary"])
     out: RecordTheChoiceResponse = {
         "status": read["status"],
         "summary": read["summary"],
@@ -30429,16 +30435,62 @@ def local_open_needs(
     ]
 
 
+def local_inherited_needs(
+    conn: sqlite3.Connection, ident: str, parent: str | None | bool = True
+) -> list[str]:
+    """The open needs an item inherits from what it stands beneath, as Jira
+    holds work attached beneath a held parent: the explicit open needs of each
+    parent up the chain, save one that is the run the item was poured in or the
+    call it was poured within, through which the chain still runs. A need on
+    the item itself, or on anything it stands beneath, holds nothing. Parent
+    is the parent the item would stand under -- None for none, True for the
+    one it has -- so that one update that moves and starts it is checked as
+    it would stand."""
+    row = local_fetch(conn, ident)
+    if row is None:
+        return []
+    seen = {ident}
+    attached: list[str] = []
+    todo: list[tuple[sqlite3.Row, Any]] = [(row, row["parent"] if parent is True else parent)]
+
+    def climb(up: str) -> None:
+        if up not in seen:
+            seen.add(up)
+            above = local_fetch(conn, up)
+            if above is not None:
+                todo.append((above, above["parent"]))
+
+    while todo:
+        at, up = todo.pop()
+        keys = at.keys()
+        run = at["run"] if "run" in keys else None
+        within = at["within_item"] if "within_item" in keys else None
+        for relative in (run, within):
+            if relative and relative != at["id"]:
+                climb(relative)
+        if up and up != at["id"] and up not in (run, within):
+            if up not in attached:
+                attached.append(up)
+            climb(up)
+    found: list[str] = []
+    for above in attached:
+        for need in local_open_needs(conn, above, explicit_only=True):
+            if need not in seen and need not in found:
+                found.append(need)
+    return found
+
+
 def local_blockers(
     conn: sqlite3.Connection,
     ident: str,
     every: Mapping[str, TrackerItem] | None = None,
     publication_holds: Mapping[str, str] | None = None,
 ) -> list[str]:
-    """What keeps an item from closing: its open needs, then its open
-    children, then the open items poured in its run or within it, wherever
-    they stand."""
+    """What keeps an item from closing: its open needs, then those it
+    inherits from what it stands beneath, then its open children, then the
+    open items poured in its run or within it, wherever they stand."""
     needs = local_open_needs(conn, ident)
+    needs += [n for n in local_inherited_needs(conn, ident) if n not in needs]
     choices = "choice" in local_columns(conn)
     args: tuple[str, ...]
     if choices:
@@ -31406,7 +31458,10 @@ def local_update(request: UpdateItemRequest) -> UpdateItemResponse:
             entering_progress = (
                 request.get("status") == "in_progress" and before["status"] != "in_progress"
             )
-            if entering_progress:
+            assigning = bool(request.get("assignee") and request["assignee"] != before["assignee"])
+            # Work is taken on by starting it or by giving it to someone, and
+            # either waits on its open needs, as Jira's does.
+            if entering_progress or assigning:
                 pending = set(local_open_needs(conn, ident, explicit_only=True)).difference(drop)
                 if pending:
                     return failed_as(
@@ -31415,8 +31470,7 @@ def local_update(request: UpdateItemRequest) -> UpdateItemResponse:
                         "%s is blocked by %s." % (ident, ", ".join(sorted(pending))),
                     )
             starting = {"choice", "pick"}.intersection(before.keys()) and (
-                entering_progress
-                or bool(request.get("assignee") and request["assignee"] != before["assignee"])
+                entering_progress or assigning
             )
             if starting:
                 every = local_choice_records(conn)
@@ -31465,6 +31519,19 @@ def local_update(request: UpdateItemRequest) -> UpdateItemResponse:
                     else "%s cannot stand under %s: an item cannot wait on itself."
                     % (ident, parent),
                 }
+            # Work beneath a parent that waits on something waits on it too,
+            # checked as the item would stand once this update is written, so
+            # that moving it and starting it at once is held as either alone.
+            if entering_progress or assigning:
+                inherited = local_inherited_needs(
+                    conn, ident, parent or (None if request.get("dropParent") else True)
+                )
+                if inherited:
+                    return failed_as(
+                        UpdateItemResponse,
+                        "unsupported",
+                        "%s is blocked by %s." % (ident, ", ".join(inherited)),
+                    )
             sets: list[str] = []
             args: list[Any] = []
             given: Mapping[str, Any] = dict(request, parent=parent)
@@ -31672,6 +31739,7 @@ def local_ready(request: ReadyItemsRequest) -> ReadyItemsResponse:
             picks = PickSnapshot(every)
             items = [i for i in items if picks.blocker(every.get(i["id"], i)) is None]
         items = [item for item in items if item["id"] not in publication_holds]
+        items = [item for item in items if not local_inherited_needs(conn, item["id"])]
     finally:
         conn.close()
     return {

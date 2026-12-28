@@ -1,0 +1,40 @@
+# The steps follow tck/README.md beside this file, which says what each
+# command takes.
+formula = "mol-run-tracker-tck-against"
+description = "Run the tracker TCK in tck/ against one tracker and read its verdict: plan it, run every case, read each failing check against the saved reply, read the path accounting, and recheck the saved run in CUE without the tracker. Use when a tracker adapter is to be certified, after a change to tck/, operation-idl.json, its product model or its event-structure contract, when a TCK run fails, or when someone asks which paths the TCK leaves unwitnessed."
+examples = [
+  "Run the tracker TCK against a tracker and read its verdict",
+  "Run the TCK against the local tracker",
+  "Certify the Jira adapter with the TCK",
+  "Run the tracker compatibility kit against beads",
+  "Find out why the TCK run failed",
+  "Recheck a saved TCK run in CUE",
+  "Check the TCK's path accounting after changing the IDL",
+  "Which paths does the TCK leave unwitnessed",
+]
+version = 1
+type = "workflow"
+
+[[steps]]
+id = "plan"
+title = "Run python3 tck/run.py --tracker <name> --plan (with --jira-fixture for the Jira stub, or --adapter and --prefix for an outside adapter) and read missingOperations and paths: every operation called, and every unaccounted path given a case or an entry in tck/acknowledged.cue that says why it cannot be witnessed"
+
+[[steps]]
+id = "run"
+title = "Run python3 tck/run.py --tracker <name> --jobs 6 --evidence <file> with about 12 GB of memory free, never with --select when certifying, since a subset never certifies"
+needs = ["plan"]
+
+[[steps]]
+id = "failures"
+title = "Read each failing check the run prints, verified.<case>.results.<event>..., against that reply in the evidence file, and decide whether the tracker, the product or the case is wrong; a value missing from a reply fails as present"
+needs = ["run"]
+
+[[steps]]
+id = "paths"
+title = "Read the certificate: passed, certified and the observed path accounting by kind, where certified needs every case passed and no path unaccounted, and paths out of the tracker's profile are counted apart"
+needs = ["run"]
+
+[[steps]]
+id = "recheck"
+title = "Recheck the saved run without the tracker: drop result from the evidence file, add it to the inputs and export the whole package, cue export ./tck <inputs> <report> --with-context -l input: -l 'path.Base(filename)' --list, exporting the whole package or one field and never a list of fields"
+needs = ["run"]
