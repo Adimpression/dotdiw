@@ -2320,7 +2320,7 @@ PROG = "dotdiw"
 # Its own, not the version of the tool it wraps. `--version` used to forward to
 # bd, whose answer then had bd's name rewritten to this one -- so the tool
 # reported another tool's version as its own.
-VERSION = "6.2.1"
+VERSION = "6.2.2"
 
 TOP_N = 3
 
@@ -3235,11 +3235,13 @@ READ_MARKER = "read\nDotdiw messages: "
 
 
 class MessageReadError(ValueError):
+    @journey("journey.run-a-tracker-command")
     def __init__(self, reason: str, summary: str):
         super().__init__(summary)
         self.reason = reason
 
 
+@journey("journey.run-a-tracker-command")
 def message_read_ids(body: str) -> list[str] | None:
     """A native read comment lists the exact messages it acknowledges, latest last."""
     if not body.startswith(READ_MARKER):
@@ -7048,14 +7050,17 @@ def step_told(text: Any) -> dict[str, Any]:
     description fields keeps a step: its id on a Step ID: line, its needs on a
     Needs: line, comma separated, its claim under a Claim: heading -- the
     statement, then a line for each slot, its label and a colon -- up to the
-    next blank line, and the formula it calls on a Formula: line. ValueError
-    when the description is not text."""
+    next blank line, and the formula it calls on a Formula: line. Whatever else
+    it says is the step's own description. ValueError when the description is
+    not text."""
     if text is None:
         return {}
     if not isinstance(text, str):
         raise ValueError("a step's description is not text")
     told: dict[str, Any] = {}
-    lines = [line.strip() for line in text.split("\n")]
+    written = text.split("\n")
+    lines = [line.strip() for line in written]
+    own: list[str] = []
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -7083,6 +7088,10 @@ def step_told(text: Any) -> dict[str, Any]:
                 "statement": " ".join(b for b in block if not slot(b)),
                 "slots": [b[:-1] for b in block if slot(b)],
             }
+        else:
+            own.append(written[i - 1])
+    if "\n".join(own).strip():
+        told["description"] = "\n".join(own).strip()
     return told
 
 
@@ -7159,8 +7168,11 @@ def formula_body(said: Any) -> FormulaBody:
         if any(h["id"] == ident for h in held):
             raise ValueError("it has the step %s twice" % ident)
         step: FormulaStep = {"id": ident, "title": title, "needs": list(needs)}
-        if s.get("description") is not None:
-            step["description"] = s["description"]
+        # A step kept in its description alone is told there: its id, needs,
+        # claim and call are its shape, read above, and the rest is its own.
+        own = s.get("description") if "id" in s else told.get("description")
+        if own is not None:
+            step["description"] = own
         if "whenChoice" in s or "whenChoice" in told:
             step["whenChoice"] = s.get("whenChoice", told.get("whenChoice"))
         claim = s.get("claim", told.get("claim"))
@@ -15881,12 +15893,13 @@ def checked_pr_choice(request: Request) -> Response | None:
             "choice-waiting",
             "Pour the current PR formula. Every PR requires a target release tag.",
         )
-    run = ReadRun(
+    run = invoke(
+        "operation.read-run",
         {
             "root": request.get("root"),
             "tracker": request.get("tracker"),
             "id": shown.get("nativeId") or owner["id"],
-        }
+        },
     )
     if run["status"] != "completed" or not (view := run.get("run")):
         return failed_as(dict, "choice-waiting", run["summary"])

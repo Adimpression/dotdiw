@@ -55,6 +55,8 @@ INTERFACE = {
     "RecordValues": "operation.record-values",
     "RecordChoice": "operation.record-choice",
     "RecordPick": "operation.record-pick",
+    "WriteItemMessage": "operation.write-item-message",
+    "ReadItemMessages": "operation.read-item-messages",
 }
 ADAPTERS = ("beads", "local")
 
@@ -121,6 +123,13 @@ BINDINGS = (
     "RecordClaim",
     "ReadRun",
     "CompareWhatWasRead",
+    "AddMessage",
+    "GetMessage",
+    "ListMessages",
+    "ReadNewMessages",
+    "MarkMessagesRead",
+    "WriteItemMessage",
+    "ReadItemMessages",
 )
 
 

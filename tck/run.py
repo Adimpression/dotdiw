@@ -392,9 +392,7 @@ def main() -> int:
         typed_file = directory / "typed-calls.json"
         for start in range(0, len(calls), TYPED_CHUNK):
             typed_file.write_text(json.dumps({"typedCalls": calls[start : start + TYPED_CHUNK]}))
-            report["typed"].update(
-                cue([*inputs, typed_file], files=TYPED)["typedBreaks"]
-            )
+            report["typed"].update(cue([*inputs, typed_file], files=TYPED)["typedBreaks"])
         report_file.write_text(json.dumps(report))
         # Every check is a CUE constraint, so the run passed exactly when the
         # package exports; a failure names each check that does not hold.
