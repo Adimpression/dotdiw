@@ -1,5 +1,5 @@
 formula = "mol-make-pull-request"
-description = "Create the PR, open a pull request, commit these changes, or get this onto the remote. Every PR requires a verified target release tag. Use its major number to choose validation. Even major releases are unstable and use essential surface tests and high-level Product, Praxis, POA and CESC validation. Odd major releases keep the full promise, tests and mutation checks. Both paths review and commit the scoped change and push only on request to a named destination. Use when committing a change, preparing a version bump, writing a pull request message or opening a pull request."
+description = "Create the PR, open a pull request, commit these changes, or get this onto the remote. Every PR requires a verified target release tag, which it creates on the commit it verifies and pushes with the branch, for the release to ship. Use its major number to choose validation. Even major releases are unstable and use essential surface tests and high-level Product, Praxis, POA and CESC validation. Odd major releases keep the full promise, tests and mutation checks. Both paths review and commit the scoped change and push only on request to a named destination. Use when committing a change, preparing a version bump, writing a pull request message or opening a pull request."
 examples = [
   "Commit what I just changed",
   "Write the commit message for this change",
@@ -17,7 +17,7 @@ examples = [
   "Open a pull request for this change",
 ]
 verify-using = ["require:pr-release-profile {{ version.tag }}"]
-version = 14
+version = 15
 type = "workflow"
 
 [choice]
@@ -55,7 +55,7 @@ id = "version"
 title = "Confirm and record the intended release tag"
 description = """
 Use the requested Git tag, with a `v` prefix when the requester gives a bare version. If the requester specifies a major, minor, or patch bump, fetch the base branch and tags from origin. Use `git tag --merged origin/main --sort=-version:refname` (substitute the requested base branch), and take the highest numeric `vMAJOR.MINOR.PATCH` tag that exists on origin. Restrict to a release line only when the requester specified one. Increment the requested component and reset any lower components to zero. If the requester has given neither an exact tag nor a bump, confirm the target before proceeding.
-Check the candidate using `git ls-remote --exit-code --refs origin "refs/tags/<tag>"`. Exit 2 means the tag is free. An existing tag requires resolving the conflict with the requester. Resolve other lookup failures before testing. Record the available candidate in the claim.
+Check the candidate using `git ls-remote --exit-code --refs origin "refs/tags/<tag>"`. Exit 2 means the tag is free. An existing tag requires resolving the conflict with the requester. Resolve other lookup failures before testing. Record the available candidate in the claim. The pull request creates this tag on its verified commit and pushes it with the branch; the release ships it.
 """
 needs = ["scope"]
 

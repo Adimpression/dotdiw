@@ -11642,7 +11642,7 @@ title = "Follow up"
         )
         observed = TrackerObservations()
         facts = {root: ""}
-        watched = set(graph["tasks"]) - {root}
+        watched = sorted(set(graph["tasks"]) - {root})
 
         def state():
             return {
