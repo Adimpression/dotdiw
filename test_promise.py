@@ -451,6 +451,7 @@ ADAPTERS = {
         "local_ready",
         "local_record_values",
         "local_open_needs",
+        "local_inherited_needs",
         "local_comment",
         "local_write_item_comment",
         "local_read_item_comments",

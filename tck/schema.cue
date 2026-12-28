@@ -27,8 +27,29 @@ import (
 	status: *["completed"] | list.MinItems(1) & [...#Status]
 	reasons: *[] | [...string]
 	assert: *[] | [...#Expectation]
+	// What this event realizes in the paths the IDL declares (paths.cue):
+	// the model steps it takes, the lifecycle transitions it makes, the
+	// event-structure classes the witness log must record for it (exactly),
+	// and the declared violations the door refuses here.
+	// Defaults, not optional fields: a case's tags are read without `!= _|_`
+	// checks, which CUE v0.11 can decide before a comprehension adds the tag.
+	steps: *[] | [...string]
+	transition: *[] | [...string]
+	cesc?: [...string]
+	rejects: *[] | [...string]
 }
-#Case: {events: list.MinItems(1) & [...#Event], facts?: {family: "pick-report", result: string}}
+#Case: {
+	events: list.MinItems(1) & [...#Event]
+	facts?: {family: "pick-report", result: string}
+	// How the event-structure contracts classify this case's witness log,
+	// where the case declares it: valid unless it reproduces a story the
+	// contracts reject.
+	story?: {
+		outcome: *"valid" | #Outcome
+		reproduces: *[] | [...string]
+		rejects: *[] | [...string]
+	}
+}
 #Schedule: {
 	steps: {[string]: _}
 	names: list.UniqueItems & [...string]
@@ -50,26 +71,15 @@ import (
 	nests:       *true | bool
 	messages:    *true | bool
 	nativeNeeds: *true | bool
+	// A scratch target check-tracker may run its scenario against.
+	checks: *true | bool
+	// False where the migration peer says it cannot recover allocations.
+	peerRecovers: *true | bool
 	adversary:   *"peer" | string
 }
 profile: #Profile
-#OperationSignature: {
-	contract: =~"^[a-f0-9]{64}$"
-	route:    "product" | "tracker"
-	request: list.UniqueItems & [...string]
-	requireRequest: list.UniqueItems & [...string]
-	response: list.UniqueItems & [...string]
-	requireResponse: list.UniqueItems & [...string]
-}
-poaSurface?: [string]: #OperationSignature
-surface: [string]:     #OperationSignature
+if _report.profile != _|_ {profile: _report.profile}
 requiredOperations: [for name, _ in surface {name}]
-if poaSurface != _|_ {
-	signatureAgreement: {
-		count: true & (len(surface) == len(poaSurface))
-		for name, contract in surface {"\(name)": contract & poaSurface[name]}
-	}
-}
 
 cases: [string]: #Case
 
@@ -86,8 +96,22 @@ observations: [string]: {
 	requests: [string]: _
 	replies: [string]:  _
 }
-selection: list.MinItems(1) & list.UniqueItems & [...string]
+if _report.observations != _|_ {observations: _report.observations}
+// A report with observations is a run, and a run selects at least one case
+// and says whether it meant to run them all. Without observations the
+// package is a plan: nothing is selected yet, so the whole package exports
+// and every gate is checked before any case runs.
+_ran: _report.observations != _|_
+selection: list.UniqueItems & [...string]
+if _report.selection != _|_ {selection: _report.selection}
+if _ran {selection: list.MinItems(1)}
+if !_ran {selection: []}
 requireFullCoverage: bool
+if _report.requireFullCoverage != _|_ {requireFullCoverage: _report.requireFullCoverage}
+if !_ran {requireFullCoverage: false}
+typedBreaksReported: {[string]: [...string]}
+if _report.typed != _|_ {typedBreaksReported: _report.typed}
+_typedKeys: [for k, _ in typedBreaksReported {k}]
 coverage: {
 	if requireFullCoverage {uncovered: [] & missing}
 	selected: true & (len(selection) == len(observations))
@@ -106,6 +130,17 @@ verified: {
 				pick: #ObservedPick & {
 					result:  plan.facts.result
 					replies: observed.replies
+				}
+			}
+			// Each call's request and reply against the IDL types, as the
+			// typed evaluation (typed.cue) found them.
+			typed: {
+				for event in plan.events {
+					let key = "\(name)/\(event.name)"
+					"\(event.name)": {
+						checked: true & list.Contains(_typedKeys, key)
+						for k, breaks in typedBreaksReported if k == key for b in breaks {"\(b)": true & false}
+					}
 				}
 			}
 			results: {
@@ -148,15 +183,6 @@ verified: {
 	_replies: _
 	let earlier = _replies
 	let current = _reply
-	let signature = surface[_expect.call]
-	callShape: [
-		for field, _ in _request {true & list.Contains(signature.request, field)},
-		for field in signature.requireRequest {true & (_request[field] != _|_)},
-	]
-	wireShape: [
-		for field, _ in current {true & list.Contains(signature.response, field)},
-		for field in signature.requireResponse {true & (current[field] != _|_)},
-	]
 	status: true & list.Contains(_expect.status, _reply.status)
 	if len(_expect.reasons) > 0 {
 		reason: true & list.Contains(_expect.reasons, _reply.reason)
@@ -177,10 +203,18 @@ verified: {
 	if _rule.test == "absent" {holds: true & !found.exists}
 	if _rule.test == "present" {holds: true & found.exists}
 	if _rule.test != "absent" && _rule.test != "present" {
+		// A value that is not there fails as a conflict, so it is listed with
+		// every other failure: CUE reports an incomplete value only when no
+		// conflict stands.
+		present:  true & found.exists
 		observed: found.value
 		wanted:   _
-		if _rule.value != _|_ {wanted: _rule.value}
-		if _rule.from != _|_ {
+		// The rule's own keys say which it gives: `!= _|_` on a field of a
+		// rule built by comprehensions can be decided before the field
+		// arrives (CUE v0.11), and the check would compare against nothing.
+		let given = [for k, _ in _rule {k}]
+		if list.Contains(given, "value") {wanted: _rule.value}
+		if list.Contains(given, "from") {
 			let source = #At & {data: _history, path: _rule.from."$"}
 			wanted: source.value
 		}
@@ -200,7 +234,12 @@ verified: {
 	}
 }
 
+// A run passes when coverage, verified and storiesVerified all evaluate: any
+// check that fails is an error, so the runner exports the three with this and
+// a failed export is a failed run. (Forcing them here with json.Marshal made
+// CUE v0.11 evaluate verified before its references had settled.)
 certification: {
-	passed:    true & (len(json.Marshal(coverage)) > 0) & (len(json.Marshal(verified)) > 0)
-	certified: requireFullCoverage
+	// Certified: every case ran, and every path the IDL and its model declare
+	// is witnessed by this tracker or acknowledged.
+	certified: requireFullCoverage && len(observedPaths.summary.unaccounted) == 0
 }
