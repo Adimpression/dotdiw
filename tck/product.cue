@@ -121,7 +121,10 @@ cases: {
 					{path: ["items", 0, "status"], if closed {value: "closed"}, if !closed {value: "open"}},
 					if closed {{path: ["items", 0, "reason"], value: "Verified"}},
 				]},
+				// A peer that cannot recover allocations refuses to retry a
+				// move that left them, and moves nothing.
 				{name: "retry", call: "migrate-workspace", request: {fromTracker: source, toTracker: destination}
+					if !profile.peerRecovers {status: #Refused, reasons: ["item-refused"]}
 					assert: [{path: ["moved"], value: 0}]},
 				{name: "retained-source", call: "show-item", request: {tracker: source, id: item}
 					assert: [{path: ["item", "id"], from: item}]},

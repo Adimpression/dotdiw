@@ -11765,7 +11765,9 @@ title = "Follow up"
         outside = self.call("create", "External approval", "--json")["id"]
         self.call("dep", "add", self.root, outside)
         basis = self.pick(self.age)["basis"]
-        for remaining in sorted((signoff, outside)):
+        # The sign-off sits under the root, which waits on the outside
+        # approval: the approval closes first, as it would in Jira.
+        for remaining in (outside, signoff):
             refused = self.fail("pick", self.age, "filter-out", "--basis", basis)
             self.assertIn(remaining, refused)
             self.assertEqual(self.pick(self.age)["history"], [])

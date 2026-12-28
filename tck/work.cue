@@ -10,7 +10,9 @@ import (
 	{name: "describe", call: "describe-tracker"
 		assert: [{path: ["info", "name"], test: "present"}]},
 ]
-probe: #Boot
+// The probe also describes the migration peer, whose capabilities decide
+// what the migration cases expect of it.
+probe: list.Concat([#Boot, [{name: "describe-peer", call: "describe-tracker", request: {tracker: profile.adversary}}]])
 
 #Refused: ["blocked", "failed"]
 

@@ -3,7 +3,14 @@ package tck
 import (
 	"encoding/json"
 	"list"
+	"strings"
 )
+
+// A saved tracker history given as input (a document with initial and
+// events) is held to these laws.
+histories: {for name, docs in input if !strings.HasSuffix(name, ".jsonl") if docs[0].initial != _|_ if docs[0].events != _|_ {
+	"\(name)": #TrackerHistory & docs[0]
+}}
 
 // An independently checkable history. Requests, replies and saved snapshots
 // are observations. Each transition uses the preceding saved snapshot as
