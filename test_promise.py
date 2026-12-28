@@ -92,6 +92,7 @@ APPLICATION_ATTACHMENTS = frozenset(
 # an item shown is held to the id it was asked by, one held whole or a word a
 # person gave, which the bodies, the pass-through and an adapter share.
 INFRASTRUCTURE = {
+    "discussion_fields",
     "held_choice",
     "held_choices",
     "choice_told",
@@ -247,6 +248,9 @@ TRACKER = {
     "asked_of_an_extra",
     "invoke_adapter",
     "stamp_etags",
+    "legacy_discussion_adapter",
+    "checked_pr_choice",
+    "pr_release_profile",
 }
 
 # The adapters that ship inside dotdiw: name -> its definitions. The beads
@@ -537,6 +541,7 @@ HELPERS = {
         "CaptureSourceUnavailable",
     },
     "CheckTracker": {"conformance_scenario", "candidate_registered"},
+    "ReadNewMessages": {"message_read_ids", "MessageReadError"},
     "ShowProviderFormula": {"formula_body"},
     "NameTheWork": {"parent_a_guard"},
     "PourProcedure": {
