@@ -3,7 +3,7 @@
 This page lists everything dotdiw does, exactly: every command and option,
 every key of a formula file, and the rules that runs, choices, picks, messages,
 trackers and the gRPC server follow. The [README](README.md) explains what each
-feature is for and walks through using it. This page describes dotdiw 6.2.4.
+feature is for and walks through using it. This page describes dotdiw 6.2.5.
 
 - [Commands](#commands)
 - [Formula files](#formula-files)
@@ -153,8 +153,10 @@ dotdiw formula provider remove <name>
 | `provider` | See [Formula providers](#formula-providers). |
 
 A formula is named by its ID first, then by a path exactly as given, then by a
-file's name. If two formulas match at the same stage, the command is refused
-and names both.
+file's name up to its first dot, and last by the final part of a path, up to
+its first dot, as an ID or a file's name. An ID that carries a provider's
+suffix names that provider's formula or nothing. If two formulas match at the
+same stage, the command is refused and names both.
 
 ### `dotdiw check`
 
@@ -303,11 +305,18 @@ commands it refuses.
 
 ## Formula files
 
+This section is the whole formula language: every key dotdiw reads, what each
+may hold, what it is checked against, and what happens to anything else.
+
 ### Names and places
 
 - A formula is a file named `<name>.formula.toml` or `<name>.formula.json`. A
   formula with picks is named `<name>.formula-picks.toml` or
   `<name>.formula-picks.json`, which older runners skip.
+- TOML and JSON hold the same keys, with the same meaning. A JSON formula is
+  one object; see [The same formula in JSON](#the-same-formula-in-json).
+- A file that does not parse is left out: nothing can find, show or pour it,
+  and `dotdiw check` names it.
 - dotdiw finds formulas anywhere in the checkout. It skips directories whose
   names start with a dot and does not follow symbolic links. Nothing is
   registered or copied.
@@ -316,31 +325,137 @@ commands it refuses.
 - Formulas kept outside the checkout come through a
   [provider](#formula-providers).
 
+### A whole formula
+
+```toml
+formula = "mol-cut-release"
+description = "Cut a release of the billing service: tag the commit the tests passed on, publish the build from that tag, and record what shipped."
+examples = [
+  "Cut the billing release",
+  "Release billing to production",
+  "Ship a new version of billing",
+]
+verify-using = [
+  "run:make smoke-test",
+  "https://status.example.invalid/billing/{{ tag.name }}",
+]
+
+[[steps]]
+id = "tests"
+title = "Run the full test suite on the release commit"
+
+[[steps]]
+id = "tag"
+title = "Tag the release commit"
+needs = ["tests"]
+
+[steps.claim]
+statement = "Tagged {{ name }} at commit {{ commit }}."
+"name:" = {}
+"commit:" = {}
+
+[[steps]]
+id = "publish"
+title = "Publish the build"
+description = "From the tag, never from a branch."
+needs = ["tag"]
+```
+
+Poured, this is a run of three items under a root titled `mol-cut-release`.
+`publish` is ready once `tag` closes. Once
+`dotdiw claim <tag item> 'name: v2.4.0' 'commit: 9f3c2ab'` records the tag, the
+second `verify-using` value reads
+`https://status.example.invalid/billing/v2.4.0`.
+
 ### Top-level keys
 
-| Key | Type | Meaning |
+| Key | Holds | Meaning |
 |---|---|---|
-| `formula` | string | The formula's ID. The default is the file name up to its first dot. |
-| `description` | string | What the procedure is, and when to use it. Matched against titles. `check` wants at least 12 words. |
-| `examples` | list of strings | Titles people actually type. Matched against titles. `check` wants at least 3, each retrieving its own formula. One string counts as a list of one, and `keywords` is read when `examples` is absent. |
-| `verify-using` | string or list of strings | The means to prove that a run did what the formula claims. See [`verify-using`](#verify-using). |
-| `[choice]` | table | One decision within the run. See [Choice declaration](#choice-declaration). |
-| `[[steps]]` | array of tables | The steps, in order. |
+| `formula` | text | The formula's ID, and the title of a run's root. Without it, the ID is the file name up to its first dot. |
+| `description` | text | What the procedure is, and when to use it. Matched against titles, and given to a run's root. `check` wants at least 12 words. |
+| `examples` | list of text | Titles people actually type. Matched against titles. `check` wants at least 3, each retrieving its own formula. A single string counts as a list of one. |
+| `keywords` | list of text | Read as `examples` when `examples` is absent or empty. |
+| `verify-using` | text, or list of text | The means to prove that a run did what the formula claims. See [`verify-using`](#verify-using). |
+| `choice` | table | One decision within the run. See [Choice declaration](#choice-declaration). |
+| `steps` | list of tables | The steps. See [Step keys](#step-keys). |
 
-dotdiw reads no other key. Keys such as `version` and `type` are ignored.
+- dotdiw requires none of these keys; `check` wants the description and the
+  examples. A formula with no steps can be found and shown, but not poured.
+- dotdiw reads no other key, and ignores the rest. `formula new` writes
+  `version = 1` and `type = "workflow"`, which dotdiw ignores, and an ID of the
+  form `mol-<slug>`.
+- A description or an example that is not text is read as its text.
+- An ID that ends in a hyphen and the name of a registered or removed
+  [provider](#formula-providers) is that provider's: the local formula is
+  reached only by its path, and `check` says to rename it.
+- `check` names a file that still holds the text `TODO` anywhere. `formula new`
+  leaves it in the description and the placeholder steps.
 
 ### Step keys
 
-| Key | Type | Meaning |
+Each entry of `steps` is one of three kinds:
+
+| Entry | Written with | In a run |
 |---|---|---|
-| `id` | string | Required, and unique within the formula. A step with no `id` that is not a pick is ignored. |
-| `title` | string | The item's title. The default is the ID. |
-| `description` | string | The item's description. |
-| `needs` | list of step IDs | The steps that must close before this one is ready. |
-| `formula` | string | Calls another formula instead of listing its steps. See [Calls](#calls). |
-| `[steps.claim]` | table | What whoever does the step can assert once it is done. See [Claim declarations](#claim-declarations). |
-| `when-choice` | string | Enables the step only for this outcome of the choice. Its `needs` still apply. |
-| `pick` | string | Makes the entry a pick. See [Pick entries](#pick-entries). |
+| A step | `id` | One item. |
+| A calling step | `id` and `formula` | One item, with the called formula's steps poured within it. See [Calls](#calls). |
+| A pick | `pick` alone | A condition checked during the run. See [Pick entries](#pick-entries). |
+
+An entry that is not a table, or that has no `id` and is not a pick, is
+ignored.
+
+| Key | Holds | Meaning |
+|---|---|---|
+| `id` | text | Required, and unique within the formula. A number is read as its text. |
+| `title` | text | The item's title. The default is the ID. |
+| `description` | text | The item's description. A value that is not text is ignored. |
+| `needs` | list of step IDs | The steps of this formula that must close before this one is ready. |
+| `formula` | text | The formula to call, named as `formula pour` names one. See [Calls](#calls). |
+| `claim` | table | What whoever does the step can assert once it is done. See [Claim declarations](#claim-declarations). |
+| `when-choice` | text | Enables the step only for this outcome of the choice. Its `needs` still apply. See [Choice declaration](#choice-declaration). |
+| `pick` | text | Makes the entry a pick. See [Pick entries](#pick-entries). |
+
+- A step reads no other key: `priority`, `assignee`, `type` and the like are
+  ignored.
+- The order steps are written in is not an order of work. Only `needs` and
+  [picks](#picks) make one step wait for another. A pour makes each step after
+  what it needs, and otherwise in the order written.
+- `needs` names steps of the same formula. A step that needs a calling step
+  waits on everything its call pours.
+- Under beads, every title is at most 500 bytes, or the pour is refused.
+
+### What a pour refuses
+
+`check` does not test steps against each other. `formula pour` does, and writes
+nothing when one fails:
+
+| The formula | The pour says |
+|---|---|
+| has no steps | `No steps to pour.` |
+| has two steps with one ID | `Two steps of <formula> share the id <id>, so nothing was poured.` |
+| has a step that needs an ID no step has | `<step> needs <id>, which is not a step.` |
+| has steps that wait on each other | `A cycle among the steps: <ids>.` |
+| has a pick or a choice it cannot read | the file, and what is wrong with it |
+| calls a formula that cannot be poured, or calls that go round | the calling step, and what is wrong (see [Calls](#calls)) |
+
+A tracker that cannot pour a call, a pick or a choice refuses a formula that
+has one, before writing anything.
+
+### Placeholders
+
+`{{ … }}`, with or without spaces inside the braces, is read in two places and
+nowhere else. A title or a description shows it as written.
+
+- In a claim's `statement`, `{{ <slot> }}` names one of the step's own slots,
+  and shows the value claimed for it.
+- In a `verify-using` value, `{{ <step>.<slot> }}` names a slot of a claimed
+  step: the text before the last dot is the step's ID, and the text after it
+  is the slot. It is filled once the run records the value; see
+  [Claims](#claims).
+
+A placeholder that names no declared slot is a `check` problem. In a statement
+it makes the claim unreadable. In `verify-using` it stays as written, and the
+value is named open.
 
 ### `verify-using`
 
@@ -353,11 +468,19 @@ One means to a line, in one of these forms:
 | A link | `https://status.example.invalid/billing` | A page to open. |
 | `require:pr-release-profile <tag>` | `require:pr-release-profile {{ version.tag }}` | dotdiw's own check of a pull request's release tag and version files, used by this project's pull request formula. |
 
+- `run:` is followed by a command, `require:pr-release-profile` by a tag, and
+  `git+https://` or `git+ssh://` by `#` and a file's path. Anything else that
+  begins with a scheme and `://` is a link.
+- A value that is not text, spans lines, or is in none of the forms is
+  dropped: it is neither shown nor kept, and `check` names it.
+- A `git+` value naming a file of this checkout's own repository must name one
+  git tracks, unless a placeholder is in its path; `check` names one that does
+  not.
+
 dotdiw runs none of these; the one it checks is `require:pr-release-profile`,
 before it accepts a choice. It shows them when the formula is poured, and the
 tracker keeps them on the run's root. Before the root closes, whoever ran the
-formula proves the run with them. `{{ step.slot }}` placeholders are filled from
-claimed values (see [Claims](#claims)). A value that spans lines is refused.
+formula proves the run with them.
 
 ### Claim declarations
 
@@ -368,12 +491,16 @@ statement = "Tagged {{ name }} at commit {{ commit }}."
 "commit:" = {}
 ```
 
-- `statement` is required and is not blank.
-- Every other key is a slot: a label in lowercase kebab-case followed by a
-  colon, holding an empty table.
+- `statement` is required, and is text that is not blank.
+- Every other key is a slot: a label in lowercase kebab-case
+  (`[a-z0-9]+(-[a-z0-9]+)*`) followed by a colon, holding an empty table.
 - Every `{{ placeholder }}` in the statement names one of the step's slots.
-- A step that calls a formula declares no claim. A step after it claims what
-  the call found.
+- In JSON the same claim is
+  `"claim": {"statement": "Tagged {{ name }} at commit {{ commit }}.", "name:": {}, "commit:": {}}`.
+- A claim that cannot be read is dropped, and `check` names it: the step is
+  poured without one.
+- A step that calls a formula declares no claim, and a pour refuses one that
+  does, read or not. A step after it claims what the call found.
 
 ### Pick entries
 
@@ -386,8 +513,17 @@ id = "prepare-reply"
 title = "Prepare the renewal reply"
 ```
 
-`pick` is the entry's only key, and its text is not blank. The rules of a pick
-in a run are under [Picks](#picks).
+- `pick` is the entry's only key, and its text is not blank.
+- In a run, a pick is an item titled with its text. Its ID within the formula
+  is `@pick:<n>`, where `n` is its place among the entries of `steps`, counting
+  from 1; colons are added while a step already has that ID.
+- A formula with a pick is named `*.formula-picks.toml` or
+  `*.formula-picks.json`, so older runners skip it. `check` names one that is
+  not.
+- Where a pick stands matters: it waits for the steps before it, back to the
+  previous pick, and the steps after it wait for it. See [Picks](#picks).
+- A malformed pick makes the whole formula unreadable: `formula show` and
+  `formula pour` refuse it and name the file, and `check` names it.
 
 ### Choice declaration
 
@@ -406,8 +542,8 @@ when-choice = "send"
 
 | Key | Rule |
 |---|---|
-| `options` | A non-empty list of distinct outcome names. |
-| `needs` | The preparation steps, each listed once. None of them, nor anything they need, may have `when-choice`. |
+| `options` | A non-empty list of distinct outcome names, each text that is not blank and has no space at either end. |
+| `needs` | The preparation steps: IDs of steps of this formula, each listed once. None of them, nor anything they need, may have `when-choice`. |
 | `chooser` | `human`, `ai` or `map`: who supplies the outcome. |
 
 - The table holds exactly these three keys.
@@ -418,6 +554,49 @@ when-choice = "send"
 - A `verify-using` placeholder reads no step that depends on the outcome.
   Otherwise closing that step would withdraw the choice it rests on, and the
   run could not finish.
+- A choice that cannot be read makes the whole formula unreadable:
+  `formula show` and `formula pour` refuse it and name the file, and `check`
+  names it.
+- How a choice is made and recorded is under [Choices](#choices).
+
+### The same formula in JSON
+
+```json
+{
+  "formula": "mol-cut-release",
+  "description": "Cut a release of the billing service: tag the commit the tests passed on, publish the build from that tag, and record what shipped.",
+  "examples": [
+    "Cut the billing release",
+    "Release billing to production",
+    "Ship a new version of billing"
+  ],
+  "verify-using": [
+    "run:make smoke-test",
+    "https://status.example.invalid/billing/{{ tag.name }}"
+  ],
+  "steps": [
+    {"id": "tests", "title": "Run the full test suite on the release commit"},
+    {
+      "id": "tag",
+      "title": "Tag the release commit",
+      "needs": ["tests"],
+      "claim": {
+        "statement": "Tagged {{ name }} at commit {{ commit }}.",
+        "name:": {},
+        "commit:": {}
+      }
+    },
+    {
+      "id": "publish",
+      "title": "Publish the build",
+      "description": "From the tag, never from a branch.",
+      "needs": ["tag"]
+    }
+  ]
+}
+```
+
+`formula show` prints a provider's formula in this form.
 
 ## Discovery
 
