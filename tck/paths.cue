@@ -433,7 +433,7 @@ observedPaths: {
 // Paths a tracker cannot reach because it declares it lacks what they need.
 // They are certified as out of its profile, not as witnessed.
 _needs: {
-	messages: ["step.add-message", "step.get-message", "step.list-messages", "step.write-item-message", "step.read-item-messages", "step.read-new-messages", "step.mark-messages-read"]
+	messages: ["step.add-message", "step.get-message", "step.list-messages", "step.write-item-message", "step.read-item-messages", "step.read-new-messages", "step.mark-messages-read", "step.expunge-message", "step.expunge-item-message"]
 	choices: ["step.record-choice"]
 	picks: ["step.record-pick"]
 	checks: ["step.check-tracker"]

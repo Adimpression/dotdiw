@@ -188,10 +188,13 @@ realWorldModel:
         - duty.surface-procedures-when-work-starts
     - objectId: object.task-message
       name: Task Message
-      definition: A discussion entry attached to one tracker allocation, with a persistent identity, original author and
-        creation time.
+      definition: A discussion entry attached to one tracker allocation, with a persistent identity, original author,
+        creation time and the submission it was posted under, and a prefix where its writer gave one as a field of its
+        own. A prefixed message is announced to nobody and is read by asking for its prefix. An expunged message keeps
+        only its mark, which holds nothing of its text.
       lifecycleStates:
       - posted
+      - expunged
       ownedByDutyIds:
       - duty.put-all-four-under-one-name
 
@@ -215,7 +218,8 @@ realWorldModel:
         - duty.keep-procedures-findable
     - objectId: object.molecule
       name: Molecule
-      definition: A poured formula, tracked as ordered steps.
+      definition: A poured formula, tracked as ordered steps; where its pour was given a name, the one run the
+        tracker keeps under that name.
       lifecycleStates:
         - poured
         - complete
@@ -726,6 +730,36 @@ realWorldModel:
         - interaction.ship-tracker
       enforcedByStepIds: []
       guardedByAntiTraceIds: []
+    - invariantId: invariant.nothing-taken-in-silence
+      name: Nothing taken in silence
+      statement: >
+        A submission names one message and a name names one run, for every
+        worker on every machine that reaches the tracker. The same submission
+        with another text or another prefix, any post under the submission of
+        an expunged message, and the same name with another formula or other
+        values are each refused with an error, also when two workers on two
+        machines ask at the same moment. A text the tracker cannot take whole
+        is refused, never shortened.
+      rationale: >
+        A retry is safe only when what it repeats is what was first asked. An
+        answer of success to anything else hides a loss from the one who asked.
+      severity: high
+      objectIds:
+        - object.task-message
+        - object.molecule
+      interactionIds:
+        - interaction.answer-through-adapter
+      enforcedByStepIds:
+        - step.add-message
+        - step.write-item-message
+        - step.expunge-message
+        - step.expunge-item-message
+        - step.pour-procedure
+        - step.pour-steps
+      guardedByAntiTraceIds:
+        - antitrace.message-taken-in-silence
+        - antitrace.expunged-submission-taken-again
+        - antitrace.named-pour-taken-in-silence
     - invariantId: invariant.the-prover-uses-the-means
       name: The prover uses the means
       statement: >
@@ -1114,6 +1148,61 @@ realWorldModel:
           allowedStatuses:
             - valid
             - caveated
+      status: draft
+    - lifecycleContractId: lifecycle.task-message
+      title: A task message
+      objectId: object.task-message
+      objectName: Task Message
+      purpose: Govern how a message comes to stand on a task under its submission, and how its text is expunged for good
+        while its mark and its submission stay.
+      praxisDutyRefs:
+        - duty.put-all-four-under-one-name
+      states:
+        - stateId: posted
+          meaning: The message stands on its task under its submission, its text exactly as written, with its prefix
+            where it has one.
+        - stateId: expunged
+          meaning: The text is gone from every look-up and every history the tracker keeps. The mark holds the prefix,
+            the submission, the time of the message, the time of the expunging and who expunged it.
+      transitions:
+        - transitionId: transition.task-message-none-to-posted
+          fromState: none
+          toState: posted
+          lawfulWhen: A whole text is posted under a submission that no other text, prefix or expunged message holds.
+          authorizedBy:
+            - duty.put-all-four-under-one-name
+          requiredProof:
+            - The message read back has the text and the prefix it was posted with, and its submission.
+          betrayalRisk: A second post under the submission with another text or prefix is taken in silence, or a long
+            text is cut short.
+        - transitionId: transition.task-message-posted-to-expunged
+          fromState: posted
+          toState: expunged
+          lawfulWhen: The message is expunged by its id.
+          authorizedBy:
+            - duty.put-all-four-under-one-name
+          requiredProof:
+            - A look-up of the message returns its mark and nothing of its text, and a new post under its submission
+              is refused.
+          betrayalRisk: The text stays readable in a history the tracker keeps, or the submission is freed for another
+            text.
+      forbiddenTransitions:
+        - fromState: expunged
+          toState: posted
+          reason: A new post under the submission of an expunged message. The submission stays taken.
+      poaBindings:
+        - operationId: operation.add-message
+          transitionIds:
+            - transition.task-message-none-to-posted
+        - operationId: operation.write-item-message
+          transitionIds:
+            - transition.task-message-none-to-posted
+        - operationId: operation.expunge-message
+          transitionIds:
+            - transition.task-message-posted-to-expunged
+        - operationId: operation.expunge-item-message
+          transitionIds:
+            - transition.task-message-posted-to-expunged
       status: draft
     - lifecycleContractId: lifecycle.repository
       title: A repository
@@ -1562,6 +1651,7 @@ journeys:
       - antitrace.poured-what-never-surfaced
       - antitrace.coincidence-surfaces
       - antitrace.create-both-surfaced-and-silent
+      - antitrace.named-pour-taken-in-silence
     timing:
       realWorldLatencyClass: mixed
       syncExpectation: mixed
@@ -1763,12 +1853,15 @@ journeys:
       - step.list-messages
       - step.read-new-messages
       - step.mark-messages-read
+      - step.expunge-message
     sliIds: []
     sloIds: []
     goldenTraceIds:
       - trace.doctor-carried-the-check
     antiGoldenTraceIds:
       - antitrace.tracker-named-itself
+      - antitrace.message-taken-in-silence
+      - antitrace.expunged-submission-taken-again
     timing:
       realWorldLatencyClass: mixed
       syncExpectation: mixed
@@ -1933,6 +2026,7 @@ journeys:
       - step.record-pick
       - step.write-item-message
       - step.read-item-messages
+      - step.expunge-item-message
     sliIds: []
     sloIds: []
     goldenTraceIds: []
@@ -2366,6 +2460,8 @@ steps:
       - "Where the tracker fails part of the way, the pour fails naming the failure and what it made. A tracker that cannot write a pour at once holds the root and every calling step it made on a guard, closed once every item and need is made and the root marked whole, so that none of them completes before; the failed pour names the guard and the way out: where the root reads whole, the guard's close through dotdiw finishes the pour; where no root was made, the guard holds nothing and is left open; otherwise, remove its root, its steps and the guard, which stands under no parent."
       - "A formula with no step that calls one pours as it did, and the witness records the pour of the formula asked for, with the steps of its top level."
       - "With --json the calls are listed as calls, each with its step, the calling step's item, the item it stands within, the formula, the items poured within it, and its means to prove."
+      - "Whoever pours may give the pour a name, of letters, digits, '.', '_', '~' and '-', at most 128 of them. The tracker makes one run under that name. Asked again with the same formula, read to the same title, description, means to prove, steps and choice, it answers with that run, pours nothing and logs no pour. The same name with a different formula or different values is refused as a name conflict and nothing is poured, also when two workers on two machines pour under one name at the same moment."
+      - "A tracker that cannot keep a pour's name refuses a named pour as name-unsupported before anything is poured."
     relatedObjectIds:
       - object.work
       - object.formula
@@ -3086,6 +3182,9 @@ steps:
         Unselected branches remain uncompleted and are excluded from aggregate root/call completion; ordinary
         authored needs still require their referenced steps to finish. An unresolved, stale, pending or
         conflicting choice enables no conditional branch and holds its owner open.
+      - A named pour is made under its name in one step with the run, for every worker on every machine that reaches
+        the tracker. The same name with the same formula and values answers with the run made under it and allocates
+        nothing; a different formula or values is refused as a name conflict before anything is allocated.
     relatedObjectIds:
       - object.tracker
       - object.molecule
@@ -4121,6 +4220,19 @@ steps:
     - Only a confirmed post returns completion. An uncertain outcome returns the submission ID for recovery.
       - Discussion does not change task status, claims, picks, choices or closure reasons.
       - Jira may advance its activity timestamp when a message is added. Preserve the work revision only while the message receipt and current native work history agree.
+    - >-
+      A message may have no prefix. A prefix, where the writer gives one, is a field of its own; dotdiw never reads
+      one from the text. A prefix is a word of letters, digits, '.', '_', '~' or '-' and a colon, as "diary:" or
+      "log:", at most 64 characters in all; any other is refused as an invalid message. A prefix is kept and given
+      back exactly as it was written, its case included, so "Diary:" is not "diary:". The text under a prefix is a nonempty YAML document, taken as
+      given: dotdiw neither parses nor reformats it, and returns it exactly as written. A prefixed message is
+      announced to nobody. It is not among the unread messages, it sends no notice, and no list shows it,
+      the history of its task included, unless that prefix is asked for.
+    - The same submission with a different text or a different prefix is refused as a submission conflict, and so is
+      any post under the submission of an expunged message. Nothing is accepted in silence, also when two workers on
+      two machines post under one submission at the same moment.
+    - A text the tracker cannot take whole is refused as an invalid message, never shortened.
+    - Posting a prefixed message changes nothing on its task.
     relatedObjectIds:
     - object.work
     - object.task-message
@@ -4131,6 +4243,10 @@ steps:
     - invariant.one-tracker-door
     expectedUserVisibleOutcome: Post a message on the addressed task.
     status: active
+    stateTransitions:
+      - objectId: object.task-message
+        fromState: none
+        toState: posted
     networkBoundaryIds:
     - boundary.dotdiw-to-tracker
   - stepId: step.get-message
@@ -4144,6 +4260,8 @@ steps:
     - The ID refers to the same message across reads and task renames. A different allocation at the former task key cannot
       expose the original discussion.
     - Return only messages visible to this reader under the native tracker permissions.
+    - A message is found by its id whatever its prefix, and comes back with it. An expunged message comes back as its
+      mark, with nothing of its text. Looking up a prefixed message changes nothing on its task.
     relatedObjectIds:
     - object.work
     - object.task-message
@@ -4167,6 +4285,9 @@ steps:
     - Return visible messages ordered by creation time, then by opaque message ID. The cursor is bound to the addressed
       task.
     - An unavailable or incomplete native read cannot be reported as an empty successful thread.
+    - Without a prefix, only messages that have none come back. Asked for by task and prefix, every message with that
+      prefix comes back, in the order in which the tracker recorded them, each exactly as it was written; an expunged
+      one as its mark, in its place.
     relatedObjectIds:
     - object.work
     - object.task-message
@@ -4196,6 +4317,7 @@ steps:
     - A new message is a visible discussion entry absent from the current reader's read markers
       in that task's discussion. Read markers themselves are excluded from the unread view.
     - A missing or failed required discussion read returns a failure. Peeking does not mark messages read.
+    - A prefixed message is never among the unread messages, and an expunged one is no longer among them.
     relatedObjectIds:
     - object.work
     - object.task-message
@@ -4238,6 +4360,38 @@ steps:
     status: active
     networkBoundaryIds:
     - boundary.dotdiw-to-tracker
+  - stepId: step.expunge-message
+    journeyId: journey.run-a-tracker-command
+    sequence: 8
+    title: Expunge a message by its id
+    given: A message on the addressed task.
+    when: The worker expunges the message by its id.
+    then: The text is gone for good, and the message's mark stays in its place.
+    thenAssertions:
+    - The text is gone from every look-up and from every history the tracker keeps.
+    - The mark holds the prefix exactly as it was written, or none where the message had none, the submission ID, the
+      time of the message, the time of the expunging and who expunged it, and nothing of the text. A look-up shows the
+      mark, in the message's place.
+    - The submission ID stays taken. A new post under it is refused as a submission conflict.
+    - Expunging a message expunged already returns its mark unchanged.
+    - Expunging a prefixed message changes nothing on its task.
+    relatedObjectIds:
+    - object.work
+    - object.task-message
+    relatedInteractionIds:
+    - interaction.answer-through-adapter
+    relatedInvariantIds:
+    - invariant.one-door
+    - invariant.one-tracker-door
+    - invariant.nothing-taken-in-silence
+    expectedUserVisibleOutcome: The message's text is gone, and its mark stands in its place.
+    status: active
+    stateTransitions:
+      - objectId: object.task-message
+        fromState: posted
+        toState: expunged
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
   - stepId: step.write-item-message
     journeyId: journey.answer-through-the-tracker
     sequence: 14
@@ -4251,8 +4405,13 @@ steps:
     - The same submission and body return the same message; a changed body for the same submission is refused.
     - If native acknowledgement is uncertain, reconcile using an exact submission receipt. A missing read-back cannot justify
       dispatching the same submission again.
-    - Jira serializes attempts from one Dotdiw workspace and marks the native message with the submission. Jira provides
-      no atomic duplicate check for independent first submissions from different write journals.
+    - A submission is held for every worker on every machine that reaches the tracker. The same submission with the
+      same text and prefix returns the one message. A different text or prefix, or a post under the submission of an
+      expunged message, is refused as a submission conflict, also when two workers on two machines post at the same
+      moment.
+    - The adapter keeps a prefixed message out of the task's discussion, its unread messages and its notices, and
+      changes nothing on the task for it. It refuses, never shortens, a text it cannot take whole, and says in
+      describe-tracker how many UTF-8 bytes it takes whole.
     relatedObjectIds:
     - object.work
     - object.task-message
@@ -4263,6 +4422,10 @@ steps:
     - invariant.one-tracker-door
     expectedUserVisibleOutcome: Write or reconcile a message against the exact task allocation.
     status: active
+    stateTransitions:
+      - objectId: object.task-message
+        fromState: none
+        toState: posted
     networkBoundaryIds:
     - boundary.dotdiw-to-tracker
   - stepId: step.read-item-messages
@@ -4276,6 +4439,9 @@ steps:
     - Read native discussion by the exact task allocation. Include native author and stable message ID.
     - 'Keep Jira lifecycle entries distinct from messages. A discussion body beginning with closed: cannot supply the
       task''s close reason.'
+    - Without a prefix, return only messages that have none; with one, only messages with that prefix, in the order
+      recorded. With a message ID, return that message whatever its prefix. An expunged message comes back as its
+      mark.
     relatedObjectIds:
     - object.work
     - object.task-message
@@ -4286,6 +4452,36 @@ steps:
     - invariant.one-tracker-door
     expectedUserVisibleOutcome: Read the visible discussion from the exact task allocation.
     status: active
+    networkBoundaryIds:
+    - boundary.dotdiw-to-tracker
+  - stepId: step.expunge-item-message
+    journeyId: journey.answer-through-the-tracker
+    sequence: 15
+    title: Expunge a message from the exact task allocation
+    given: A message on the addressed task.
+    when: The configured adapter receives the typed request.
+    then: The adapter removes the text from the task and from every history it keeps, and keeps the message's mark.
+    thenAssertions:
+    - The adapter addresses the verified allocation and the exact message. The expunger comes from the native account or
+      configured tracker actor, never from the request.
+    - Every copy of the text the tracker keeps is removed, its histories included. The mark and the submission stay, so a
+      later post under the submission is refused.
+    - Expunging a prefixed message changes nothing on its task.
+    relatedObjectIds:
+    - object.work
+    - object.task-message
+    relatedInteractionIds:
+    - interaction.answer-through-adapter
+    relatedInvariantIds:
+    - invariant.one-door
+    - invariant.one-tracker-door
+    - invariant.nothing-taken-in-silence
+    expectedUserVisibleOutcome: The message's text is gone from the tracker, and its mark stays.
+    status: active
+    stateTransitions:
+      - objectId: object.task-message
+        fromState: posted
+        toState: expunged
     networkBoundaryIds:
     - boundary.dotdiw-to-tracker
 
@@ -5020,6 +5216,93 @@ traces:
       violatesInvariantIds:
         - invariant.only-committed-formulas-are-held
       classificationReason: A proof that points at something gone counterfeits a proved run.
+      status: active
+    - traceId: antitrace.message-taken-in-silence
+      traceType: anti-golden
+      title: A message taken in silence
+      description: >
+        A second post under a submission, with another text or another prefix, is answered as posted while the first stands.
+      dutyId: duty.put-all-four-under-one-name
+      journeyId: journey.run-a-tracker-command
+      scenario: An agent retries a post with its prefix left off.
+      trigger: dotdiw message under a submission already used.
+      events:
+        - sequence: 1
+          title: Posted
+          event: A message is posted under a submission with a prefix.
+          observedOutcome: The message stands, announced to nobody.
+          relatedStepIds:
+            - step.add-message
+        - sequence: 2
+          title: Taken again
+          event: The same submission is posted with another prefix and answered as posted.
+          observedOutcome: The poster believes the text went where it did not.
+          relatedStepIds:
+            - step.add-message
+      finalState: Two posters hold one submission for two messages.
+      violatesStepIds:
+        - step.add-message
+      violatesInvariantIds:
+        - invariant.nothing-taken-in-silence
+      classificationReason: Success answered for what was not done hides a loss.
+      status: active
+    - traceId: antitrace.expunged-submission-taken-again
+      traceType: anti-golden
+      title: An expunged submission taken again
+      description: >
+        A post under the submission of an expunged message is answered as posted, so the submission names another text.
+      dutyId: duty.put-all-four-under-one-name
+      journeyId: journey.run-a-tracker-command
+      scenario: A message is expunged, and a retry of its post runs later.
+      trigger: dotdiw message under the submission of an expunged message.
+      events:
+        - sequence: 1
+          title: Expunged
+          event: A message is expunged; its mark stands.
+          observedOutcome: Its text is gone for good.
+          relatedStepIds:
+            - step.add-message
+        - sequence: 2
+          title: Posted again
+          event: A post under its submission is answered as posted.
+          observedOutcome: The expunged text is back, or another stands in its place.
+          relatedStepIds:
+            - step.add-message
+      finalState: The expunging is undone by a retry.
+      violatesStepIds:
+        - step.add-message
+      violatesInvariantIds:
+        - invariant.nothing-taken-in-silence
+      classificationReason: An expunging a retry can undo is not one.
+      status: active
+    - traceId: antitrace.named-pour-taken-in-silence
+      traceType: anti-golden
+      title: A named pour taken in silence
+      description: >
+        A pour under a name already holding a run of another formula, or of other values, is answered as poured.
+      dutyId: duty.put-all-four-under-one-name
+      journeyId: journey.start-named-work
+      scenario: Two workers pour different formulas under one name.
+      trigger: dotdiw formula pour with a name already taken.
+      events:
+        - sequence: 1
+          title: Poured under a name
+          event: A formula is poured under a name.
+          observedOutcome: One run stands under the name.
+          relatedStepIds:
+            - step.pour-procedure
+        - sequence: 2
+          title: Taken again
+          event: Another formula is poured under the same name and answered as poured.
+          observedOutcome: The name names two runs, or the wrong one.
+          relatedStepIds:
+            - step.pour-procedure
+      finalState: A retry cannot tell which run it made.
+      violatesStepIds:
+        - step.pour-procedure
+      violatesInvariantIds:
+        - invariant.nothing-taken-in-silence
+      classificationReason: One name for one run is what makes a pour safe to ask again.
       status: active
 
 operationContracts:
@@ -6223,6 +6506,10 @@ operationContracts:
         callPurpose: Read the verified discussion thread.
         required: true
         failurePropagation: propagate
+      - operationId: operation.expunge-item-message
+        callPurpose: Expunge a message and keep its mark.
+        required: true
+        failurePropagation: propagate
 
   - operationId: operation.choose-a-tracker
     visibility: external-facing
@@ -7048,6 +7335,15 @@ operationContracts:
         summary: >-
           Print the root and the step ids as JSON, a pour cut short after
           its root was made included, and nothing else; from --json.
+      - name: name
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+        summary: >-
+          The name the tracker keeps one run under: the same name with the
+          same formula and values answers with that run, and with another
+          formula or other values is refused as a name conflict.
     responseFields:
       - name: moleculeRef
         valueType:
@@ -7114,6 +7410,9 @@ operationContracts:
             - bad-pick
             - choice-unsupported
             - pick-unsupported
+            - invalid-name
+            - name-conflict
+            - name-unsupported
         required: false
         summary: "Why the pour failed, when the adapter said, or why a call was refused."
       - name: tracker
@@ -7185,6 +7484,14 @@ operationContracts:
           typeId: type.pour-allocation-refs
         required: false
         summary: Historical allocation addresses whose current identity could not be confirmed.
+      - name: reused
+        valueType:
+          kind: scalar
+          scalar: boolean
+        required: false
+        summary: >-
+          True when the pour's name already held this run: the run made
+          under it comes back, and nothing was poured.
     kind: command
     visibility: supporting
     idempotency:
@@ -9480,6 +9787,16 @@ operationContracts:
           kind: type-ref
           typeId: type.formula-choice
         required: false
+      - name: name
+        valueType:
+          kind: scalar
+          scalar: string
+        required: false
+        summary: >-
+          The name to keep the run under. The same name with the same
+          formulaRef, title, description, verifyUsing, steps and choice
+          answers with the run made under it; anything else is refused as
+          a name conflict before anything is allocated.
     responseFields:
       - name: rootId
         valueType:
@@ -9496,6 +9813,12 @@ operationContracts:
         required: false
         summary: "One id per step, in the order the steps were given."
         cardinality: many
+      - name: reused
+        valueType:
+          kind: scalar
+          scalar: boolean
+        required: false
+        summary: "True when the name already held this run, so nothing was allocated."
       - name: reason
         valueType:
           kind: enum-inline
@@ -9512,6 +9835,9 @@ operationContracts:
             - choice-unsupported
             - pick-unsupported
             - bad-pick
+            - invalid-name
+            - name-conflict
+            - name-unsupported
         required: false
         summary: "Why the operation failed, when it did."
       - name: exitCode
@@ -10794,6 +11120,10 @@ operationContracts:
         callPurpose: Read the verified discussion thread.
         required: true
         failurePropagation: propagate
+      - operationId: operation.expunge-item-message
+        callPurpose: Expunge a message and keep its mark.
+        required: true
+        failurePropagation: propagate
     externalCalls:
       - dependencyId: dependency.git
         operationRef: "product.git::rev-parse --local-env-vars"
@@ -11698,6 +12028,15 @@ operationContracts:
         kind: scalar
         scalar: boolean
       required: false
+    - name: prefix
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: >-
+        The poster's own prefix, as "diary:" or "log:", given as a field and never read from the body; none where
+        left out. Kept and given back exactly as written. A prefixed message is announced to nobody and read by
+        asking for its prefix.
     responseFields:
     - name: reason
       valueType:
@@ -11860,6 +12199,13 @@ operationContracts:
         kind: scalar
         scalar: boolean
       required: false
+    - name: prefix
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: Ask for the messages with this prefix, in the order recorded. Without it, only messages that have
+        none.
     responseFields:
     - name: reason
       valueType:
@@ -12165,6 +12511,12 @@ operationContracts:
         scalar: string
       required: true
       summary: Opaque retry identifier, reused for the same post.
+    - name: prefix
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The prefix the message is posted under, if any.
     - name: afterMessageId
       valueType:
         kind: scalar
@@ -12262,6 +12614,13 @@ operationContracts:
         scalar: string
       required: false
       summary: If provided, return only the exact visible message.
+    - name: prefix
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: Return only messages with this prefix; without it, only messages that have none. A message ID
+        returns that message whatever its prefix.
     responseFields:
     - name: reason
       valueType:
@@ -12312,6 +12671,149 @@ operationContracts:
       operationRef: "product.beads::comments"
       callPurpose: Read native discussion entries.
       failurePropagation: propagate
+
+  - operationId: operation.expunge-message
+    kind: command
+    visibility: external-facing
+    idempotency:
+      idempotencyClass: naturally-idempotent
+      explanation: Expunging an expunged message returns its mark unchanged.
+    requestFields:
+    - name: root
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: id
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Native task address or accepted shorthand.
+    - name: messageId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: The message to expunge, whatever its prefix.
+    - name: json
+      valueType:
+        kind: scalar
+        scalar: boolean
+      required: false
+    responseFields:
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values:
+        - tracker-unknown
+        - adapter-failed
+        - unsupported
+        - not-installed
+        - no-workspace
+        - item-not-found
+        - message-not-found
+        - permission-denied
+        - outcome-unknown
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    - name: message
+      valueType:
+        kind: type-ref
+        typeId: type.task-message
+      required: false
+      summary: The mark that stands in the message's place.
+    calls:
+    - operationId: operation.expunge-item-message
+      callPurpose: Ask the selected adapter to expunge the message.
+      required: true
+      failurePropagation: propagate
+    externalCalls:
+    - dependencyId: dependency.git
+      operationRef: "product.git::rev-parse --show-toplevel"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.tracker"
+      callPurpose: Resolve the checkout and its configured tracker.
+      failurePropagation: propagate
+  - operationId: operation.expunge-item-message
+    kind: command
+    visibility: internal-only
+    idempotency:
+      idempotencyClass: naturally-idempotent
+      explanation: Expunging an expunged message returns its mark unchanged.
+    requestFields:
+    - name: root
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: id
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+      summary: Native task address or accepted shorthand.
+    - name: messageId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: true
+    responseFields:
+    - name: reason
+      valueType:
+        kind: enum-inline
+        values:
+        - tracker-unknown
+        - adapter-failed
+        - unsupported
+        - not-installed
+        - no-workspace
+        - item-not-found
+        - message-not-found
+        - permission-denied
+        - outcome-unknown
+      required: false
+    - name: exitCode
+      valueType:
+        kind: scalar
+        scalar: integer
+      required: false
+    - name: tracker
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+    - name: message
+      valueType:
+        kind: type-ref
+        typeId: type.task-message
+      required: false
+    calls: []
+    externalCalls:
+    - dependencyId: dependency.git
+      operationRef: "product.git::config --local --get dotdiw.workspace"
+      callPurpose: Resolve the checkout's local tracker store.
+      failurePropagation: propagate
+    - dependencyId: dependency.git
+      operationRef: product.git::config user.name
+      callPurpose: Name who expunged the message. Use the system user if the checkout has no name.
+      failurePropagation: translate
 
 operationContractTypes:
   - typeId: type.formula-choice
@@ -13888,6 +14390,35 @@ operationContractTypes:
           scalar: boolean
         required: false
         summary: True when the adapter supports typed task discussion reads and writes.
+      - name: prefixes
+        valueType:
+          kind: scalar
+          scalar: boolean
+        required: false
+        summary: >-
+          True when the adapter keeps a message's prefix as a field of its own,
+          keeps prefixed messages out of the discussion, the unread messages and
+          the notices, and returns them by task and prefix in the order recorded.
+      - name: expunges
+        valueType:
+          kind: scalar
+          scalar: boolean
+        required: false
+        summary: >-
+          True when the adapter expunges a message's text from every look-up and
+          history it keeps, and keeps its mark and its submission.
+      - name: namedRuns
+        valueType:
+          kind: scalar
+          scalar: boolean
+        required: false
+        summary: "True when the adapter makes one run under a pour's name, for every worker on every machine."
+      - name: messageBytes
+        valueType:
+          kind: scalar
+          scalar: integer
+        required: false
+        summary: "How many UTF-8 bytes of a message's text the adapter takes whole; a longer text is refused."
   - typeId: type.tracker-actor
     name: TrackerActor
     kind: record
@@ -13936,18 +14467,44 @@ operationContractTypes:
       valueType:
         kind: scalar
         scalar: string
-      required: true
+      required: false
+      summary: The text exactly as written. A mark has none.
     - name: author
       valueType:
         kind: type-ref
         typeId: type.tracker-actor
-      required: true
+      required: false
+      summary: Who posted it. A mark has none.
     - name: createdAt
       valueType:
         kind: scalar
         scalar: string
       required: true
       summary: Creation instant in RFC 3339 UTC.
+    - name: prefix
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The prefix the poster gave, exactly as written, if any; an expunged message's mark keeps it.
+    - name: submissionId
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: The submission the message was posted under, where the tracker kept it.
+    - name: expungedAt
+      valueType:
+        kind: scalar
+        scalar: string
+      required: false
+      summary: On a mark, the instant the message was expunged, in RFC 3339 UTC.
+    - name: expungedBy
+      valueType:
+        kind: type-ref
+        typeId: type.tracker-actor
+      required: false
+      summary: On a mark, who expunged the message.
 
   - typeId: type.tracker-check-result
     name: TrackerCheckResult
@@ -16207,6 +16764,21 @@ updates:
     compatibility: corrective
     createdAt: '2026-11-23T08:48:05+08:00'
     approvalStatus: draft
+  - changeId: change.prefixed-messages-expunging-and-named-runs
+    changeType: model-update
+    targetRefs:
+    - model.dotdiw
+    - idl.dotdiw
+    - projection.door
+    - projection.grpc
+    summary: A message may carry a prefix of its own and is then announced to nobody; a message may be expunged by its
+      id, leaving a mark and keeping its submission taken; a pour may be given a name, under which the tracker keeps
+      one run.
+    reason: Workers exchange messages meant for nobody else, need a text gone for good, and need a retried pour to
+      answer with the run it made. Each is safe only if nothing is taken in silence, across workers and machines.
+    compatibility: additive
+    createdAt: '2026-12-30T18:00:00+08:00'
+    approvalStatus: draft
 
 openQuestions:
   - questionId: question.hundreds-of-formulas
@@ -16266,3 +16838,40 @@ openQuestions:
       Kept open on 2026-11-06 on the maintainer's word: a root moves as a task,
       its description and verify-using with it, until this is decided. Not
       blocking.
+  - questionId: question.cross-machine-submissions-on-hosted-trackers
+    question: >
+      Jira offers no atomic insert-if-absent, so two workers on two machines
+      can each post a first submission, or pour a first name, before either
+      sees the other. How does the Jira adapter hold one submission to one
+      message, and one name to one run, across machines?
+    blocksChange: false
+    neededFrom: engineering
+    targetRefs:
+      - step.write-item-message
+      - step.pour-steps
+      - invariant.nothing-taken-in-silence
+    decisionNeeded:
+      - other
+    candidateResolutions:
+      - Write, then read every claim on the submission or name, keep the first in the tracker's own order and withdraw the rest, refusing a writer whose claim is withdrawn; a writer that cannot tell refuses with outcome-unknown, never success.
+      - Hold submissions and names in a store the workers share that offers an atomic insert.
+    recommendedDefault: >
+      Kept open on 2026-12-30: the TCK holds every tracker to the invariant,
+      and the Jira adapter is not yet certified against it. Not blocking.
+  - questionId: question.expunging-from-beads-history
+    question: >
+      Beads keeps every write in its Dolt history. How does the Beads adapter
+      remove an expunged text from that history, and from the clones it was
+      pushed to?
+    blocksChange: false
+    neededFrom: engineering
+    targetRefs:
+      - step.expunge-item-message
+    decisionNeeded:
+      - other
+    candidateResolutions:
+      - Rewrite the history that holds the text and collect the chunks no commit reaches.
+      - Keep message texts out of the versioned tables, so that removing one leaves no copy behind.
+    recommendedDefault: >
+      Kept open on 2026-12-30: the Beads adapter declares no expunging until
+      one is chosen. Not blocking.

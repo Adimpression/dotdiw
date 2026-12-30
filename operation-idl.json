@@ -77,7 +77,8 @@
           "antitrace.procedure-poured-unnamed",
           "antitrace.poured-what-never-surfaced",
           "antitrace.coincidence-surfaces",
-          "antitrace.create-both-surfaced-and-silent"
+          "antitrace.create-both-surfaced-and-silent",
+          "antitrace.named-pour-taken-in-silence"
         ],
         "objectIds": [
           "object.work",
@@ -468,7 +469,8 @@
           "step.get-message",
           "step.list-messages",
           "step.read-new-messages",
-          "step.mark-messages-read"
+          "step.mark-messages-read",
+          "step.expunge-message"
         ],
         "sliIds": [],
         "sloIds": [],
@@ -476,7 +478,9 @@
           "trace.doctor-carried-the-check"
         ],
         "antiGoldenTraceIds": [
-          "antitrace.tracker-named-itself"
+          "antitrace.tracker-named-itself",
+          "antitrace.message-taken-in-silence",
+          "antitrace.expunged-submission-taken-again"
         ],
         "objectIds": [
           "object.tracker-command"
@@ -786,7 +790,8 @@
           "step.record-choice",
           "step.record-pick",
           "step.write-item-message",
-          "step.read-item-messages"
+          "step.read-item-messages",
+          "step.expunge-item-message"
         ],
         "sliIds": [],
         "sloIds": [],
@@ -922,6 +927,12 @@
         {
           "operationId": "operation.read-item-messages",
           "callPurpose": "Read the verified discussion thread.",
+          "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.expunge-item-message",
+          "callPurpose": "Expunge a message and keep its mark.",
           "required": true,
           "failurePropagation": "propagate"
         }
@@ -1931,7 +1942,9 @@
         "Each claimed step a call poured is bound to its calling step's item and its own step id, so that two calls of one formula keep their claims and their means to prove apart; the pour names every claimed step, each with the calling step it stands within.",
         "Where the tracker fails part of the way, the pour fails naming the failure and what it made. A tracker that cannot write a pour at once holds the root and every calling step it made on a guard, closed once every item and need is made and the root marked whole, so that none of them completes before; the failed pour names the guard and the way out: where the root reads whole, the guard's close through dotdiw finishes the pour; where no root was made, the guard holds nothing and is left open; otherwise, remove its root, its steps and the guard, which stands under no parent.",
         "A formula with no step that calls one pours as it did, and the witness records the pour of the formula asked for, with the steps of its top level.",
-        "With --json the calls are listed as calls, each with its step, the calling step's item, the item it stands within, the formula, the items poured within it, and its means to prove."
+        "With --json the calls are listed as calls, each with its step, the calling step's item, the item it stands within, the formula, the items poured within it, and its means to prove.",
+        "Whoever pours may give the pour a name, of letters, digits, '.', '_', '~' and '-', at most 128 of them. The tracker makes one run under that name. Asked again with the same formula, read to the same title, description, means to prove, steps and choice, it answers with that run, pours nothing and logs no pour. The same name with a different formula or different values is refused as a name conflict and nothing is poured, also when two workers on two machines pour under one name at the same moment.",
+        "A tracker that cannot keep a pour's name refuses a named pour as name-unsupported before anything is poured."
       ],
       "calls": [
         {
@@ -4334,7 +4347,8 @@
         "A pour of steps that call a formula is made whole, or, where it fails, leaves no root or calling step able to complete. The local adapter makes all of it in one transaction or none. An adapter that cannot write it at once makes a guard first -- an item of kind guard, blocked, standing under no parent -- then the root, already held on that guard, then gives the guard the root's run; then each item, with its run and the calling step it stands within, and each calling step held on the guard too, all in the write that makes it, and its needs and its calling step's need of it in that write where the tracker takes them there, or each in a write of its own right after it; then marks the root whole -- the root's own record, every word of it kept, with whole added -- and last closes the guard. Nothing of a pour not known to be whole is given ready, so a step made before its needs is no work yet; a guard that stands open and reads as one holds its run whatever its root reads, as the tracker's own edges to it do; once it has closed, is gone, or no longer reads as one, a root that reads whole holds nothing, as housekeeping may delete the guard once it closed. A pour that fails part of the way leaves the guard open and names it (guardId), with the root and the steps it made.",
         "Under Jira, which takes no more than one link in a create, each item is made by one create carrying its fields and the adapter's property -- the guard it is held on among them -- and each need, and its calling step's need of it, is a Blocks link written after it, as add-need writes one.",
         "Under beads the guard is a bd issue made blocked under no parent, outside the root's children; the root and each calling step are made blocked by it in the transaction that makes each, an edge the adapter keeps to itself and answers as no need. The guard is given the run and its label once the original root exists. Publication preserves the root's metadata and verifies the allocated guard's identity before releasing it in the same transaction. Every item stands under the root, those poured within a call beside their calling step, which each blocks from the create that makes it, so that bd's own ready and close hold the calling step to its call.",
-        "For a formula with a choice, only currently selected conditional branches are completion obligations. Unselected branches remain uncompleted and are excluded from aggregate root/call completion; ordinary authored needs still require their referenced steps to finish. An unresolved, stale, pending or conflicting choice enables no conditional branch and holds its owner open."
+        "For a formula with a choice, only currently selected conditional branches are completion obligations. Unselected branches remain uncompleted and are excluded from aggregate root/call completion; ordinary authored needs still require their referenced steps to finish. An unresolved, stale, pending or conflicting choice enables no conditional branch and holds its owner open.",
+        "A named pour is made under its name in one step with the run, for every worker on every machine that reaches the tracker. The same name with the same formula and values answers with the run made under it and allocates nothing; a different formula or values is refused as a name conflict before anything is allocated."
       ],
       "calls": [],
       "derivedFrom": [
@@ -5608,6 +5622,12 @@
         {
           "operationId": "operation.read-item-messages",
           "callPurpose": "Read the verified discussion thread.",
+          "required": true,
+          "failurePropagation": "propagate"
+        },
+        {
+          "operationId": "operation.expunge-item-message",
+          "callPurpose": "Expunge a message and keep its mark.",
           "required": true,
           "failurePropagation": "propagate"
         }
@@ -6909,7 +6929,18 @@
         "type.artifact-not-found-error",
         "type.open-question-blocked-error"
       ],
-      "stateTransitions": [],
+      "stateTransitions": [
+        {
+          "objectId": "object.task-message",
+          "fromState": "none",
+          "toState": "posted",
+          "triggerStepIds": [
+            "step.add-message"
+          ],
+          "lifecycleContractId": "lifecycle.task-message",
+          "transitionId": "transition.task-message-none-to-posted"
+        }
+      ],
       "idempotency": {
         "idempotencyClass": "naturally-idempotent",
         "explanation": "A repeated submission reconciles the original write and never blindly posts again."
@@ -6919,7 +6950,11 @@
       ],
       "postconditions": [
         "Discussion can be posted to an open or closed task subject to tracker permissions.",
-        "Only a confirmed post returns completion. An uncertain outcome returns the submission ID for recovery. - Discussion does not change task status, claims, picks, choices or closure reasons. - Jira may advance its activity timestamp when a message is added. Preserve the work revision only while the message receipt and current native work history agree."
+        "Only a confirmed post returns completion. An uncertain outcome returns the submission ID for recovery. - Discussion does not change task status, claims, picks, choices or closure reasons. - Jira may advance its activity timestamp when a message is added. Preserve the work revision only while the message receipt and current native work history agree.",
+        "A message may have no prefix. A prefix, where the writer gives one, is a field of its own; dotdiw never reads one from the text. A prefix is a word of letters, digits, '.', '_', '~' or '-' and a colon, as \"diary:\" or \"log:\", at most 64 characters in all; any other is refused as an invalid message. A prefix is kept and given back exactly as it was written, its case included, so \"Diary:\" is not \"diary:\". The text under a prefix is a nonempty YAML document, taken as given: dotdiw neither parses nor reformats it, and returns it exactly as written. A prefixed message is announced to nobody. It is not among the unread messages, it sends no notice, and no list shows it, the history of its task included, unless that prefix is asked for.",
+        "The same submission with a different text or a different prefix is refused as a submission conflict, and so is any post under the submission of an expunged message. Nothing is accepted in silence, also when two workers on two machines post under one submission at the same moment.",
+        "A text the tracker cannot take whole is refused as an invalid message, never shortened.",
+        "Posting a prefixed message changes nothing on its task."
       ],
       "calls": [
         {
@@ -7017,7 +7052,8 @@
       ],
       "postconditions": [
         "The ID refers to the same message across reads and task renames. A different allocation at the former task key cannot expose the original discussion.",
-        "Return only messages visible to this reader under the native tracker permissions."
+        "Return only messages visible to this reader under the native tracker permissions.",
+        "A message is found by its id whatever its prefix, and comes back with it. An expunged message comes back as its mark, with nothing of its text. Looking up a prefixed message changes nothing on its task."
       ],
       "calls": [
         {
@@ -7115,7 +7151,8 @@
       ],
       "postconditions": [
         "Return visible messages ordered by creation time, then by opaque message ID. The cursor is bound to the addressed task.",
-        "An unavailable or incomplete native read cannot be reported as an empty successful thread."
+        "An unavailable or incomplete native read cannot be reported as an empty successful thread.",
+        "Without a prefix, only messages that have none come back. Asked for by task and prefix, every message with that prefix comes back, in the order in which the tracker recorded them, each exactly as it was written; an expunged one as its mark, in its place."
       ],
       "calls": [
         {
@@ -7217,7 +7254,8 @@
         "Match the sender by native account ID or exact display name before applying the page limit.",
         "Order by creation time and stable discussion and message IDs. Bind a cursor to the reader and the requested scope. A cursor never marks any message read.",
         "A new message is a visible discussion entry absent from the current reader's read markers in that task's discussion. Read markers themselves are excluded from the unread view.",
-        "A missing or failed required discussion read returns a failure. Peeking does not mark messages read."
+        "A missing or failed required discussion read returns a failure. Peeking does not mark messages read.",
+        "A prefixed message is never among the unread messages, and an expunged one is no longer among them."
       ],
       "calls": [
         {
@@ -7386,6 +7424,113 @@
       ]
     },
     {
+      "operationId": "operation.expunge-message",
+      "name": "ExpungeMessage",
+      "summary": "Expunge a message by its id: The text is gone for good, and the message's mark stays in its place.",
+      "kind": "command",
+      "status": "active",
+      "visibility": "external-facing",
+      "criticality": "high",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.expunge-message"
+        ],
+        "invariantIds": [
+          "invariant.one-door",
+          "invariant.one-tracker-door",
+          "invariant.nothing-taken-in-silence"
+        ],
+        "objectIds": [
+          "object.work",
+          "object.task-message"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "mixed",
+        "networkSeparationAllowed": true,
+        "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
+      },
+      "requestType": "type.expunge-message-request",
+      "responseType": "type.expunge-message-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "stateTransitions": [
+        {
+          "objectId": "object.task-message",
+          "fromState": "posted",
+          "toState": "expunged",
+          "triggerStepIds": [
+            "step.expunge-message"
+          ],
+          "lifecycleContractId": "lifecycle.task-message",
+          "transitionId": "transition.task-message-posted-to-expunged"
+        }
+      ],
+      "idempotency": {
+        "idempotencyClass": "naturally-idempotent",
+        "explanation": "Expunging an expunged message returns its mark unchanged."
+      },
+      "preconditions": [
+        "A message on the addressed task."
+      ],
+      "postconditions": [
+        "The text is gone from every look-up and from every history the tracker keeps.",
+        "The mark holds the prefix exactly as it was written, or none where the message had none, the submission ID, the time of the message, the time of the expunging and who expunged it, and nothing of the text. A look-up shows the mark, in the message's place.",
+        "The submission ID stays taken. A new post under it is refused as a submission conflict.",
+        "Expunging a message expunged already returns its mark unchanged.",
+        "Expunging a prefixed message changes nothing on its task."
+      ],
+      "calls": [
+        {
+          "operationId": "operation.expunge-item-message",
+          "callPurpose": "Ask the selected adapter to expunge the message.",
+          "required": true,
+          "failurePropagation": "propagate"
+        }
+      ],
+      "derivedFrom": [
+        {
+          "sourceKind": "gwt-step",
+          "sourceRef": "step.expunge-message",
+          "reason": "Derived from a product-visible GWT step."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "step.expunge-message",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::rev-parse --show-toplevel",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.tracker",
+          "callPurpose": "Resolve the checkout and its configured tracker.",
+          "failurePropagation": "propagate"
+        }
+      ]
+    },
+    {
       "operationId": "operation.write-item-message",
       "name": "WriteItemMessage",
       "summary": "Write or reconcile a message against the exact task allocation: Write or reconcile a message against the exact task allocation.",
@@ -7430,7 +7575,18 @@
         "type.artifact-not-found-error",
         "type.open-question-blocked-error"
       ],
-      "stateTransitions": [],
+      "stateTransitions": [
+        {
+          "objectId": "object.task-message",
+          "fromState": "none",
+          "toState": "posted",
+          "triggerStepIds": [
+            "step.write-item-message"
+          ],
+          "lifecycleContractId": "lifecycle.task-message",
+          "transitionId": "transition.task-message-none-to-posted"
+        }
+      ],
       "idempotency": {
         "idempotencyClass": "naturally-idempotent",
         "explanation": "A repeated submission reconciles the original write and never blindly posts again."
@@ -7442,7 +7598,8 @@
         "The adapter addresses the verified allocation at the write. The author comes from the native account or configured tracker actor, never from the message request.",
         "The same submission and body return the same message; a changed body for the same submission is refused.",
         "If native acknowledgement is uncertain, reconcile using an exact submission receipt. A missing read-back cannot justify dispatching the same submission again.",
-        "Jira serializes attempts from one Dotdiw workspace and marks the native message with the submission. Jira provides no atomic duplicate check for independent first submissions from different write journals."
+        "A submission is held for every worker on every machine that reaches the tracker. The same submission with the same text and prefix returns the one message. A different text or prefix, or a post under the submission of an expunged message, is refused as a submission conflict, also when two workers on two machines post at the same moment.",
+        "The adapter keeps a prefixed message out of the task's discussion, its unread messages and its notices, and changes nothing on the task for it. It refuses, never shortens, a text it cannot take whole, and says in describe-tracker how many UTF-8 bytes it takes whole."
       ],
       "calls": [],
       "derivedFrom": [
@@ -7551,7 +7708,8 @@
       ],
       "postconditions": [
         "Read native discussion by the exact task allocation. Include native author and stable message ID.",
-        "Keep Jira lifecycle entries distinct from messages. A discussion body beginning with closed: cannot supply the task's close reason."
+        "Keep Jira lifecycle entries distinct from messages. A discussion body beginning with closed: cannot supply the task's close reason.",
+        "Without a prefix, return only messages that have none; with one, only messages with that prefix, in the order recorded. With a message ID, return that message whatever its prefix. An expunged message comes back as its mark."
       ],
       "calls": [],
       "derivedFrom": [
@@ -7584,6 +7742,104 @@
           "operationRef": "product.beads::comments",
           "callPurpose": "Read native discussion entries.",
           "failurePropagation": "propagate"
+        }
+      ]
+    },
+    {
+      "operationId": "operation.expunge-item-message",
+      "name": "ExpungeItemMessage",
+      "summary": "Expunge a message from the exact task allocation: The adapter removes the text from the task and from every history it keeps, and keeps the message's mark.",
+      "kind": "command",
+      "status": "active",
+      "visibility": "internal-only",
+      "criticality": "high",
+      "tracesTo": {
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.answer-through-the-tracker"
+        ],
+        "stepIds": [
+          "step.expunge-item-message"
+        ],
+        "invariantIds": [
+          "invariant.one-door",
+          "invariant.one-tracker-door",
+          "invariant.nothing-taken-in-silence"
+        ],
+        "objectIds": [
+          "object.work",
+          "object.task-message"
+        ],
+        "interactionIds": [
+          "interaction.answer-through-adapter"
+        ],
+        "boundaryIds": [
+          "boundary.dotdiw-to-tracker"
+        ]
+      },
+      "timing": {
+        "realWorldLatencyClass": "mixed",
+        "syncExpectation": "mixed",
+        "networkSeparationAllowed": true,
+        "causalJustification": "Timing is mixed by adapter: the local store can answer immediately, beads waits for a local process, and a hosted tracker waits for a network response. Each operation waits for its chosen adapter to answer; no asynchronous completion is implied."
+      },
+      "requestType": "type.expunge-item-message-request",
+      "responseType": "type.expunge-item-message-response",
+      "failureTypes": [
+        "type.artifact-not-found-error",
+        "type.open-question-blocked-error"
+      ],
+      "stateTransitions": [
+        {
+          "objectId": "object.task-message",
+          "fromState": "posted",
+          "toState": "expunged",
+          "triggerStepIds": [
+            "step.expunge-item-message"
+          ],
+          "lifecycleContractId": "lifecycle.task-message",
+          "transitionId": "transition.task-message-posted-to-expunged"
+        }
+      ],
+      "idempotency": {
+        "idempotencyClass": "naturally-idempotent",
+        "explanation": "Expunging an expunged message returns its mark unchanged."
+      },
+      "preconditions": [
+        "A message on the addressed task."
+      ],
+      "postconditions": [
+        "The adapter addresses the verified allocation and the exact message. The expunger comes from the native account or configured tracker actor, never from the request.",
+        "Every copy of the text the tracker keeps is removed, its histories included. The mark and the submission stay, so a later post under the submission is refused.",
+        "Expunging a prefixed message changes nothing on its task."
+      ],
+      "calls": [],
+      "derivedFrom": [
+        {
+          "sourceKind": "gwt-step",
+          "sourceRef": "step.expunge-item-message",
+          "reason": "Derived from a product-visible GWT step."
+        },
+        {
+          "sourceKind": "manual-decision",
+          "sourceRef": "step.expunge-item-message",
+          "reason": "Explicit operation contract declared in the governed source model."
+        }
+      ],
+      "externalCalls": [
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config --local --get dotdiw.workspace",
+          "callPurpose": "Resolve the checkout's local tracker store.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.git",
+          "operationRef": "product.git::config user.name",
+          "callPurpose": "Name who expunged the message. Use the system user if the checkout has no name.",
+          "failurePropagation": "translate"
         }
       ]
     }
@@ -8091,6 +8347,15 @@
           },
           "required": false,
           "summary": "Print the root and the step ids as JSON, a pour cut short after its root was made included, and nothing else; from --json."
+        },
+        {
+          "name": "name",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The name the tracker keeps one run under: the same name with the same formula and values answers with that run, and with another formula or other values is refused as a name conflict."
         }
       ]
     },
@@ -8224,7 +8489,10 @@
               "bad-choice",
               "bad-pick",
               "choice-unsupported",
-              "pick-unsupported"
+              "pick-unsupported",
+              "invalid-name",
+              "name-conflict",
+              "name-unsupported"
             ]
           },
           "required": false,
@@ -8319,6 +8587,15 @@
           },
           "required": false,
           "summary": "Historical allocation addresses whose current identity could not be confirmed."
+        },
+        {
+          "name": "reused",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "True when the pour's name already held this run: the run made under it comes back, and nothing was poured."
         }
       ]
     },
@@ -12244,6 +12521,15 @@
             "typeId": "type.formula-choice"
           },
           "required": false
+        },
+        {
+          "name": "name",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The name to keep the run under. The same name with the same formulaRef, title, description, verifyUsing, steps and choice answers with the run made under it; anything else is refused as a name conflict before anything is allocated."
         }
       ]
     },
@@ -12325,6 +12611,15 @@
           "cardinality": "many"
         },
         {
+          "name": "reused",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "True when the name already held this run, so nothing was allocated."
+        },
+        {
           "name": "reason",
           "valueType": {
             "kind": "enum-inline",
@@ -12340,7 +12635,10 @@
               "bad-choice",
               "choice-unsupported",
               "pick-unsupported",
-              "bad-pick"
+              "bad-pick",
+              "invalid-name",
+              "name-conflict",
+              "name-unsupported"
             ]
           },
           "required": false,
@@ -16576,6 +16874,15 @@
             "scalar": "boolean"
           },
           "required": false
+        },
+        {
+          "name": "prefix",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The poster's own prefix, as \"diary:\" or \"log:\", given as a field and never read from the body; none where left out. Kept and given back exactly as written. A prefixed message is announced to nobody and read by asking for its prefix."
         }
       ]
     },
@@ -16973,6 +17280,15 @@
             "scalar": "boolean"
           },
           "required": false
+        },
+        {
+          "name": "prefix",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Ask for the messages with this prefix, in the order recorded. Without it, only messages that have none."
         }
       ]
     },
@@ -17586,6 +17902,194 @@
       ]
     },
     {
+      "typeId": "type.expunge-message-request",
+      "name": "ExpungeMessageRequest",
+      "kind": "record",
+      "description": "Request for ExpungeMessage.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "taskMessageRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.task-message"
+          },
+          "required": false,
+          "summary": "Reference to object.task-message.",
+          "semanticSourceRefs": [
+            "object.task-message"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Native task address or accepted shorthand."
+        },
+        {
+          "name": "messageId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "The message to expunge, whatever its prefix."
+        },
+        {
+          "name": "json",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false
+        }
+      ]
+    },
+    {
+      "typeId": "type.expunge-message-response",
+      "name": "ExpungeMessageResponse",
+      "kind": "record",
+      "description": "Response for ExpungeMessage.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "unsupported",
+              "not-installed",
+              "no-workspace",
+              "item-not-found",
+              "message-not-found",
+              "permission-denied",
+              "outcome-unknown"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "message",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.task-message"
+          },
+          "required": false,
+          "summary": "The mark that stands in the message's place."
+        }
+      ]
+    },
+    {
       "typeId": "type.write-item-message-request",
       "name": "WriteItemMessageRequest",
       "kind": "record",
@@ -17678,6 +18182,15 @@
           },
           "required": true,
           "summary": "Opaque retry identifier, reused for the same post."
+        },
+        {
+          "name": "prefix",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The prefix the message is posted under, if any."
         },
         {
           "name": "afterMessageId",
@@ -17895,6 +18408,15 @@
           },
           "required": false,
           "summary": "If provided, return only the exact visible message."
+        },
+        {
+          "name": "prefix",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Return only messages with this prefix; without it, only messages that have none. A message ID returns that message whatever its prefix."
         }
       ]
     },
@@ -18020,6 +18542,192 @@
           },
           "required": false,
           "summary": "Native allocation identity of the discussion just read, when supplied by the tracker."
+        }
+      ]
+    },
+    {
+      "typeId": "type.expunge-item-message-request",
+      "name": "ExpungeItemMessageRequest",
+      "kind": "record",
+      "description": "Request for ExpungeItemMessage.",
+      "fields": [
+        {
+          "name": "correlationId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "Stable caller-supplied correlation identifier."
+        },
+        {
+          "name": "sourceRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references used as operation inputs.",
+          "cardinality": "many"
+        },
+        {
+          "name": "workRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.work"
+          },
+          "required": false,
+          "summary": "Reference to object.work.",
+          "semanticSourceRefs": [
+            "object.work"
+          ]
+        },
+        {
+          "name": "taskMessageRef",
+          "valueType": {
+            "kind": "reference",
+            "targetRef": "object.task-message"
+          },
+          "required": false,
+          "summary": "Reference to object.task-message.",
+          "semanticSourceRefs": [
+            "object.task-message"
+          ]
+        },
+        {
+          "name": "root",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "id",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Native task address or accepted shorthand."
+        },
+        {
+          "name": "messageId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true
+        }
+      ]
+    },
+    {
+      "typeId": "type.expunge-item-message-response",
+      "name": "ExpungeItemMessageResponse",
+      "kind": "record",
+      "description": "Response for ExpungeItemMessage.",
+      "fields": [
+        {
+          "name": "status",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "accepted",
+              "completed",
+              "blocked",
+              "failed"
+            ]
+          },
+          "required": true,
+          "summary": "Operation result status."
+        },
+        {
+          "name": "summary",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": true,
+          "summary": "Human-readable product outcome."
+        },
+        {
+          "name": "resultRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Artifact references produced or affected by the operation.",
+          "cardinality": "many"
+        },
+        {
+          "name": "openQuestionRefs",
+          "valueType": {
+            "kind": "list",
+            "itemType": {
+              "kind": "scalar",
+              "scalar": "string"
+            }
+          },
+          "required": false,
+          "summary": "Open questions that block or qualify the result.",
+          "cardinality": "many"
+        },
+        {
+          "name": "reason",
+          "valueType": {
+            "kind": "enum-inline",
+            "values": [
+              "tracker-unknown",
+              "adapter-failed",
+              "unsupported",
+              "not-installed",
+              "no-workspace",
+              "item-not-found",
+              "message-not-found",
+              "permission-denied",
+              "outcome-unknown"
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "exitCode",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false
+        },
+        {
+          "name": "tracker",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false
+        },
+        {
+          "name": "message",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.task-message"
+          },
+          "required": false
         }
       ]
     },
@@ -22977,6 +23685,42 @@
           },
           "required": false,
           "summary": "True when the adapter supports typed task discussion reads and writes."
+        },
+        {
+          "name": "prefixes",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "True when the adapter keeps a message's prefix as a field of its own, keeps prefixed messages out of the discussion, the unread messages and the notices, and returns them by task and prefix in the order recorded."
+        },
+        {
+          "name": "expunges",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "True when the adapter expunges a message's text from every look-up and history it keeps, and keeps its mark and its submission."
+        },
+        {
+          "name": "namedRuns",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "True when the adapter makes one run under a pour's name, for every worker on every machine."
+        },
+        {
+          "name": "messageBytes",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "integer"
+          },
+          "required": false,
+          "summary": "How many UTF-8 bytes of a message's text the adapter takes whole; a longer text is refused."
         }
       ]
     },
@@ -23045,7 +23789,8 @@
             "kind": "scalar",
             "scalar": "string"
           },
-          "required": true
+          "required": false,
+          "summary": "The text exactly as written. A mark has none."
         },
         {
           "name": "author",
@@ -23053,7 +23798,8 @@
             "kind": "type-ref",
             "typeId": "type.tracker-actor"
           },
-          "required": true
+          "required": false,
+          "summary": "Who posted it. A mark has none."
         },
         {
           "name": "createdAt",
@@ -23063,6 +23809,42 @@
           },
           "required": true,
           "summary": "Creation instant in RFC 3339 UTC."
+        },
+        {
+          "name": "prefix",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The prefix the poster gave, exactly as written, if any; an expunged message's mark keeps it."
+        },
+        {
+          "name": "submissionId",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "The submission the message was posted under, where the tracker kept it."
+        },
+        {
+          "name": "expungedAt",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "required": false,
+          "summary": "On a mark, the instant the message was expunged, in RFC 3339 UTC."
+        },
+        {
+          "name": "expungedBy",
+          "valueType": {
+            "kind": "type-ref",
+            "typeId": "type.tracker-actor"
+          },
+          "required": false,
+          "summary": "On a mark, who expunged the message."
         }
       ]
     },
@@ -23801,6 +24583,12 @@
       "reason": "Read the verified discussion thread."
     },
     {
+      "fromOperationId": "operation.check-tracker",
+      "toOperationId": "operation.expunge-item-message",
+      "callKind": "synchronous",
+      "reason": "Expunge a message and keep its mark."
+    },
+    {
       "fromOperationId": "operation.migrate-workspace",
       "toOperationId": "operation.list-items",
       "callKind": "asynchronous",
@@ -23955,6 +24743,12 @@
       "toOperationId": "operation.write-item-message",
       "callKind": "synchronous",
       "reason": "Append each task's read comment after verifying its native anchor."
+    },
+    {
+      "fromOperationId": "operation.expunge-message",
+      "toOperationId": "operation.expunge-item-message",
+      "callKind": "synchronous",
+      "reason": "Ask the selected adapter to expunge the message."
     },
     {
       "fromOperationId": "operation.start-named-work",
@@ -24201,6 +24995,12 @@
       "toOperationId": "operation.read-item-messages",
       "callKind": "synchronous",
       "reason": "Read the verified discussion thread."
+    },
+    {
+      "fromOperationId": "operation.answer-through-the-tracker",
+      "toOperationId": "operation.expunge-item-message",
+      "callKind": "synchronous",
+      "reason": "Expunge a message and keep its mark."
     },
     {
       "fromOperationId": "operation.choose-a-tracker",
@@ -24558,7 +25358,7 @@
       "affordance": {
         "label": "dotdiw formula pour",
         "shape": "Pour a formula from where it lives, by its id. dotdiw mol pour is the older spelling and does the same.",
-        "command": "dotdiw formula pour <formula-id|file|path> [--json]"
+        "command": "dotdiw formula pour <formula-id|file|path> [--name <name>] [--json]"
       },
       "coverage": {
         "coverageKind": "fulfills",
@@ -25392,7 +26192,7 @@
       "affordance": {
         "label": "dotdiw message",
         "shape": "Post a message on the addressed task.",
-        "command": "dotdiw message <id> <body> [--submission-id <id>] [--json]",
+        "command": "dotdiw message <id> <body> [--prefix <prefix>] [--submission-id <id>] [--json]",
         "inputMapping": [
           {
             "from": "<id>",
@@ -25401,6 +26201,10 @@
           {
             "from": "<body>",
             "to": "body"
+          },
+          {
+            "from": "--prefix",
+            "to": "prefix"
           },
           {
             "from": "--submission-id",
@@ -25472,11 +26276,15 @@
       "affordance": {
         "label": "dotdiw messages",
         "shape": "Page through visible messages on the addressed task.",
-        "command": "dotdiw messages <id> --all [--cursor <cursor>] [--limit <n>] [--json]",
+        "command": "dotdiw messages <id> --all [--prefix <prefix>] [--cursor <cursor>] [--limit <n>] [--json]",
         "inputMapping": [
           {
             "from": "<id>",
             "to": "id"
+          },
+          {
+            "from": "--prefix",
+            "to": "prefix"
           },
           {
             "from": "--cursor",
@@ -25605,6 +26413,44 @@
         ],
         "explanation": "The command line projects the typed message operation."
       }
+    },
+    {
+      "bindingId": "binding.cli-expunge-message",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.expunge-message",
+      "affordance": {
+        "label": "dotdiw messages expunge",
+        "shape": "Expunge a message by its id; its mark stays and its submission stays taken.",
+        "command": "dotdiw messages expunge <id> --message <messageId> [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "--message",
+            "to": "messageId"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.expunge-message"
+        ],
+        "explanation": "The command line projects the typed discussion operation."
+      }
     }
   ],
   "implementationBindings": [
@@ -25715,7 +26561,8 @@
         "operation.record-choice",
         "operation.record-pick",
         "operation.write-item-message",
-        "operation.read-item-messages"
+        "operation.read-item-messages",
+        "operation.expunge-item-message"
       ],
       "notes": "The body is dotdiw::AnswerThroughTheTracker, reached only through the door, invoke, by this operation's id; promise_bindings.py asks the door for it under this name, which is how the conformance harness calls it. test_promise.py holds the body to the calls declared here and to the door."
     },
@@ -26264,7 +27111,8 @@
         "operation.record-choice",
         "operation.record-pick",
         "operation.write-item-message",
-        "operation.read-item-messages"
+        "operation.read-item-messages",
+        "operation.expunge-item-message"
       ],
       "notes": "The body is dotdiw::CheckTracker, reached only through the door, invoke, by this operation's id; promise_bindings.py asks the door for it under this name, which is how the conformance harness calls it. test_promise.py holds the body to the calls declared here and to the door."
     },
@@ -26486,6 +27334,24 @@
       "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.read-item-messages]."
     },
     {
+      "bindingId": "impl.beads-expunge-item-message",
+      "operationId": "operation.expunge-item-message",
+      "implementationUnit": "promise_bindings::BeadsExpungeItemMessage",
+      "implementationMode": "external-product-call-only",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [],
+      "notes": "The tracker answers through dotdiw::TRACKERS[beads][operations][operation.expunge-item-message]."
+    },
+    {
+      "bindingId": "impl.local-expunge-item-message",
+      "operationId": "operation.expunge-item-message",
+      "implementationUnit": "promise_bindings::LocalExpungeItemMessage",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [],
+      "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.expunge-item-message]."
+    },
+    {
       "bindingId": "impl.read-new-messages",
       "operationId": "operation.read-new-messages",
       "implementationUnit": "promise_bindings::ReadNewMessages",
@@ -26507,6 +27373,16 @@
       "calledOperationIds": [
         "operation.read-new-messages",
         "operation.write-item-message"
+      ]
+    },
+    {
+      "bindingId": "impl.expunge-message",
+      "operationId": "operation.expunge-message",
+      "implementationUnit": "promise_bindings::ExpungeMessage",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "calledOperationIds": [
+        "operation.expunge-item-message"
       ]
     }
   ],
@@ -26610,6 +27486,36 @@
       "question": "create-item takes no kind, so tracker migrate moves a root as a task, and the notice about procedures built by hand can then name it. How does migrate bring a root across as a root?\n",
       "blocksChange": false,
       "neededFrom": "product-owner",
+      "decisionNeeded": [
+        "other"
+      ],
+      "candidateResolutions": [],
+      "recommendedDefault": null
+    },
+    {
+      "questionId": "question.cross-machine-submissions-on-hosted-trackers",
+      "targetRefs": [
+        "step.write-item-message",
+        "step.pour-steps",
+        "invariant.nothing-taken-in-silence"
+      ],
+      "question": "Jira offers no atomic insert-if-absent, so two workers on two machines can each post a first submission, or pour a first name, before either sees the other. How does the Jira adapter hold one submission to one message, and one name to one run, across machines?\n",
+      "blocksChange": false,
+      "neededFrom": "engineering",
+      "decisionNeeded": [
+        "other"
+      ],
+      "candidateResolutions": [],
+      "recommendedDefault": null
+    },
+    {
+      "questionId": "question.expunging-from-beads-history",
+      "targetRefs": [
+        "step.expunge-item-message"
+      ],
+      "question": "Beads keeps every write in its Dolt history. How does the Beads adapter remove an expunged text from that history, and from the clones it was pushed to?\n",
+      "blocksChange": false,
+      "neededFrom": "engineering",
       "decisionNeeded": [
         "other"
       ],
@@ -27014,6 +27920,21 @@
       "reason": "POA now derives the fields, calls, dependencies, classification and provenance that the former completion stage supplied. Historical classification and trace overrides are superseded by native contracts and source scopes. Query-only idempotency and the observing check lifecycle are corrected; provider and tracker calls have their existing mixed timing represented. The tool-never-commits invariant and the refusal body remain unchanged.",
       "compatibility": "corrective",
       "createdAt": "2026-11-23T08:48:05+08:00",
+      "approvalStatus": "draft"
+    },
+    {
+      "changeId": "change.prefixed-messages-expunging-and-named-runs",
+      "changeType": "model-update",
+      "targetRefs": [
+        "model.dotdiw",
+        "idl.dotdiw",
+        "projection.door",
+        "projection.grpc"
+      ],
+      "summary": "A message may carry a prefix of its own and is then announced to nobody; a message may be expunged by its id, leaving a mark and keeping its submission taken; a pour may be given a name, under which the tracker keeps one run.",
+      "reason": "Workers exchange messages meant for nobody else, need a text gone for good, and need a retried pour to answer with the run it made. Each is safe only if nothing is taken in silence, across workers and machines.",
+      "compatibility": "additive",
+      "createdAt": "2026-12-30T18:00:00+08:00",
       "approvalStatus": "draft"
     }
   ],

@@ -306,6 +306,27 @@ _templates: "step.mark-messages-read": {
 			assert: [{path: ["markedCount"], value: 1}, {path: ["messages", 0, "messageId"], from: {"$": [_id + "-post", "message", "messageId"]}}]},
 	]
 }
+_templates: "step.expunge-message": {
+	id: string
+	before: [...{step: string, name: string}]
+	_b:  before
+	_id: id
+	let item = {"$": [_id + "-item", "item", "id"]}
+	events: [
+		{name: _id + "-item", call: "create-item", request: {title: "Expunged item"}},
+		{name: _id + "-post", call: "add-message", transition: ["transition.task-message-none-to-posted"]
+			request: {id: item, submissionId: "journey-expunged", prefix: "diary:", body: "mood: steady\n"}},
+		{name: _id, call: "expunge-message", steps: ["step.expunge-message"]
+			transition: ["transition.task-message-posted-to-expunged"]
+			request: {id: item, messageId: {"$": [_id + "-post", "message", "messageId"]}}
+			assert: [
+				{path: ["message", "body"], test: "absent"},
+				{path: ["message", "prefix"], value: "diary:"},
+				{path: ["message", "submissionId"], value: "journey-expunged"},
+				{path: ["message", "expungedAt"], test: "present"},
+			]},
+	]
+}
 _templates: "step.index-the-project": {
 	id: string
 	before: [...{step: string, name: string}]
@@ -529,6 +550,26 @@ _templates: "step.read-item-messages": {
 	let notes = [if item.found for x in before if x.step == "step.write-item-message" {x}]
 	events: list.Concat([item.setup, [{name: _id, call: "read-item-messages", request: {id: item.ref}
 		steps: ["step.read-item-messages"], assert: [{path: ["messages"], test: "count", value: len(notes)}]}]])
+}
+_templates: "step.expunge-item-message": {
+	id: string
+	before: [...{step: string, name: string}]
+	_b:  before
+	_id: id
+	let item = {"$": [_id + "-item", "item", "id"]}
+	events: [
+		{name: _id + "-item", call: "create-item", request: {title: "Expunged note item"}},
+		{name: _id + "-note", call: "write-item-message", transition: ["transition.task-message-none-to-posted"]
+			request: {id: item, submissionId: "journey-expunged-note", body: "Expunged note"}},
+		{name: _id, call: "expunge-item-message", steps: ["step.expunge-item-message"]
+			transition: ["transition.task-message-posted-to-expunged"]
+			request: {id: item, messageId: {"$": [_id + "-note", "message", "messageId"]}}
+			assert: [
+				{path: ["message", "body"], test: "absent"},
+				{path: ["message", "author"], test: "absent"},
+				{path: ["message", "submissionId"], value: "journey-expunged-note"},
+			]},
+	]
 }
 _templates: "step.list-trackers": {
 	id: string

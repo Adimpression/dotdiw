@@ -435,6 +435,10 @@ class TrackerInfo(TypedDict, total=False):
     publishesRunInventory: bool | None
     nativeRelationshipIds: bool | None
     messages: bool | None
+    prefixes: bool | None
+    expunges: bool | None
+    namedRuns: bool | None
+    messageBytes: int | None
 
 
 class TrackerActor(TypedDict, total=False):
@@ -450,9 +454,13 @@ class TaskMessage(TypedDict, total=False):
     """A visible discussion entry with a tracker-scoped stable identity."""
     messageId: Required[str]
     itemId: Required[str]
-    body: Required[str]
-    author: Required[TrackerActor]
+    body: str | None
+    author: TrackerActor | None
     createdAt: Required[str]
+    prefix: str | None
+    submissionId: str | None
+    expungedAt: str | None
+    expungedBy: TrackerActor | None
 
 
 class TrackerCheckResult(TypedDict, total=False):
@@ -528,6 +536,7 @@ class PourProcedureRequest(TypedDict, total=False):
     ident: Required[str]
     tracker: str | None
     json: bool | None
+    name: str | None
 
 
 class PourProcedureResponse(TypedDict, total=False):
@@ -546,7 +555,8 @@ class PourProcedureResponse(TypedDict, total=False):
         "step-not-found", "cycle", "ambiguous", "provider-formula-unserved",
         "provider-failed", "duplicate-step", "call-not-found", "call-cycle",
         "call-with-claim", "call-unsupported", "bad-choice", "bad-pick",
-        "choice-unsupported", "pick-unsupported",
+        "choice-unsupported", "pick-unsupported", "invalid-name", "name-conflict",
+        "name-unsupported",
     ] | None
     tracker: str | None
     verifyUsing: list[str] | None
@@ -556,6 +566,7 @@ class PourProcedureResponse(TypedDict, total=False):
     pickRefs: list[str] | None
     stepRefsByKey: dict[str, str] | None
     lastKnownAllocations: PourAllocationRefs | None
+    reused: bool | None
 
 
 class NoticeHandmadeProceduresRequest(TypedDict, total=False):
@@ -1082,6 +1093,7 @@ class PourStepsRequest(TypedDict, total=False):
     description: str | None
     verifyUsing: list[str] | None
     choice: FormulaChoice | None
+    name: str | None
 
 
 class PourStepsResponse(TypedDict, total=False):
@@ -1092,10 +1104,11 @@ class PourStepsResponse(TypedDict, total=False):
     openQuestionRefs: list[str] | None
     rootId: str | None
     stepIds: list[str] | None
+    reused: bool | None
     reason: Literal[
         "tracker-unknown", "adapter-failed", "no-workspace", "no-steps", "step-not-found",
         "not-installed", "cycle", "duplicate-step", "bad-choice", "choice-unsupported",
-        "pick-unsupported", "bad-pick",
+        "pick-unsupported", "bad-pick", "invalid-name", "name-conflict", "name-unsupported",
     ] | None
     exitCode: int | None
     tracker: str | None
@@ -1658,6 +1671,7 @@ class AddMessageRequest(TypedDict, total=False):
     body: Required[str]
     submissionId: Required[str]
     json: bool | None
+    prefix: str | None
 
 
 class AddMessageResponse(TypedDict, total=False):
@@ -1716,6 +1730,7 @@ class ListMessagesRequest(TypedDict, total=False):
     cursor: str | None
     limit: int | None
     json: bool | None
+    prefix: str | None
 
 
 class ListMessagesResponse(TypedDict, total=False):
@@ -1802,6 +1817,33 @@ class MarkMessagesReadResponse(TypedDict, total=False):
     nextCursor: str | None
 
 
+class ExpungeMessageRequest(TypedDict, total=False):
+    """Request for ExpungeMessage."""
+    correlationId: str | None
+    sourceRefs: list[str] | None
+    workRef: str | None
+    taskMessageRef: str | None
+    root: str | None
+    tracker: str | None
+    id: Required[str]
+    messageId: Required[str]
+    json: bool | None
+
+
+class ExpungeMessageResponse(TypedDict, total=False):
+    """Response for ExpungeMessage."""
+    status: Required[Status]
+    summary: Required[str]
+    resultRefs: list[str] | None
+    openQuestionRefs: list[str] | None
+    reason: Literal[
+        "tracker-unknown", "adapter-failed", "unsupported", "not-installed", "no-workspace",
+        "item-not-found", "message-not-found", "permission-denied", "outcome-unknown",
+    ] | None
+    exitCode: int | None
+    message: TaskMessage | None
+
+
 class WriteItemMessageRequest(TypedDict, total=False):
     """Request for WriteItemMessage."""
     correlationId: str | None
@@ -1813,6 +1855,7 @@ class WriteItemMessageRequest(TypedDict, total=False):
     id: Required[str]
     body: Required[str]
     submissionId: Required[str]
+    prefix: str | None
     afterMessageId: str | None
     readBy: str | None
 
@@ -1844,6 +1887,7 @@ class ReadItemMessagesRequest(TypedDict, total=False):
     tracker: str | None
     id: Required[str]
     messageId: str | None
+    prefix: str | None
 
 
 class ReadItemMessagesResponse(TypedDict, total=False):
@@ -1862,6 +1906,33 @@ class ReadItemMessagesResponse(TypedDict, total=False):
     messages: list[TaskMessage] | None
     threadId: str | None
     allocationIdentity: str | None
+
+
+class ExpungeItemMessageRequest(TypedDict, total=False):
+    """Request for ExpungeItemMessage."""
+    correlationId: str | None
+    sourceRefs: list[str] | None
+    workRef: str | None
+    taskMessageRef: str | None
+    root: str | None
+    tracker: str | None
+    id: Required[str]
+    messageId: Required[str]
+
+
+class ExpungeItemMessageResponse(TypedDict, total=False):
+    """Response for ExpungeItemMessage."""
+    status: Required[Status]
+    summary: Required[str]
+    resultRefs: list[str] | None
+    openQuestionRefs: list[str] | None
+    reason: Literal[
+        "tracker-unknown", "adapter-failed", "unsupported", "not-installed", "no-workspace",
+        "item-not-found", "message-not-found", "permission-denied", "outcome-unknown",
+    ] | None
+    exitCode: int | None
+    tracker: str | None
+    message: TaskMessage | None
 
 
 class StartNamedWorkRequest(TypedDict, total=False):
@@ -2320,7 +2391,7 @@ PROG = "dotdiw"
 # Its own, not the version of the tool it wraps. `--version` used to forward to
 # bd, whose answer then had bd's name rewritten to this one -- so the tool
 # reported another tool's version as its own.
-VERSION = "6.2.5"
+VERSION = "6.3.0"
 
 TOP_N = 3
 
@@ -3097,8 +3168,11 @@ def tracker_step(step: FormulaStep) -> TrackerStep:
 
 @journey("journey.run-a-tracker-command")
 def AddMessage(request: AddMessageRequest) -> AddMessageResponse:
-    """Append to the task thread, or reconcile the original submission."""
+    """Append to the task thread, or reconcile the original submission. A
+    prefix is a field of its own, never read from the body: the message it
+    marks is announced to nobody, and is read by asking for its prefix."""
     submission = request["submissionId"]
+    prefix = request.get("prefix")
     if (
         not re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", submission)
         or not request["body"].strip()
@@ -3109,6 +3183,8 @@ def AddMessage(request: AddMessageRequest) -> AddMessageResponse:
             "invalid-message",
             "Give a nonempty message and a valid submission ID.",
         )
+    if prefix is not None and not MESSAGE_PREFIX.fullmatch(prefix):
+        return failed_as(AddMessageResponse, "invalid-message", PREFIX_RULE)
     answer = invoke_tracker(
         "operation.write-item-message",
         {
@@ -3117,10 +3193,24 @@ def AddMessage(request: AddMessageRequest) -> AddMessageResponse:
             "id": request["id"],
             "body": request["body"],
             "submissionId": submission,
+            **({"prefix": prefix} if prefix is not None else {}),
         },
     )
     answer.pop("tracker", None)
     return cast(AddMessageResponse, answer)
+
+
+# A message's prefix: what its writer gives as a field of its own.
+MESSAGE_PREFIX = re.compile(r"[A-Za-z0-9._~-]{1,63}:\Z")
+PREFIX_RULE = (
+    "A prefix is a word of letters, digits, '.', '_', '~' or '-' and a colon, "
+    "as diary: or log:, at most 64 characters in all."
+)
+# A pour's name: what its pourer gives, as a submission ID is given.
+RUN_NAME = re.compile(r"[A-Za-z0-9._~-]{1,128}\Z")
+RUN_NAME_RULE = (
+    "A pour's name is 1 to 128 letters, digits, '.', '_', '~' or '-'. Nothing was poured."
+)
 
 
 @journey("journey.run-a-tracker-command")
@@ -3157,26 +3247,35 @@ def GetMessage(request: GetMessageRequest) -> GetMessageResponse:
 
 @journey("journey.run-a-tracker-command")
 def ListMessages(request: ListMessagesRequest) -> ListMessagesResponse:
-    """Page one task's discussion in creation order."""
+    """Page one task's discussion in the order the tracker recorded it: the
+    messages without a prefix, or, asked for by its prefix, every message
+    with that prefix, each as it was written; an expunged one as its mark."""
     limit = request.get("limit")
     limit = 50 if limit is None else limit
     if not 1 <= limit <= 100:
         return failed_as(ListMessagesResponse, "invalid-cursor", "The page size must be 1 to 100.")
+    prefix = request.get("prefix")
+    if prefix is not None and not MESSAGE_PREFIX.fullmatch(prefix):
+        return failed_as(ListMessagesResponse, "invalid-message", PREFIX_RULE)
     answer = invoke_tracker(
         "operation.read-item-messages",
-        {key: value for key, value in request.items() if key in ("root", "tracker", "id")},
+        {
+            key: value
+            for key, value in request.items()
+            if key in ("root", "tracker", "id", "prefix")
+        },
     )
     if answer["status"] != "completed":
         answer.pop("tracker", None)
         return cast(ListMessagesResponse, answer)
     thread = answer["threadId"]
-    messages: list[TaskMessage] = answer["messages"]
+    # Only what was asked for: without a prefix no prefixed message is shown.
+    messages: list[TaskMessage] = [m for m in answer["messages"] if m.get("prefix") == prefix]
     try:
-        keys = [
-            (datetime.datetime.fromisoformat(item["createdAt"]), item["messageId"])
-            for item in messages
-        ]
-        ordered = sorted(zip(keys, messages, strict=True), key=lambda row: row[0])
+        # The tracker answers in the order it recorded them; a stable sort by
+        # time keeps that order wherever two share a time.
+        stamps = [datetime.datetime.fromisoformat(item["createdAt"]) for item in messages]
+        ordered = sorted(zip(stamps, messages, strict=True), key=lambda row: row[0])
     except (TypeError, ValueError):
         return failed_as(
             ListMessagesResponse,
@@ -3189,11 +3288,18 @@ def ListMessages(request: ListMessagesRequest) -> ListMessagesResponse:
         )
     if cursor := request.get("cursor"):
         try:
-            owner, timestamp, previous = json.loads(base64.urlsafe_b64decode(cursor))
-            if owner != thread or not isinstance(previous, str):
+            position = json.loads(base64.urlsafe_b64decode(cursor))
+            if not isinstance(position, list) or len(position) not in (3, 4):
                 raise ValueError
-            boundary = (datetime.datetime.fromisoformat(timestamp), previous)
-            ordered = [row for row in ordered if row[0] > boundary]
+            owner, timestamp, previous = position[:3]
+            asked = position[3] if len(position) == 4 else None
+            if owner != thread or not isinstance(previous, str) or asked != prefix:
+                raise ValueError
+            boundary = datetime.datetime.fromisoformat(timestamp)
+            at = next((i for i, row in enumerate(ordered) if row[1]["messageId"] == previous), None)
+            ordered = (
+                ordered[at + 1 :] if at is not None else [r for r in ordered if r[0] > boundary]
+            )
         except (TypeError, ValueError):
             return failed_as(
                 ListMessagesResponse,
@@ -3207,9 +3313,10 @@ def ListMessages(request: ListMessagesRequest) -> ListMessagesResponse:
         "messages": [record for _, record in ordered[:limit]],
     }
     if len(ordered) > limit:
-        (stamp, last), _ = ordered[limit - 1]
+        stamp, last = ordered[limit - 1]
+        position = [thread, stamp.isoformat(), last["messageId"]]
         page["nextCursor"] = base64.urlsafe_b64encode(
-            json.dumps([thread, stamp.isoformat(), last]).encode()
+            json.dumps(position + ([prefix] if prefix is not None else [])).encode()
         ).decode()
     return page
 
@@ -3360,7 +3467,7 @@ def ReadNewMessages(request: ReadNewMessagesRequest) -> ReadNewMessagesResponse:
                             (child_id if native and child_id else child["id"], child_id, item["id"])
                         )
 
-        ordered: list[tuple[tuple[datetime.datetime, str, str], TaskMessage]] = []
+        ordered: list[tuple[tuple[datetime.datetime, str, int, str], TaskMessage]] = []
         threads: set[str] = set()
         for item_id, identity in candidates.items():
             try:
@@ -3393,8 +3500,10 @@ def ReadNewMessages(request: ReadNewMessagesRequest) -> ReadNewMessagesResponse:
                 scope = thread
             message_ids: set[str] = set()
             seen: set[str] = set()
-            discussion = []
-            for message in answer["messages"]:
+            # Each message with its place in the thread as the tracker recorded
+            # it, which orders messages posted within one second.
+            discussion: list[tuple[int, TaskMessage]] = []
+            for place, message in enumerate(answer["messages"]):
                 message_id = message["messageId"]
                 if not 0 < len(message_id) <= 512:
                     raise MessageReadError(
@@ -3405,18 +3514,23 @@ def ReadNewMessages(request: ReadNewMessagesRequest) -> ReadNewMessagesResponse:
                         "adapter-failed", "The tracker returned duplicate message IDs."
                     )
                 message_ids.add(message_id)
-                if marker := message_read_ids(message["body"]):
-                    posted_by = message["author"].get("id") or message["author"]["name"]
+                if message.get("prefix") is not None or message.get("expungedAt"):
+                    # Announced to nobody: a prefixed message is read by its
+                    # prefix alone, and an expunged one holds nothing to read.
+                    continue
+                written_by = message.get("author") or {}
+                if marker := message_read_ids(message.get("body") or ""):
+                    posted_by = written_by.get("id") or written_by.get("name")
                     if posted_by == reader:
                         seen.update(marker)
                 elif author is None or author in (
-                    message["author"].get("id"),
-                    message["author"]["name"],
+                    written_by.get("id"),
+                    written_by.get("name"),
                 ):
-                    discussion.append(message)
+                    discussion.append((place, message))
             ordered.extend(
-                ((stamp(message["createdAt"]), thread, message["messageId"]), message)
-                for message in discussion
+                ((stamp(message["createdAt"]), thread, place, message["messageId"]), message)
+                for place, message in discussion
                 if message["messageId"] not in seen
             )
         scope_key = digest_of(
@@ -3427,18 +3541,19 @@ def ReadNewMessages(request: ReadNewMessagesRequest) -> ReadNewMessagesResponse:
             try:
                 if len(cursor) > 4096:
                     raise ValueError
-                kind, cursor_viewer, previous_scope, time, thread, message_id = json.loads(
+                kind, cursor_viewer, previous_scope, time, thread, place, message_id = json.loads(
                     base64.b64decode(cursor, altchars=b"-_", validate=True)
                 )
                 if (
-                    kind != "messages-cursor-v1"
+                    kind != "messages-cursor-v2"
                     or cursor_viewer != viewer
                     or previous_scope != scope_key
                     or not isinstance(thread, str)
+                    or type(place) is not int
                     or not isinstance(message_id, str)
                 ):
                     raise ValueError
-                boundary = (stamp(time), thread, message_id)
+                boundary = (stamp(time), thread, place, message_id)
             except (TypeError, ValueError):
                 return failed_as(
                     ReadNewMessagesResponse,
@@ -3458,13 +3573,14 @@ def ReadNewMessages(request: ReadNewMessagesRequest) -> ReadNewMessagesResponse:
             "reader": reader,
         }
         if len(unread) > limit:
-            time, thread, message_id = page[-1][0]
+            time, thread, place, message_id = page[-1][0]
             position = [
-                "messages-cursor-v1",
+                "messages-cursor-v2",
                 viewer,
                 scope_key,
                 time.isoformat(),
                 thread,
+                place,
                 message_id,
             ]
             result["nextCursor"] = base64.urlsafe_b64encode(json.dumps(position).encode()).decode()
@@ -3534,6 +3650,36 @@ def MarkMessagesRead(request: MarkMessagesReadRequest) -> MarkMessagesReadRespon
         "messages": messages,
         "nextCursor": page.get("nextCursor"),
     }
+
+
+@journey("journey.run-a-tracker-command")
+def ExpungeMessage(request: ExpungeMessageRequest) -> ExpungeMessageResponse:
+    """Expunge a message by its id: its text gone for good, its mark in its
+    place, its submission taken still. Nothing on its task changes."""
+    answer = invoke_tracker(
+        "operation.expunge-item-message",
+        {
+            "root": request.get("root"),
+            "tracker": request.get("tracker"),
+            "id": request["id"],
+            "messageId": request["messageId"],
+        },
+    )
+    answer.pop("tracker", None)
+    if answer["status"] == "completed":
+        mark = answer.get("message") or {}
+        if (
+            mark.get("messageId") != request["messageId"]
+            or not mark.get("expungedAt")
+            or not mark.get("submissionId")
+            or {"body", "author"} & mark.keys()
+        ):
+            return failed_as(
+                ExpungeMessageResponse,
+                "adapter-failed",
+                "The tracker did not answer with the message's mark alone.",
+            )
+    return cast(ExpungeMessageResponse, answer)
 
 
 # An ETag, as AIP-154 has it: what a read answers of an item or a run, given
@@ -12171,6 +12317,9 @@ def NameTheWork(request: NameTheWorkRequest) -> NameTheWorkResponse:
 def PourProcedure(request: PourProcedureRequest) -> PourProcedureResponse:
     """Resolve a correlated submission before consulting a mutable provider."""
     root = request["root"]
+    run_name = request.get("name")
+    if run_name is not None and not (isinstance(run_name, str) and RUN_NAME.fullmatch(run_name)):
+        return failed_as(PourProcedureResponse, "invalid-name", RUN_NAME_RULE)
     correlation = request.get("correlationId")
     if not correlation:
         return pour_procedure_from(request)
@@ -12434,6 +12583,7 @@ def pour_procedure_from(
                     description=formula.get("desc") or None,
                     verifyUsing=list(formula.get("verifyUsing") or []),
                     **({"choice": formula["choice"]} if formula.get("choice") else {}),
+                    **({"name": request["name"]} if request.get("name") is not None else {}),
                 ),
             )
         finally:
@@ -12521,6 +12671,8 @@ def pour_procedure_from(
         out["choice"] = formula["choice"]
     if poured.get("guardId"):
         out["guardRef"] = str(poured["guardId"])
+    if poured.get("reused") and code == 0:
+        out["reused"] = True
     return out
 
 
@@ -12539,6 +12691,9 @@ POUR_REASONS = (
     "choice-unsupported",
     "bad-pick",
     "pick-unsupported",
+    "invalid-name",
+    "name-conflict",
+    "name-unsupported",
 )
 
 
@@ -13449,8 +13604,9 @@ DOOR: dict[str, DoorSpec] = {
         "body": "AddMessage",
         "visibility": "external-facing",
         "request": (
-            "body", "correlationId", "id", "json", "root", "sourceRefs",
-            "submissionId", "taskMessageRef", "tracker", "workRef",
+            "body", "correlationId", "id", "json", "prefix", "root",
+            "sourceRefs", "submissionId", "taskMessageRef", "tracker",
+            "workRef",
         ),
         "requestRequired": (
             "body", "id", "submissionId",
@@ -13657,6 +13813,24 @@ DOOR: dict[str, DoorSpec] = {
             "status", "summary",
         ),
     },
+    "operation.expunge-message": {
+        "body": "ExpungeMessage",
+        "visibility": "external-facing",
+        "request": (
+            "correlationId", "id", "json", "messageId", "root", "sourceRefs",
+            "taskMessageRef", "tracker", "workRef",
+        ),
+        "requestRequired": (
+            "id", "messageId",
+        ),
+        "response": (
+            "exitCode", "message", "openQuestionRefs", "reason", "resultRefs",
+            "status", "summary",
+        ),
+        "responseRequired": (
+            "status", "summary",
+        ),
+    },
     "operation.find-a-held-procedure": {
         "body": "FindAHeldProcedure",
         "visibility": "external-facing",
@@ -13764,7 +13938,7 @@ DOOR: dict[str, DoorSpec] = {
         "body": "ListMessages",
         "visibility": "external-facing",
         "request": (
-            "correlationId", "cursor", "id", "json", "limit", "root",
+            "correlationId", "cursor", "id", "json", "limit", "prefix", "root",
             "sourceRefs", "taskMessageRef", "tracker", "workRef",
         ),
         "requestRequired": (
@@ -13943,7 +14117,7 @@ DOOR: dict[str, DoorSpec] = {
         "visibility": "supporting",
         "request": (
             "correlationId", "formulaRef", "ident", "json", "moleculeRef",
-            "root", "sourceRefs", "tracker", "workRef",
+            "name", "root", "sourceRefs", "tracker", "workRef",
         ),
         "requestRequired": (
             "ident", "root",
@@ -13951,7 +14125,7 @@ DOOR: dict[str, DoorSpec] = {
         "response": (
             "calls", "choice", "claims", "exitCode", "formulaRef", "guardRef",
             "lastKnownAllocations", "moleculeRef", "openQuestionRefs",
-            "pickRefs", "reason", "resultRefs", "status", "stepRefs",
+            "pickRefs", "reason", "resultRefs", "reused", "status", "stepRefs",
             "stepRefsByKey", "summary", "tracker", "verifyUsing",
         ),
         "responseRequired": (
@@ -14449,10 +14623,13 @@ def witness_from(operation: str, request: Request, response: Response) -> None:
                     title=request.get("title"),
                 )
     elif operation == "operation.pour-procedure":
+        # A named pour asked again answers the run its name holds: nothing
+        # was poured, so nothing is logged.
         if (
             response.get("exitCode") == 0
             and response.get("formulaRef")
             and response.get("moleculeRef")
+            and not response.get("reused")
         ):
             work = request.get("workRef")
             if not work:
@@ -14657,6 +14834,24 @@ TRACKER_DOOR: dict[str, TrackerDoorSpec] = {
         ),
         "responseType": DescribeTrackerResponse,
     },
+    "operation.expunge-item-message": {
+        "request": (
+            "correlationId", "id", "messageId", "root", "sourceRefs",
+            "taskMessageRef", "tracker", "workRef",
+        ),
+        "requestRequired": (
+            "id", "messageId",
+        ),
+        "requestType": ExpungeItemMessageRequest,
+        "response": (
+            "exitCode", "message", "openQuestionRefs", "reason", "resultRefs",
+            "status", "summary", "tracker",
+        ),
+        "responseRequired": (
+            "status", "summary",
+        ),
+        "responseType": ExpungeItemMessageResponse,
+    },
     "operation.list-items": {
         "request": (
             "correlationId", "limit", "migrationInventory", "parent", "root",
@@ -14695,8 +14890,8 @@ TRACKER_DOOR: dict[str, TrackerDoorSpec] = {
     "operation.pour-steps": {
         "request": (
             "choice", "correlationId", "description", "formulaRef",
-            "moleculeRef", "root", "sourceRefs", "steps", "title", "tracker",
-            "trackerRef", "verifyUsing",
+            "moleculeRef", "name", "root", "sourceRefs", "steps", "title",
+            "tracker", "trackerRef", "verifyUsing",
         ),
         "requestRequired": (
             "formulaRef", "steps", "title",
@@ -14704,7 +14899,7 @@ TRACKER_DOOR: dict[str, TrackerDoorSpec] = {
         "requestType": PourStepsRequest,
         "response": (
             "exitCode", "guardId", "lastKnownAllocations", "openQuestionRefs",
-            "reason", "resultRefs", "rootId", "status", "stepIds",
+            "reason", "resultRefs", "reused", "rootId", "status", "stepIds",
             "stepIdsByKey", "summary", "tracker",
         ),
         "responseRequired": (
@@ -14714,7 +14909,7 @@ TRACKER_DOOR: dict[str, TrackerDoorSpec] = {
     },
     "operation.read-item-messages": {
         "request": (
-            "correlationId", "id", "messageId", "root", "sourceRefs",
+            "correlationId", "id", "messageId", "prefix", "root", "sourceRefs",
             "taskMessageRef", "tracker", "workRef",
         ),
         "requestRequired": (
@@ -14843,9 +15038,9 @@ TRACKER_DOOR: dict[str, TrackerDoorSpec] = {
     },
     "operation.write-item-message": {
         "request": (
-            "afterMessageId", "body", "correlationId", "id", "readBy", "root",
-            "sourceRefs", "submissionId", "taskMessageRef", "tracker",
-            "workRef",
+            "afterMessageId", "body", "correlationId", "id", "prefix",
+            "readBy", "root", "sourceRefs", "submissionId", "taskMessageRef",
+            "tracker", "workRef",
         ),
         "requestRequired": (
             "body", "id", "submissionId",
@@ -14866,7 +15061,7 @@ TRACKER_DOOR: dict[str, TrackerDoorSpec] = {
 TRACKER_SKELETON = '''"""A tracker adapter for dotdiw: <NAME>.
 
 Run `dotdiw tracker check ./<NAME>.py`. It says which operations are left to
-answer, and the file is compatible when all 15 pass. Each operation takes one
+answer, and the file is compatible when all 16 pass. Each operation takes one
 dict and returns one. Read the fields its docstring names and answer with those
 alone; a star marks a required field. A module runs in dotdiw's own interpreter,
 so it may import the standard library and nothing else.
@@ -14993,12 +15188,13 @@ def pour_steps(request: Record) -> Record:
     exists under it with its needs as edges.
 
     Takes: formulaRef*, root, title*, steps*, description, verifyUsing,
-    choice.
-    Answers: status*, summary*, rootId, stepIds, reason, exitCode, guardId,
-    stepIdsByKey, lastKnownAllocations.
+    choice, name.
+    Answers: status*, summary*, rootId, stepIds, reused, reason, exitCode,
+    guardId, stepIdsByKey, lastKnownAllocations.
     Reasons: tracker-unknown, adapter-failed, no-workspace, no-steps,
     step-not-found, not-installed, cycle, duplicate-step, bad-choice,
-    choice-unsupported, pick-unsupported, bad-pick.
+    choice-unsupported, pick-unsupported, bad-pick, invalid-name,
+    name-conflict, name-unsupported.
     """
     raise NotImplementedError("pour_steps")
 
@@ -15116,8 +15312,8 @@ def write_item_message(request: Record) -> Record:
     """Write or reconcile a message against the exact task allocation. Write or
     reconcile a message against the exact task allocation.
 
-    Takes: taskMessageRef, root, id*, body*, submissionId*, afterMessageId,
-    readBy.
+    Takes: taskMessageRef, root, id*, body*, submissionId*, prefix,
+    afterMessageId, readBy.
     Answers: status*, summary*, reason, exitCode, message, submissionId.
     Reasons: tracker-unknown, adapter-failed, unsupported, not-installed,
     no-workspace, item-not-found, message-not-found, invalid-message,
@@ -15132,7 +15328,7 @@ def read_item_messages(request: Record) -> Record:
     """Read the visible discussion from the exact task allocation. Read the
     visible discussion from the exact task allocation.
 
-    Takes: taskMessageRef, root, id*, messageId.
+    Takes: taskMessageRef, root, id*, messageId, prefix.
     Answers: status*, summary*, reason, exitCode, messages, threadId,
     allocationIdentity.
     Reasons: tracker-unknown, adapter-failed, unsupported, not-installed,
@@ -15141,6 +15337,21 @@ def read_item_messages(request: Record) -> Record:
     changed-since-read.
     """
     raise NotImplementedError("read_item_messages")
+
+
+@journey("journey.answer-through-the-tracker")
+def expunge_item_message(request: Record) -> Record:
+    """Expunge a message from the exact task allocation. The adapter removes the
+    text from the task and from every history it keeps, and keeps the
+    message's mark.
+
+    Takes: taskMessageRef, root, id*, messageId*.
+    Answers: status*, summary*, reason, exitCode, message.
+    Reasons: tracker-unknown, adapter-failed, unsupported, not-installed,
+    no-workspace, item-not-found, message-not-found, permission-denied,
+    outcome-unknown.
+    """
+    raise NotImplementedError("expunge_item_message")
 
 
 TRACKER = {
@@ -15168,6 +15379,7 @@ TRACKER = {
         "operation.record-pick": record_pick,
         "operation.write-item-message": write_item_message,
         "operation.read-item-messages": read_item_messages,
+        "operation.expunge-item-message": expunge_item_message,
     },
     "extras": {},
 }
@@ -15236,6 +15448,7 @@ TRACKER_ANSWERS = {
     "operation.ready-items": ("items",),
     "operation.write-item-message": ("message", "submissionId"),
     "operation.read-item-messages": ("messages", "threadId"),
+    "operation.expunge-item-message": ("message",),
 }
 
 MESSAGE_OPERATIONS = {"operation.write-item-message", "operation.read-item-messages"}
@@ -15313,8 +15526,13 @@ def register_tracker(name: str, table: Any) -> None:
             )
         table = dict(table, info=info, operations=operations)
     # Choices are an optional capability of interface 4. Older adapters keep
-    # answering formulas without them and refuse a choice before a pour.
-    optional = {"operation.record-choice", "operation.record-pick"} | MESSAGE_OPERATIONS
+    # answering formulas without them and refuse a choice before a pour; one
+    # without expunging is refused an expunge before it is asked.
+    optional = {
+        "operation.record-choice",
+        "operation.record-pick",
+        "operation.expunge-item-message",
+    } | MESSAGE_OPERATIONS
     missing = sorted(set(TRACKER_DOOR) - optional - set(operations))
     if missing:
         raise DoorError("tracker %s lacks %s" % (name, ", ".join(missing)))
@@ -15342,6 +15560,10 @@ def register_tracker(name: str, table: Any) -> None:
         raise DoorError("tracker %s declares picks but lacks operation.record-pick" % name)
     if info.get("messages") and not MESSAGE_OPERATIONS <= operations.keys():
         raise DoorError("tracker %s declares messages but lacks a discussion operation" % name)
+    if info.get("expunges") and "operation.expunge-item-message" not in operations:
+        raise DoorError(
+            "tracker %s declares expunges but lacks operation.expunge-item-message" % name
+        )
     for key in ("name", "version", "origin"):
         if not info.get(key):
             raise DoorError('tracker %s: "%s" is missing from its info' % (name, key))
@@ -15976,6 +16198,51 @@ def asked_of_the_tracker(operation: str, request: Request) -> Response:
     ):
         response = failed_as(
             dict, "unsupported", "The tracker %s does not support comments." % name
+        )
+    elif operation == "operation.expunge-item-message" and (
+        not adapter["operations"].get(operation) or not adapter["info"].get("expunges")
+    ):
+        response = failed_as(
+            dict, "unsupported", "The tracker %s cannot expunge a message; nothing changed." % name
+        )
+    elif (
+        operation in MESSAGE_OPERATIONS
+        and request.get("prefix") is not None
+        and not adapter["info"].get("prefixes")
+    ):
+        response = failed_as(
+            dict,
+            "unsupported",
+            "The tracker %s cannot keep a message's prefix apart; nothing was %s."
+            % (name, "posted" if operation == "operation.write-item-message" else "read"),
+        )
+    elif (
+        operation == "operation.write-item-message"
+        and type(limit := adapter["info"].get("messageBytes")) is int
+        and len(request["body"].encode("utf-8", "surrogatepass")) > limit
+    ):
+        response = failed_as(
+            dict,
+            "invalid-message",
+            "The tracker %s takes a message of at most %d bytes whole, and this one is %d; "
+            "nothing was posted."
+            % (name, limit, len(request["body"].encode("utf-8", "surrogatepass"))),
+        )
+    elif (
+        operation == "operation.pour-steps"
+        and request.get("name") is not None
+        and not (isinstance(request["name"], str) and RUN_NAME.fullmatch(request["name"]))
+    ):
+        response = failed_as(dict, "invalid-name", RUN_NAME_RULE)
+    elif (
+        operation == "operation.pour-steps"
+        and request.get("name") is not None
+        and not adapter["info"].get("namedRuns")
+    ):
+        response = failed_as(
+            dict,
+            "name-unsupported",
+            "The tracker %s cannot keep a pour's name; nothing was poured." % name,
         )
     elif pouring_picks and not adapter["info"].get("picks") and adapter is not BEADS:
         response = failed_as(
@@ -17087,6 +17354,31 @@ def conformance_scenario(
     def pour_and_calls() -> None:
         pour()
         calls()
+        named()
+
+    def named() -> None:
+        steps = [{"id": "one", "title": "One"}, {"id": "two", "title": "Two", "needs": ["one"]}]
+        name = "check-" + uuid.uuid4().hex
+        first = ask("pour-steps", formulaRef="mol-named", title="Named", steps=steps, name=name)
+        if not (ask("describe-tracker").get("info") or {}).get("namedRuns"):
+            expect(
+                first.get("reason") == "name-unsupported" and not first.get("rootId"),
+                "an adapter that cannot keep a pour's name refuses before pouring",
+            )
+            return
+        expect(first["status"] == "completed", "poured under a name: %s" % first["summary"])
+        again = ask("pour-steps", formulaRef="mol-named", title="Named", steps=steps, name=name)
+        expect(
+            again["status"] == "completed"
+            and again.get("reused") is True
+            and (again["rootId"], again["stepIds"]) == (first["rootId"], first["stepIds"]),
+            "the same name and pour answer the one run, and pour nothing",
+        )
+        other = ask("pour-steps", formulaRef="mol-other", title="Other", steps=steps, name=name)
+        expect(
+            other.get("reason") == "name-conflict" and not other.get("rootId"),
+            "the same name with another pour is refused before anything is poured",
+        )
 
     def choices() -> None:
         info = ask("describe-tracker").get("info") or {}
@@ -17331,6 +17623,51 @@ def conformance_scenario(
         separate = ask("read-item-messages", id=held["a"], messageId=comment["messageId"])
         expect(separate.get("messages") == [], "a comment ID cannot read a different task's thread")
 
+    def expunge_comment() -> None:
+        info = ask("describe-tracker").get("info") or {}
+        if not info.get("messages"):
+            return
+        task = held["closed"]
+        if not info.get("expunges"):
+            declined = ask("expunge-item-message", id=task, messageId=held["message"]["messageId"])
+            expect(declined.get("reason") == "unsupported", "an adapter without expunges refuses")
+            return
+        kept = {"prefix": "Check.v1:"} if info.get("prefixes") else {}
+        request = dict(id=task, body="Expunged text", submissionId=uuid.uuid4().hex, **kept)
+        posted = ask("write-item-message", **request)
+        expect(posted["status"] == "completed", "posted to expunge: %s" % posted["summary"])
+        message = posted["message"]
+        expect(message.get("prefix") == kept.get("prefix"), "a prefix comes back as it was written")
+        if kept:
+            plain = ask("read-item-messages", id=task)
+            expect(
+                message["messageId"] not in [m["messageId"] for m in plain.get("messages") or []],
+                "a prefixed message is not among the task's messages without its prefix",
+            )
+            found = ask("read-item-messages", id=task, prefix="Check.v1:")
+            expect(found.get("messages") == [message], "its prefix reads the prefixed message")
+        mark = ask("expunge-item-message", id=task, messageId=message["messageId"])
+        shown = mark.get("message") or {}
+        expect(
+            mark["status"] == "completed"
+            and not {"body", "author"} & shown.keys()
+            and shown.get("submissionId") == request["submissionId"]
+            and shown.get("prefix") == kept.get("prefix")
+            and shown.get("createdAt") == message["createdAt"]
+            and bool(shown.get("expungedAt"))
+            and bool((shown.get("expungedBy") or {}).get("name")),
+            "an expunged message leaves its mark alone",
+        )
+        exact = ask("read-item-messages", id=task, messageId=message["messageId"])
+        expect(exact.get("messages") == [shown], "a look-up shows the mark")
+        again = ask("expunge-item-message", id=task, messageId=message["messageId"])
+        expect(again.get("message") == shown, "expunging again returns the mark unchanged")
+        retaken = ask("write-item-message", **request)
+        expect(
+            retaken.get("reason") == "submission-conflict",
+            "the submission of an expunged message stays taken",
+        )
+
     for operation, body in (
         ("operation.open-tracker", open_tracker),
         ("operation.describe-tracker", describe),
@@ -17347,6 +17684,7 @@ def conformance_scenario(
         ("operation.record-pick", picks),
         ("operation.write-item-message", write_comment),
         ("operation.read-item-messages", read_comments),
+        ("operation.expunge-item-message", expunge_comment),
     ):
         check(operation, body)
     return results
@@ -21586,6 +21924,20 @@ def beads_read_item_comments(request: ReadItemMessagesRequest) -> ReadItemMessag
 
 
 @journey("journey.answer-through-the-tracker")
+def beads_expunge_item_message(
+    request: ExpungeItemMessageRequest,
+) -> ExpungeItemMessageResponse:
+    """operation.expunge-item-message: refused. Beads keeps every comment in
+    its Dolt history, which dotdiw cannot rewrite, so a text posted there
+    cannot be made gone for good; nothing is expunged, and nothing changes."""
+    return failed_as(
+        ExpungeItemMessageResponse,
+        "unsupported",
+        "This tracker keeps every message in its history, so none can be expunged there.",
+    )
+
+
+@journey("journey.answer-through-the-tracker")
 def beads_write_item_comment(request: WriteItemMessageRequest) -> WriteItemMessageResponse:
     response = WriteItemMessageResponse
     root = request.get("root")
@@ -21670,8 +22022,11 @@ def beads_reconcile_comment(request: WriteItemMessageRequest) -> WriteItemMessag
     )
     if (
         len(observed) == 1
-        and observed[0]["body"] == request["body"]
-        and (not request.get("readBy") or request["readBy"] == observed[0]["author"]["name"])
+        and observed[0].get("body") == request["body"]
+        and (
+            not request.get("readBy")
+            or request["readBy"] == (observed[0].get("author") or {"name": None})["name"]
+        )
     ):
         return {
             "status": "completed",
@@ -29458,6 +29813,7 @@ BEADS = {
         "operation.record-values": beads_record_values,
         "operation.write-item-message": beads_write_item_comment,
         "operation.read-item-messages": beads_read_item_comments,
+        "operation.expunge-item-message": beads_expunge_item_message,
         "operation.record-pick": beads_record_pick,
         "operation.record-choice": beads_record_choice,
         "operation.ready-items": beads_ready,
@@ -29546,6 +29902,23 @@ CREATE TABLE IF NOT EXISTS task_comments (
     created_at TEXT NOT NULL
 )
 """
+# A message's prefix and its mark, in columns a store gains the first time
+# it needs them (local_hold_message_fields).
+LOCAL_MESSAGE_FIELDS = ("prefix", "expunged_at", "expunged_by")
+LOCAL_MESSAGE_BYTES = 1 << 20  # the most of a message's text, in UTF-8, the store takes
+# Each pour's name, the run made under it and what it was poured from.
+LOCAL_RUN_NAMES = """
+CREATE TABLE IF NOT EXISTS run_names (
+    name TEXT PRIMARY KEY,
+    digest TEXT NOT NULL,
+    root TEXT NOT NULL,
+    step_ids TEXT NOT NULL,
+    created_at TEXT NOT NULL
+)
+"""
+# What a named pour is poured from: the same name asked again with the same
+# answers the run, and with any other is refused.
+LOCAL_RUN_NAMED_BY = ("formulaRef", "title", "description", "verifyUsing", "steps", "choice")
 LOCAL_STATUSES = ("open", "in_progress", "blocked", "closed")
 LOCAL_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 LOCAL_NO_WORKSPACE = ("no-workspace", "This checkout has no tracker; init adopts it.", 1)
@@ -29599,6 +29972,9 @@ def local_connect(root: str | None) -> sqlite3.Connection | None:
     conn = sqlite3.connect(store, timeout=LOCAL_WAIT_SECONDS)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # What a write frees is overwritten with zeros, so that an expunged
+    # message's text stays nowhere in the file.
+    conn.execute("PRAGMA secure_delete = ON")
     marker = "SELECT value FROM meta WHERE key = 'required-work-basis'"
     columns = local_columns(conn)
     upgrade = "choice_records" in columns and (
@@ -29689,13 +30065,38 @@ def local_fetch(conn: sqlite3.Connection, ident: str) -> sqlite3.Row | None:
 
 
 def local_comment(row: sqlite3.Row, item: str) -> TaskMessage:
-    return {
+    """A message as the interface has it: with its submission, and its prefix
+    where it has one; an expunged one as its mark, with nothing of its text."""
+    held = row.keys()
+    message: TaskMessage = {
         "messageId": row["comment_id"],
         "itemId": item,
-        "body": row["body"],
-        "author": {"name": row["author"], "verified": False},
         "createdAt": row["created_at"],
+        "submissionId": row["submission_id"],
     }
+    if "prefix" in held and row["prefix"] is not None:
+        message["prefix"] = row["prefix"]
+    if "expunged_at" in held and row["expunged_at"]:
+        message["expungedAt"] = row["expunged_at"]
+        message["expungedBy"] = {"name": row["expunged_by"], "verified": False}
+    else:
+        message["body"] = row["body"]
+        message["author"] = {"name": row["author"], "verified": False}
+    return message
+
+
+def local_message_fields(conn: sqlite3.Connection) -> set[str]:
+    return {r["name"] for r in conn.execute("PRAGMA table_info(task_comments)")}
+
+
+def local_hold_message_fields(conn: sqlite3.Connection) -> None:
+    """A store whose messages never had a prefix or were expunged has no place
+    for either: the columns are added, empty, in the transaction that needs
+    them, so that a store that never uses them stays as it was."""
+    held = local_message_fields(conn)
+    for column in LOCAL_MESSAGE_FIELDS:
+        if column not in held:
+            conn.execute("ALTER TABLE task_comments ADD COLUMN %s TEXT" % column)
 
 
 @journey("journey.answer-through-the-tracker")
@@ -29703,6 +30104,14 @@ def local_write_item_comment(request: WriteItemMessageRequest) -> WriteItemMessa
     response = WriteItemMessageResponse
     root = request.get("root")
     submission = request["submissionId"]
+    prefix = request.get("prefix")
+    if len(request["body"].encode("utf-8", "surrogatepass")) > LOCAL_MESSAGE_BYTES:
+        return failed_as(
+            response,
+            "invalid-message",
+            "The store takes a message of at most %d bytes whole; nothing was posted."
+            % LOCAL_MESSAGE_BYTES,
+        )
     try:
         conn = local_connect(root)
         if conn is None:
@@ -29715,6 +30124,8 @@ def local_write_item_comment(request: WriteItemMessageRequest) -> WriteItemMessa
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS comments_by_task ON task_comments(item_allocation)"
             )
+            if prefix is not None:
+                local_hold_message_fields(conn)
             author = configured_actor(root) or "local"
             if request.get("readBy") and request["readBy"] != author:
                 return failed_as(response, "changed-since-read", "The tracker reader changed.")
@@ -29730,10 +30141,17 @@ def local_write_item_comment(request: WriteItemMessageRequest) -> WriteItemMessa
             row = conn.execute(
                 "SELECT * FROM task_comments WHERE submission_id = ?", (submission,)
             ).fetchone()
-            if row is not None and (row["item_allocation"], row["body"]) != (
-                item["allocation_id"],
-                request["body"],
-            ):
+            if row is not None and "expunged_at" in row.keys() and row["expunged_at"]:
+                return failed_as(
+                    response,
+                    "submission-conflict",
+                    "That submission belongs to an expunged message, and stays taken.",
+                )
+            if row is not None and (
+                row["item_allocation"],
+                row["body"],
+                row["prefix"] if "prefix" in row.keys() else None,
+            ) != (item["allocation_id"], request["body"], prefix):
                 return failed_as(
                     response,
                     "submission-conflict",
@@ -29741,7 +30159,9 @@ def local_write_item_comment(request: WriteItemMessageRequest) -> WriteItemMessa
                 )
             if row is None:
                 conn.execute(
-                    "INSERT INTO task_comments VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO task_comments (submission_id, comment_id, item_allocation, "
+                    "body, author, created_at%s) VALUES (?, ?, ?, ?, ?, ?%s)"
+                    % ((", prefix", ", ?") if prefix is not None else ("", "")),
                     (
                         submission,
                         str(uuid.uuid4()),
@@ -29749,7 +30169,8 @@ def local_write_item_comment(request: WriteItemMessageRequest) -> WriteItemMessa
                         request["body"],
                         author,
                         local_now(),
-                    ),
+                    )
+                    + ((prefix,) if prefix is not None else ()),
                 )
                 row = conn.execute(
                     "SELECT * FROM task_comments WHERE submission_id = ?", (submission,)
@@ -29779,11 +30200,24 @@ def local_read_item_comments(request: ReadItemMessagesRequest) -> ReadItemMessag
                 return failed_as(response, "item-not-found", "No task has that address.")
             rows = []
             if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'task_comments'").fetchone():
-                rows = conn.execute(
-                    "SELECT * FROM task_comments WHERE item_allocation = ? "
-                    "AND (? IS NULL OR comment_id = ?)",
-                    (item["allocation_id"], request.get("messageId"), request.get("messageId")),
-                ).fetchall()
+                # In the order recorded. Without a prefix, only the messages
+                # that have none; with one, only those with it; by its ID, a
+                # message whatever its prefix.
+                prefix, message_id = request.get("prefix"), request.get("messageId")
+                query = "SELECT * FROM task_comments WHERE item_allocation = ?"
+                values: list[Any] = [item["allocation_id"]]
+                if message_id is not None:
+                    query += " AND comment_id = ?"
+                    values.append(message_id)
+                if "prefix" in local_message_fields(conn):
+                    if prefix is not None:
+                        query += " AND prefix = ?"
+                        values.append(prefix)
+                    elif message_id is None:
+                        query += " AND prefix IS NULL"
+                elif prefix is not None:
+                    query += " AND 0"
+                rows = conn.execute(query + " ORDER BY rowid", values).fetchall()
             return {
                 "status": "completed",
                 "summary": "Read the discussion.",
@@ -29791,6 +30225,58 @@ def local_read_item_comments(request: ReadItemMessagesRequest) -> ReadItemMessag
                 "threadId": item["allocation_id"],
                 "allocationIdentity": item["allocation_id"],
                 "messages": [local_comment(row, item["id"]) for row in rows],
+            }
+    except sqlite3.Error as error:
+        return local_refused(response, error)
+
+
+@journey("journey.answer-through-the-tracker")
+def local_expunge_item_message(
+    request: ExpungeItemMessageRequest,
+) -> ExpungeItemMessageResponse:
+    """operation.expunge-item-message: the message's text and its author
+    overwritten, in a store that zeroes what a write frees, and its mark kept
+    in its place: its prefix, its submission, its time, the time of the
+    expunging and who expunged it. Expunged already, the mark comes back as
+    it is. Nothing on the task changes."""
+    response = ExpungeItemMessageResponse
+    root = request.get("root")
+    try:
+        conn = local_connect(root)
+        if conn is None:
+            return failed_as(response, *LOCAL_NO_WORKSPACE)
+        with contextlib.closing(conn), local_write(conn):
+            item = local_fetch(conn, request["id"])
+            if item is None:
+                return failed_as(response, "item-not-found", "No task has that address.")
+            missing = failed_as(
+                response, "message-not-found", "No message has that ID on this task."
+            )
+            if not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'task_comments'"
+            ).fetchone():
+                return missing
+            row = conn.execute(
+                "SELECT * FROM task_comments WHERE item_allocation = ? AND comment_id = ?",
+                (item["allocation_id"], request["messageId"]),
+            ).fetchone()
+            if row is None:
+                return missing
+            if not ("expunged_at" in row.keys() and row["expunged_at"]):
+                local_hold_message_fields(conn)
+                conn.execute(
+                    "UPDATE task_comments SET body = '', author = '', expunged_at = ?, "
+                    "expunged_by = ? WHERE submission_id = ?",
+                    (local_now(), configured_actor(root) or "local", row["submission_id"]),
+                )
+                row = conn.execute(
+                    "SELECT * FROM task_comments WHERE submission_id = ?", (row["submission_id"],)
+                ).fetchone()
+            return {
+                "status": "completed",
+                "summary": "Expunged the message; its mark stays.",
+                "exitCode": 0,
+                "message": local_comment(row, item["id"]),
             }
     except sqlite3.Error as error:
         return local_refused(response, error)
@@ -30786,6 +31272,10 @@ def local_describe(request: DescribeTrackerRequest) -> DescribeTrackerResponse:
             "nests": True,
             "choices": True,
             "messages": True,
+            "prefixes": True,
+            "expunges": True,
+            "messageBytes": LOCAL_MESSAGE_BYTES,
+            "namedRuns": True,
             "picks": True,
             "extras": ["upgrade", "publish-migrated-run"],
             "publishesRunInventory": True,
@@ -30986,6 +31476,33 @@ def local_pour(request: PourStepsRequest) -> PourStepsResponse:
         return failed_as(PourStepsResponse, *LOCAL_NO_WORKSPACE)
     try:
         with local_write(conn):
+            run_name = request.get("name")
+            asked = digest_of({key: request.get(key) for key in LOCAL_RUN_NAMED_BY})
+            if run_name is not None:
+                # One run under one name: the name's row is written with the
+                # run, under the store's write lock, so a second pour waits
+                # for the first and then reads its row.
+                conn.execute(LOCAL_RUN_NAMES)
+                named = conn.execute(
+                    "SELECT * FROM run_names WHERE name = ?", (run_name,)
+                ).fetchone()
+                if named is not None and named["digest"] != asked:
+                    return failed_as(
+                        PourStepsResponse,
+                        "name-conflict",
+                        "The name %s holds %s, poured from another formula or other values. "
+                        "Nothing was poured." % (run_name, named["root"]),
+                    )
+                if named is not None:
+                    return {
+                        "status": "completed",
+                        "summary": "The name %s holds this run, %s. Nothing was poured."
+                        % (run_name, named["root"]),
+                        "rootId": named["root"],
+                        "stepIds": json.loads(named["step_ids"]),
+                        "reused": True,
+                        "exitCode": 0,
+                    }
             conn.execute("CREATE INDEX IF NOT EXISTS items_run ON items(run)")
             now = local_now()
             root_id = local_new_id(conn)
@@ -31112,6 +31629,18 @@ def local_pour(request: PourStepsRequest) -> PourStepsResponse:
                     "UPDATE items SET dependency_revision = NULL WHERE run = ?", (root_id,)
                 )
             local_publish(conn, root_id, ids.values())
+            if run_name is not None:
+                conn.execute(
+                    "INSERT INTO run_names (name, digest, root, step_ids, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (
+                        run_name,
+                        asked,
+                        root_id,
+                        json.dumps([ids[step_named(s)] for s in steps]),
+                        now,
+                    ),
+                )
     except sqlite3.OperationalError as e:
         return local_refused(PourStepsResponse, e)
     finally:
@@ -32063,6 +32592,10 @@ LOCAL = {
         "version": VERSION,
         "interface": TRACKER_INTERFACE,
         "messages": True,
+        "prefixes": True,
+        "expunges": True,
+        "messageBytes": LOCAL_MESSAGE_BYTES,
+        "namedRuns": True,
         "origin": "shipped",
         "nativeNeeds": True,
         "nests": True,
@@ -32084,6 +32617,7 @@ LOCAL = {
         "operation.record-values": local_record_values,
         "operation.write-item-message": local_write_item_comment,
         "operation.read-item-messages": local_read_item_comments,
+        "operation.expunge-item-message": local_expunge_item_message,
         "operation.ready-items": local_ready,
         "operation.record-choice": local_record_choice,
         "operation.record-pick": local_record_pick,
@@ -32520,6 +33054,8 @@ def show_pour(request: Request, response: Response) -> None:
             ]
         if response.get("guardRef"):
             answer["guardId"] = response["guardRef"]
+        if response.get("reused"):
+            answer["reused"] = True
         print(json.dumps(answer, indent=2, ensure_ascii=False))
         if response["status"] != "completed":
             sys.stderr.write("%s: %s\n" % (PROG, response["summary"]))
@@ -32528,6 +33064,9 @@ def show_pour(request: Request, response: Response) -> None:
         sys.stderr.write("%s: %s\n" % (PROG, response["summary"]))
     elif response["status"] != "completed":
         sys.stderr.write("%s: %s\n" % (PROG, response["summary"]))
+    elif response.get("moleculeRef") and response.get("reused"):
+        print("\u2713 %s" % response["summary"])
+        print("  Root issue: %s" % response["moleculeRef"])
     elif response.get("moleculeRef"):
         made = 1 + len(response.get("stepRefs") or [])
         made += sum(len(c.get("stepRefs") or []) for c in called)
@@ -32976,11 +33515,26 @@ def show_discussion(request: Request, response: Response) -> None:
         return
     comments = [response["message"]] if response.get("message") else response.get("messages") or []
     for comment in comments:
+        prefix = "" if comment.get("prefix") is None else " (%s)" % comment["prefix"]
+        if comment.get("expungedAt"):
+            print(
+                "%s [%s]%s posted at %s, expunged at %s by %s"
+                % (
+                    comment["itemId"],
+                    comment["messageId"],
+                    prefix,
+                    comment["createdAt"],
+                    comment["expungedAt"],
+                    (comment.get("expungedBy") or {}).get("name"),
+                )
+            )
+            continue
         print(
-            "%s [%s] %s at %s\n%s"
+            "%s [%s]%s %s at %s\n%s"
             % (
                 comment["itemId"],
                 comment["messageId"],
+                prefix,
                 comment["author"]["name"],
                 comment["createdAt"],
                 comment["body"],
@@ -33004,6 +33558,7 @@ SHOW = {
     "operation.list-messages": show_discussion,
     "operation.read-new-messages": show_discussion,
     "operation.mark-messages-read": show_discussion,
+    "operation.expunge-message": show_discussion,
     "operation.record-the-pick": show_pick,
     "operation.record-the-choice": show_choice,
     "operation.list-trackers": show_trackers,
@@ -33052,12 +33607,14 @@ CREATE_VALUES = {
 }
 CREATE_SWITCHES = {"--json": "json", "-q": "quiet", "--quiet": "quiet", "--silent": "quiet"}
 CREATE_USAGE = "%s create <title> [-p <0-4>] [--parent <id>] [-d <description>] [--json] [-q]"
-POUR_USAGE = "%s formula pour <formula> [--json]"
+POUR_USAGE = "%s formula pour <formula> [--name <name>] [--json]"
 CLAIM_USAGE = "%s claim <id> [label: value ...] [--json]"
-MESSAGE_USAGE = "%s message <id> <body> [--submission-id <id>] [--json]"
+MESSAGE_USAGE = "%s message <id> <body> [--prefix <prefix>] [--submission-id <id>] [--json]"
 MESSAGES_USAGE = (
     "%s messages [<id>] [--tree] [--from <sender>] [--cursor <cursor>] [--limit <n>] [--json]"
+    " | messages <id> --all [--prefix <prefix>] | messages <id> --message <id>"
 )
+MESSAGE_EXPUNGE_USAGE = "%s messages expunge <id> --message <messageId> [--json]"
 MESSAGE_READ_USAGE = (
     "%s messages read [<id>] [--tree] [--from <sender>] [--cursor <cursor>] [--limit <n>] [--json]"
 )
@@ -33077,7 +33634,14 @@ TRACKER_USAGE = (
 HELP = {
     "message": (
         MESSAGE_USAGE,
-        "Post a task comment and return its ID and author. Use - for standard input.",
+        "Post a task comment and return its ID and author. Use - for standard input. "
+        "A message given --prefix is announced to nobody: no unread list, notice or history "
+        "shows it; messages <id> --all --prefix <prefix> reads them, in the order posted.",
+    ),
+    "messages expunge": (
+        MESSAGE_EXPUNGE_USAGE,
+        "Expunge a message by its ID: its text is gone for good, its mark stays in its place, "
+        "and its submission ID stays taken.",
     ),
     "messages": (
         MESSAGES_USAGE,
@@ -33089,7 +33653,10 @@ HELP = {
         "Show unread messages and mark the displayed page as read.",
     ),
     "comment": (MESSAGE_USAGE, "Post a task message."),
-    "comments": ("%s comments <id> [--comment <id>] [--json]", "Read task message history."),
+    "comments": (
+        "%s comments <id> [--comment <id>] [--prefix <prefix>] [--json]",
+        "Read task message history.",
+    ),
     "pick": (
         PICK_USAGE,
         "Read an inline pick or a run's picks. Report pass, filter-out, or undetermined for "
@@ -33510,9 +34077,29 @@ def main() -> int:
         legacy = argv[0] in ("comment", "comments")
         writing = argv[0] in ("message", "comment") or argv[:2] == ["comments", "add"]
         marking = argv[:2] == ["messages", "read"]
+        if argv[:2] == ["messages", "expunge"]:
+            fields, words, refused = own_flags(
+                argv[2:], {"--message": "messageId"}, {"--json": "json"}, 1
+            )
+            if refused or not words or "messageId" not in fields:
+                sys.stderr.write(
+                    "%s: %s. %s\n"
+                    % (
+                        PROG,
+                        refused or "name one task and the message to expunge",
+                        MESSAGE_EXPUNGE_USAGE % PROG,
+                    )
+                )
+                return 2
+            return int(
+                invoke(
+                    "operation.expunge-message",
+                    {"root": root, "tracker": tracker, "id": words[0], **fields},
+                )["exitCode"]
+            )
         args = argv[2:] if marking or argv[:2] == ["comments", "add"] else argv[1:]
         message_flags = (
-            {"--submission-id": "submissionId", "--body": "body"}
+            {"--submission-id": "submissionId", "--body": "body", "--prefix": "prefix"}
             if writing
             else {
                 "--cursor": "cursor",
@@ -33520,6 +34107,7 @@ def main() -> int:
                 "--message": "messageId",
                 "--from": "author",
                 "--author": "author",
+                "--prefix": "prefix",
             }
         )
         switches = {"--json": "json"}
@@ -33543,6 +34131,11 @@ def main() -> int:
                 )
             if "messageId" in fields and {"cursor", "limit"} & fields.keys():
                 refused = refused or "select a single message or a page"
+            if "prefix" in fields and (not entire_thread or "messageId" in fields):
+                refused = refused or (
+                    "a prefixed message is never unread: read it by its task with --all "
+                    "--prefix, or by its ID with --message"
+                )
             if "limit" in fields:
                 try:
                     fields["limit"] = int(fields["limit"])
@@ -33554,7 +34147,15 @@ def main() -> int:
             return 2
         if writing:
             body = words[1] if len(words) == 2 else fields["body"]
-            fields["body"] = sys.stdin.read() if body == "-" and len(words) == 2 else body
+            if body == "-" and len(words) == 2:
+                # Exactly as written: read as bytes, so no line ending is
+                # translated on the way in.
+                try:
+                    body = sys.stdin.buffer.read().decode("utf-8")
+                except UnicodeDecodeError:
+                    sys.stderr.write("%s: the message on standard input is not UTF-8.\n" % PROG)
+                    return 2
+            fields["body"] = body
             fields.setdefault("submissionId", uuid.uuid4().hex)
         message_request = {"root": root, "tracker": tracker, **fields}
         if words:
@@ -33886,7 +34487,7 @@ def main() -> int:
         return 2
 
     if len(argv) > 2 and argv[1] == "pour" and argv[0] in ("formula", "mol"):
-        fields, _, refused = own_flags(argv[3:], {}, {"--json": "json"}, 0)
+        fields, _, refused = own_flags(argv[3:], {"--name": "name"}, {"--json": "json"}, 0)
         if refused is not None:
             sys.stderr.write("%s: formula pour: %s. %s\n" % (PROG, refused, POUR_USAGE % PROG))
             return 2
@@ -33898,6 +34499,7 @@ def main() -> int:
                     "ident": argv[2],
                     "json": bool(fields.get("json")),
                     "tracker": tracker,
+                    **({"name": fields["name"]} if "name" in fields else {}),
                 },
             )["exitCode"]
         )

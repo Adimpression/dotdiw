@@ -6240,8 +6240,8 @@ class TheTrackerCommands(unittest.TestCase):
         self.assertRegex(lines[1], rf"^  local\s+{local_version}\s+shipped\s+\(this checkout\)$")
         code, out = self.repo.dotdiw("tracker", "check", "local", env=env)
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.count("  pass  operation."), 15, out)
-        self.assertIn("\u2713 local passed 15 of 15.", out)
+        self.assertEqual(out.count("  pass  operation."), 16, out)
+        self.assertIn("\u2713 local passed 16 of 16.", out)
         self.assertEqual(
             sorted(os.listdir(os.path.join(self.repo.home, ".dotdiw"))),
             [self.repo.key()],
@@ -6270,7 +6270,7 @@ class TheTrackerCommands(unittest.TestCase):
         self.assertEqual(code, 0, out)
         code, out = self.repo.dotdiw("tracker", "check", "beads")
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 beads passed 15 of 15.", out)
+        self.assertIn("\u2713 beads passed 16 of 16.", out)
         self.assertEqual(
             sorted(os.listdir(os.path.join(self.repo.home, ".dotdiw"))), [self.repo.key()]
         )
@@ -6816,7 +6816,7 @@ class ABoundWriteWaitsWhileACheckRuns(unittest.TestCase):
         ran = json.loads(p.stdout.splitlines()[-1])
         self.assertFalse(ran["early"], "the bound write ran while the check ran alone")
         self.assertEqual(ran["made"], "completed", ran)
-        self.assertEqual(ran["checked"], "local passed 15 of 15.", ran)
+        self.assertEqual(ran["checked"], "local passed 16 of 16.", ran)
         self.assertEqual(ran["titles"], ["Meant for the checkout"], ran)
 
 
@@ -6924,7 +6924,7 @@ class ThePlacesAModuleIsFound(PrefixCase):
         self.assertIn("loaded, from %s" % path, self.line_of("acme", out)[0])
         code, out = self.run_tool("tracker", "check", "acme")
         self.assertEqual(code, 0, out)
-        self.assertIn("✓ acme passed 15 of 15.", out)
+        self.assertIn("✓ acme passed 16 of 16.", out)
         code, out = self.run_tool("init", "--tracker", "acme", "--prefix", "a")
         self.assertEqual(code, 0, out)
         code, out = self.run_tool("create", "Work on acme")
@@ -7101,8 +7101,8 @@ class ThePlacesAModuleIsFound(PrefixCase):
         path = self.module(os.path.join(self.repo, "sub"), "acme", ACME)
         code, out = self.run_tool("tracker", "check", "./sub/acme.py")
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.count("  pass  operation."), 15, out)
-        self.assertIn("\u2713 acme passed 15 of 15.", out)
+        self.assertEqual(out.count("  pass  operation."), 16, out)
+        self.assertIn("\u2713 acme passed 16 of 16.", out)
         self.assertEqual(self.left_in_the_home_directory(), [], "nothing is installed")
         self.assertEqual(os.listdir(os.path.dirname(path)), ["acme.py"], "nothing beside it")
 
@@ -7158,21 +7158,21 @@ class ThePlacesAModuleIsFound(PrefixCase):
         self.module(self.repo, "acme", ACME)
         code, out = self.run_tool("tracker", "check", "acme.py")
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 acme passed 15 of 15.", out)
+        self.assertIn("\u2713 acme passed 16 of 16.", out)
 
     def test_a_file_is_checked_outside_any_repository(self):
         outside = os.path.join(self.top, "outside")
         self.module(outside, "acme", ACME)
         code, out = self.run_tool("tracker", "check", "./acme.py", cwd=outside)
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 acme passed 15 of 15.", out)
+        self.assertIn("\u2713 acme passed 16 of 16.", out)
 
     def test_a_path_is_what_is_checked_when_the_name_is_also_installed(self):
         self.module(self.homed, "acme", "def broken(:\n")
         self.module(self.repo, "acme", ACME)
         code, out = self.run_tool("tracker", "check", "./acme.py")
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 acme passed 15 of 15.", out)
+        self.assertIn("\u2713 acme passed 16 of 16.", out)
 
     def test_a_file_whose_operations_all_raise_gets_a_line_each(self):
         raising = "OPERATIONS = %r\n" % sorted(
@@ -7200,7 +7200,7 @@ class ThePlacesAModuleIsFound(PrefixCase):
         self.module(self.repo, "acme", raising)
         code, out = self.run_tool("tracker", "check", "./acme.py")
         self.assertEqual(code, 1, out)
-        self.assertEqual(out.count("  FAIL  operation."), 15, out)
+        self.assertEqual(out.count("  FAIL  operation."), 16, out)
         self.assertIn("\u2717 acme failed at operation.open-tracker", out)
         self.assertNotIn("Traceback", out)
         self.assertEqual(self.left_in_the_home_directory(), [])
@@ -7501,7 +7501,7 @@ class TheFileATrackerStartsFrom(PrefixCase):
             self.assertNotIn(internal, text)
         code, out = self.run_tool("tracker", "check", "./acme.py")
         self.assertEqual(code, 1, out)
-        self.assertEqual(out.count("  FAIL  operation."), 15, out)
+        self.assertEqual(out.count("  FAIL  operation."), 16, out)
         self.assertNotIn("Traceback", out)
 
     def test_the_table_the_guide_shows_is_one_this_dotdiw_loads(self):
@@ -25744,8 +25744,14 @@ class TheHelpOfDotdiwsOwnCommands(unittest.TestCase):
         for args, usage in (
             (("claim", "--help"), "dotdiw claim <id> [label: value ...] [--json]"),
             (("claim", "x-1", "-h"), "dotdiw claim <id>"),
-            (("formula", "pour", "--help"), "dotdiw formula pour <formula> [--json]"),
-            (("mol", "pour", "mol-x", "--help"), "dotdiw formula pour <formula> [--json]"),
+            (
+                ("formula", "pour", "--help"),
+                "dotdiw formula pour <formula> [--name <name>] [--json]",
+            ),
+            (
+                ("mol", "pour", "mol-x", "--help"),
+                "dotdiw formula pour <formula> [--name <name>] [--json]",
+            ),
             (("create", "--help"), "dotdiw create <title>"),
             (("init", "--help"), "dotdiw init [--tracker <name>]"),
             (("check", "--help"), "dotdiw check"),
@@ -29874,6 +29880,121 @@ class LocalTaskComments(CommentScenario, unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertEqual(json.JSONDecoder().raw_decode(output)[0]["reason"], "submission-conflict")
         self.assertEqual(self.comments_call("comments", ident)["comments"], [])
+
+    def refused(self, *args: str) -> str:
+        code, output = self.workspace.dotdiw(*args, "--json")
+        self.assertEqual(code, 1, output)
+        return str(json.JSONDecoder().raw_decode(output)[0]["reason"])
+
+    def test_a_prefixed_message_is_announced_to_nobody_and_given_back_as_written(self):
+        item = self.comments_call("create", "Diary")["id"]
+        plain = self.comments_call("message", item, "Reviewed")["message"]
+        text = "mood: steady\r\ndone:\n  - expunge a note\n"
+        posted = self.comments_call(
+            "message", item, "--body", text, "--prefix", "Diary.v2:", "--submission-id", "d1"
+        )["message"]
+        self.assertEqual((posted["prefix"], posted["body"]), ("Diary.v2:", text))
+        self.assertNotIn("prefix", plain)
+        self.assertEqual(self.comments_call("messages", item)["messages"], [plain])
+        self.assertEqual(self.comments_call("messages", item, "--all")["messages"], [plain])
+        self.assertEqual(self.comments_call("messages")["messages"], [plain])
+        asked = self.comments_call("messages", item, "--all", "--prefix", "Diary.v2:")
+        self.assertEqual(asked["messages"], [posted])
+        self.assertEqual(
+            self.comments_call("messages", item, "--all", "--prefix", "diary.v2:")["messages"], []
+        )
+        self.assertEqual(
+            self.comments_call("messages", item, "--message", posted["messageId"])["message"],
+            posted,
+        )
+        # The same submission is the one message, and nothing else.
+        again = ("message", item, "--body", text, "--submission-id", "d1")
+        self.assertEqual(self.comments_call(*again, "--prefix", "Diary.v2:")["message"], posted)
+        self.assertEqual(self.refused(*again, "--prefix", "diary.v2:"), "submission-conflict")
+        self.assertEqual(self.refused(*again), "submission-conflict")
+        self.assertEqual(self.refused("message", item, "x", "--prefix", "diary"), "invalid-message")
+        code, output = self.workspace.dotdiw("messages", item, "--prefix", "Diary.v2:")
+        self.assertEqual(code, 2, output)
+        # Standard input is taken byte for byte, line endings included.
+        p = subprocess.run(
+            [sys.executable, "-I", DOTDIW, "message", item, "-", "--prefix", "log:", "--json"],
+            cwd=self.workspace.path,
+            env=self.workspace.env,
+            input=b"event: started\r\nby: test\r\n",
+            capture_output=True,
+        )
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(json.loads(p.stdout)["message"]["body"], "event: started\r\nby: test\r\n")
+
+    def test_an_expunged_message_leaves_its_mark_and_its_submission_taken(self):
+        item = self.comments_call("create", "Expunged")["id"]
+        before = self.comments_call("show", item)
+        secret = "secret-" + os.urandom(8).hex()
+        posted = self.comments_call(
+            "message", item, secret, "--prefix", "Diary:", "--submission-id", "e1"
+        )["message"]
+        kept = self.comments_call("message", item, "kept", "--prefix", "Diary:")["message"]
+        mark = self.comments_call("messages", "expunge", item, "--message", posted["messageId"])
+        shown = mark["message"]
+        self.assertEqual(
+            {k: shown[k] for k in ("messageId", "prefix", "submissionId", "createdAt")},
+            {k: posted[k] for k in ("messageId", "prefix", "submissionId", "createdAt")},
+        )
+        self.assertTrue(shown["expungedAt"] and shown["expungedBy"]["name"])
+        self.assertFalse({"body", "author"} & shown.keys())
+        self.assertEqual(
+            self.comments_call("messages", item, "--all", "--prefix", "Diary:")["messages"],
+            [shown, kept],
+        )
+        self.assertEqual(
+            self.comments_call("messages", item, "--message", posted["messageId"])["message"],
+            shown,
+        )
+        self.assertEqual(
+            self.comments_call("messages", "expunge", item, "--message", posted["messageId"])[
+                "message"
+            ],
+            shown,
+        )
+        self.assertEqual(
+            self.refused("message", item, secret, "--prefix", "Diary:", "--submission-id", "e1"),
+            "submission-conflict",
+        )
+        self.assertEqual(
+            self.refused("messages", "expunge", item, "--message", "absent"), "message-not-found"
+        )
+        self.assertEqual(self.comments_call("show", item)["etag"], before["etag"])
+        for name in os.listdir(self.workspace.workspace()):
+            path = os.path.join(self.workspace.workspace(), name)
+            if os.path.isfile(path):
+                with open(path, "rb") as fh:
+                    self.assertNotIn(secret.encode(), fh.read(), name)
+
+    def test_a_named_pour_is_one_run(self):
+        self.workspace.write("ship.formula.toml", PROVED)
+        self.workspace.write("six.formula.toml", SIX_STEPS)
+        first = self.comments_call("formula", "pour", "mol-ship-the-package", "--name", "r-1")
+        self.assertNotIn("reused", first)
+        again = self.comments_call("formula", "pour", "mol-ship-the-package", "--name", "r-1")
+        self.assertTrue(again["reused"])
+        self.assertEqual((again["rootId"], again["stepIds"]), (first["rootId"], first["stepIds"]))
+        code, output = self.workspace.dotdiw(
+            "formula", "pour", "mol-ship-the-package", "--name", "r-1"
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("holds this run", output)
+        code, output = self.workspace.dotdiw("formula", "pour", "mol-six-steps", "--name", "r-1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("holds %s, poured from another formula" % first["rootId"], output)
+        code, output = self.workspace.dotdiw("mol", "pour", "mol-six-steps", "--name", "r 1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("A pour's name is 1 to 128 letters", output)
+        runs = [
+            item
+            for item in self.comments_call("list", "--all")
+            if item["title"].startswith("mol-") or item["id"] == first["rootId"]
+        ]
+        self.assertEqual([item["id"] for item in runs], [first["rootId"]])
 
 
 @uses("bd")

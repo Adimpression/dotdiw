@@ -12,7 +12,7 @@ import (
 // The operations a capability is needed for. A tracker that lacks one answers
 // them only as unsupported (decisions.cue).
 _capabilityOps: {
-	messages: ["add-message", "get-message", "list-messages", "write-item-message", "read-item-messages", "read-new-messages", "mark-messages-read"]
+	messages: ["add-message", "get-message", "list-messages", "write-item-message", "read-item-messages", "read-new-messages", "mark-messages-read", "expunge-message", "expunge-item-message"]
 	choices: ["record-choice", "record-the-choice"]
 	picks: ["record-pick", "record-the-pick"]
 }

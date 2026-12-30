@@ -6217,7 +6217,7 @@ class TheHostedAdapter(unittest.TestCase):
         self.assertRegex(out, r"(?m)^  jira\s+.*loaded, from %s$" % re.escape(path))
         code, out = self.run_tool(tool, "tracker", "check", "jira")
         self.assertEqual(code, 0, out)
-        self.assertIn("\u2713 jira passed 15 of 15.", out)
+        self.assertIn("\u2713 jira passed 16 of 16.", out)
 
     def test_it_is_listed_with_no_credentials_and_no_network(self):
         """What a package's test block sees under `brew test`."""
@@ -6244,8 +6244,8 @@ class TheHostedAdapter(unittest.TestCase):
         self.assertRegex(out, rf"(?m)^  local\s+{local_version}\s+shipped\s+\(this checkout\)$")
         code, out = self.home.dotdiw("tracker", "check", "jira")
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.count("  pass  operation."), 15, out)
-        self.assertIn("✓ jira passed 15 of 15.", out)
+        self.assertEqual(out.count("  pass  operation."), 16, out)
+        self.assertIn("✓ jira passed 16 of 16.", out)
         projects = {f["project"]["key"] for f in self.site.stub.issues.values()}
         self.assertEqual(projects, {"CHK"}, "the check fills its declared project and nothing else")
         self.assertNotIn(TOKEN, out)

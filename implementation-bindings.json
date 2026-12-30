@@ -1,7 +1,7 @@
 {
   "trackerInterface": {
     "number": 5,
-    "digest": "10ead1ad4d5110fa"
+    "digest": "9346befaa5df0917"
   },
   "implementationBindings": [
     {
@@ -634,6 +634,22 @@
       "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.read-item-messages]."
     },
     {
+      "bindingId": "impl.beads-expunge-item-message",
+      "operationId": "operation.expunge-item-message",
+      "implementationUnit": "promise_bindings::BeadsExpungeItemMessage",
+      "implementationMode": "external-product-call-only",
+      "privateHelpersUsed": false,
+      "notes": "The tracker answers through dotdiw::TRACKERS[beads][operations][operation.expunge-item-message]."
+    },
+    {
+      "bindingId": "impl.local-expunge-item-message",
+      "operationId": "operation.expunge-item-message",
+      "implementationUnit": "promise_bindings::LocalExpungeItemMessage",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false,
+      "notes": "The tracker answers through dotdiw::TRACKERS[local][operations][operation.expunge-item-message]."
+    },
+    {
       "bindingId": "impl.read-new-messages",
       "operationId": "operation.read-new-messages",
       "implementationUnit": "promise_bindings::ReadNewMessages",
@@ -644,6 +660,13 @@
       "bindingId": "impl.mark-messages-read",
       "operationId": "operation.mark-messages-read",
       "implementationUnit": "promise_bindings::MarkMessagesRead",
+      "implementationMode": "inline-body",
+      "privateHelpersUsed": false
+    },
+    {
+      "bindingId": "impl.expunge-message",
+      "operationId": "operation.expunge-message",
+      "implementationUnit": "promise_bindings::ExpungeMessage",
       "implementationMode": "inline-body",
       "privateHelpersUsed": false
     }

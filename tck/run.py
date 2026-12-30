@@ -73,6 +73,7 @@ class Product:
 
     def __init__(self, binary: Path, tracker: str):
         self.module = load(binary, "tck_product")
+        self.binary = binary
         self.tracker = tracker
         self.routes: dict[str, Any] = {}
 
@@ -87,14 +88,19 @@ class Product:
             return ws, []
         return ws, text.splitlines()
 
-    def invoke(self, name: str, request: dict[str, Any], root: Path) -> dict[str, Any]:
-        operation = "operation." + name
-        entry = self.routes[name]
-        fields = entry["request"]
+    def complete(self, name: str, request: dict[str, Any], root: Path) -> None:
+        """Give the request the root and tracker its operation takes, unless
+        the case gave its own; the request kept as evidence is this one."""
+        fields = self.routes[name]["request"]
         if "root" in fields:
             request.setdefault("root", str(root))
         if "tracker" in fields:
             request.setdefault("tracker", self.tracker)
+
+    def invoke(self, name: str, request: dict[str, Any], root: Path) -> dict[str, Any]:
+        operation = "operation." + name
+        entry = self.routes[name]
+        self.complete(name, request, root)
         if entry["route"] == "tracker":
             answer = self.module.invoke(BRIDGE, {"operation": operation, "request": request})
             return dict(answer["response"])
@@ -115,37 +121,138 @@ def resolve(value: Any, known: dict[str, Any]) -> Any:
 
 
 def execute(
-    product: Product, events: list[dict[str, Any]], root: Path, context: dict[str, Any]
+    product: Product,
+    events: list[dict[str, Any]],
+    root: Path,
+    context: dict[str, Any],
+    workers: dict[str, dict[str, str]] | None = None,
 ) -> tuple[dict[str, Any], int]:
+    """Make the case's calls in order. A call the case's own worker makes
+    alone is made here; one a second worker makes, and the calls that share a
+    race, are each made by a worker process of their own, the calls of a race
+    released at the same moment once every worker is ready."""
     order: list[str] = []
     replies: dict[str, Any] = {}
     requests: dict[str, Any] = {}
     witness: dict[str, list[dict[str, Any]]] = {}
     seen: dict[str, int] = {}
     calls = 0
-    for event in events:
-        label = event["name"]
+    at = 0
+    while at < len(events):
+        group = [events[at]]
+        race = events[at].get("race")
+        while (
+            race and at + len(group) < len(events) and events[at + len(group)].get("race") == race
+        ):
+            group.append(events[at + len(group)])
+        at += len(group)
+        labels = [event["name"] for event in group]
+        alone = len(group) == 1 and not race and group[0].get("worker", "first") == "first"
         try:
-            request = resolve(event.get("request", {}), {"context": context, **replies})
-            calls += 1
-            requests[label] = request
-            replies[label] = product.invoke(event["call"], request, root)
+            asked = [
+                resolve(event.get("request", {}), {"context": context, **replies})
+                for event in group
+            ]
+            calls += len(group)
+            requests.update(zip(labels, asked, strict=True))
+            if alone:
+                replies[labels[0]] = product.invoke(group[0]["call"], asked[0], root)
+            else:
+                answers = at_once(product, group, asked, root, workers or {})
+                replies.update(zip(labels, answers, strict=True))
         except Exception as error:
-            replies[label] = {
-                "status": "execution-error",
-                "detail": f"{type(error).__name__}: {error}",
-            }
-        # What the door logged while answering this call, and nothing earlier.
+            for label in labels:
+                replies.setdefault(
+                    label,
+                    {"status": "execution-error", "detail": f"{type(error).__name__}: {error}"},
+                )
+        # What the door logged while answering these calls, and nothing
+        # earlier, in this worker's log: a race's lines go to its first call.
         ws, lines = product.witnessed(root)
         fresh = lines[seen.get(ws or "", 0) :]
         seen[ws or ""] = len(lines)
-        witness[label] = [
-            {key: value for key, value in json.loads(line).items() if key not in VOLATILE}
-            for line in fresh
-            if line.strip()
-        ]
-        order.append(label)
+        for index, label in enumerate(labels):
+            witness[label] = [
+                {key: value for key, value in json.loads(line).items() if key not in VOLATILE}
+                for line in (fresh if index == 0 else [])
+                if line.strip()
+            ]
+            order.append(label)
     return {"order": order, "requests": requests, "replies": replies, "witness": witness}, calls
+
+
+READY, GO, REPLY = "ready", "go", "reply "
+RACE_SECONDS = 300
+
+
+def at_once(
+    product: Product,
+    group: list[dict[str, Any]],
+    asked: list[dict[str, Any]],
+    root: Path,
+    workers: dict[str, dict[str, str]],
+) -> list[dict[str, Any]]:
+    """Each call by a worker process of its own: each loads the product and
+    says it is ready, and once all are, all are told to go together."""
+    started = []
+    for event, request in zip(group, asked, strict=True):
+        product.complete(event["call"], request, root)
+        task = {
+            "binary": str(product.binary),
+            "tracker": product.tracker,
+            "routes": product.routes,
+            "call": event["call"],
+            "request": request,
+            "root": str(root),
+            "settings": workers[event.get("worker", "first")],
+        }
+        process = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--call"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=root,
+        )
+        assert process.stdin is not None and process.stdout is not None
+        process.stdin.write(json.dumps(task) + "\n")
+        process.stdin.flush()
+        started.append(process)
+    for process in started:
+        assert process.stdout is not None
+        line = process.stdout.readline().strip()
+        if line != READY:
+            raise RuntimeError(f"a worker did not get ready: {line or process.stderr.read()}")
+    for process in started:
+        assert process.stdin is not None
+        process.stdin.write(GO + "\n")
+        process.stdin.flush()
+    answers = []
+    for process in started:
+        out, err = process.communicate(timeout=RACE_SECONDS)
+        said = [line for line in out.splitlines() if line.startswith(REPLY)]
+        if not said:
+            raise RuntimeError(f"a worker gave no reply: {err.strip()}")
+        answers.append(json.loads(said[-1][len(REPLY) :]))
+    return answers
+
+
+def call_alone() -> int:
+    """A worker of its own: told one call, it loads the product, says it is
+    ready, waits for the word, makes the call and says its reply."""
+    task = json.loads(sys.stdin.readline())
+    root = Path(task["root"])
+    with environment(task["settings"], root):
+        product = Product(Path(task["binary"]), task["tracker"])
+        product.routes = task["routes"]
+        print(READY, flush=True)
+        sys.stdin.readline()
+        try:
+            reply = product.invoke(task["call"], task["request"], root)
+        except Exception as error:
+            reply = {"status": "execution-error", "detail": f"{type(error).__name__}: {error}"}
+    print(REPLY + json.dumps(reply), flush=True)
+    return 0
 
 
 class Sandbox:
@@ -157,6 +264,9 @@ class Sandbox:
         self.binary = binary
         self.site: Any = None
         self.external: dict[str, str] = {}
+        # Whether a second worker shares this machine's store (the profile's
+        # sharedStore), known once the probe has run.
+        self.shared = True
 
     def __enter__(self) -> Sandbox:
         if self.args.jira_fixture:
@@ -175,9 +285,9 @@ class Sandbox:
         if self.site:
             self.site.close()
 
-    def case(self, index: int) -> tuple[Path, dict[str, Any], dict[str, str]]:
+    def case(self, index: int) -> tuple[Path, dict[str, Any], dict[str, str], dict[str, str]]:
         base = Path(tempfile.mkdtemp(prefix="case-", dir=self.directory))
-        root, home = base / "repo", base / "home"
+        root, home, elsewhere = base / "repo", base / "home", base / "second-home"
         root.mkdir()
         home.mkdir()
         git(root, "init", "--quiet", "--initial-branch=main")
@@ -190,12 +300,13 @@ class Sandbox:
                 shutil.copy(fixture, root / f"{fixture.stem}.formula.toml")
         git(root, "add", ".")
         git(root, "commit", "--quiet", "--allow-empty", "-m", "Install TCK fixtures")
-        adapters = home / ".dotdiw" / "trackers"
-        adapters.mkdir(parents=True)
-        if self.site:
-            shutil.copy(self.binary.parent / "trackers" / "jira.py", adapters / "jira.py")
-        for path in self.args.adapter:
-            shutil.copy(path, adapters / path.name)
+        for place in (home, elsewhere):
+            adapters = place / ".dotdiw" / "trackers"
+            adapters.mkdir(parents=True)
+            if self.site:
+                shutil.copy(self.binary.parent / "trackers" / "jira.py", adapters / "jira.py")
+            for path in self.args.adapter:
+                shutil.copy(path, adapters / path.name)
         # The built-in local fixture partitions its in-memory site by this key.
         prefix = (self.args.prefix + f"{index:05d}").upper()
         settings = {
@@ -204,21 +315,24 @@ class Sandbox:
             "DOTDIW_WITNESS": "1",
             **self.external,
         }
-        return root, {"prefix": prefix, "root": str(root)}, settings
+        # A second worker: another process on this machine where the store
+        # is here, another machine, with a home of its own, where it is not.
+        second = dict(settings, HOME=str(home if self.shared else elsewhere))
+        return root, {"prefix": prefix, "root": str(root)}, settings, second
 
 
 def worker(
-    args: tuple[list[dict[str, Any]], tuple[Path, dict[str, Any], dict[str, str]]],
+    args: tuple[list[dict[str, Any]], tuple[Path, dict[str, Any], dict[str, str], dict[str, str]]],
     *,
     binary: Path,
     tracker: str,
     routes: dict[str, Any],
 ) -> tuple[dict[str, Any], int]:
-    events, (root, context, settings) = args
+    events, (root, context, settings, second) = args
     with environment(settings, root):
         product = Product(binary, tracker)
         product.routes = routes
-        return execute(product, events, root, context)
+        return execute(product, events, root, context, {"first": settings, "second": second})
 
 
 def sources(idl_path: Path) -> list[Path]:
@@ -321,6 +435,13 @@ def main() -> int:
                 }
             )
             profile["checks"] = bool(info.get("checkTarget"))
+            # A tracker that names a store on this machine shares it with a
+            # second worker here; one that names none is a site, which a
+            # second worker reaches from another machine.
+            profile["sharedStore"] = bool(evidence["replies"]["describe"].get("path"))
+            sandbox.shared = profile["sharedStore"]
+            limit = info.get("messageBytes")
+            profile["messageBytes"] = limit if type(limit) is int and limit > 0 else 0
             # Only a peer that says it cannot recover allocations is taken
             # at its word: one that does not say keeps none to recover.
             peer = evidence["replies"].get("describe-peer", {}).get("info") or {}
@@ -433,6 +554,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--call"]:
+        sys.exit(call_alone())
     try:
         sys.exit(main())
     except subprocess.CalledProcessError as error:

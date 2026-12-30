@@ -110,6 +110,16 @@ a simple adapter offers nothing.
 `operations` holds the eleven required operations by their ids, and may also
 hold `operation.record-choice` and `operation.record-pick`. Each operation is
 a callable of exactly one parameter named `request`.
+An adapter with messages holds `operation.write-item-message` and
+`operation.read-item-messages`, and says `messages: true`. In `info` it also
+says what it keeps: `prefixes: true` when it keeps a message's prefix as a
+field of its own, out of every list but a read by that prefix; `expunges:
+true`, with `operation.expunge-item-message`, when it can make a message's text
+gone for good and keep its mark; `namedRuns: true` when it keeps a pour's
+name and gives back the run made under it; and `messageBytes`, how many UTF-8
+bytes of a message's text it takes whole. dotdiw refuses a prefixed message,
+an expunging, a named pour or a longer text for a tracker that does not say
+so, before its adapter is asked.
 `extras` holds callables of one `request` by name for what the interface does
 not cover. dotdiw calls these by name: `forward`, with every command it does
 not own and does not refuse, and, for a close, a `mark` and the ids it is
