@@ -37,14 +37,21 @@ histories: {for name, docs in input if !strings.HasSuffix(name, ".jsonl") if doc
 #HistoryMessage: {
 	message:    string
 	submission: string
-	body:       string
-	author:     string
+	// As its poster wrote it; null where none was given.
+	prefix: *null | string
+	// An expunged message is its mark alone: nothing of its text or author.
+	expunged: *false | bool
+	if !expunged {
+		body:   string
+		author: string
+	}
 }
 #HistoryEvent: {
 	operation: "create-item" | "show-item" | "list-items" | "ready-items" | "close-item" |
 		"update-item" | "add-need" | "record-values" | "record-claim" |
 		"open-tracker" | "describe-tracker" | "add-message" | "write-item-message" |
-		"get-message" | "list-messages" | "read-item-messages"
+		"get-message" | "list-messages" | "read-item-messages" | "expunge-message" |
+		"expunge-item-message"
 	request: {[string]: _}
 	reply: {status: #Status, summary: string, ...}
 	saved: #HistoryState
@@ -224,6 +231,10 @@ histories: {for name, docs in input if !strings.HasSuffix(name, ".jsonl") if doc
 		let discussion = request.id
 		let oldItem = previous[discussion]
 		let newItem = persisted[discussion]
+		let wanted = {
+			prefix: *null | string
+			if request.prefix != _|_ {prefix: request.prefix}
+		}.prefix
 		let priorPosts = [for id, item in previous for posted in item.messages
 			if posted.submission == request.submissionId {{issue: id, stored: posted}}]
 		if len(priorPosts) == 0 {
@@ -236,27 +247,73 @@ histories: {for name, docs in input if !strings.HasSuffix(name, ".jsonl") if doc
 			history: list.Concat([oldItem.messages, [{
 				message:    reply.message.messageId
 				submission: request.submissionId
+				prefix:     wanted
 				body:       request.body
 				author:     reply.message.author.name
 			}]]) & newItem.messages
-			body: request.body & reply.message.body
+			body:   request.body & reply.message.body
+			prefix: (#GivenPrefix & {found: reply.message}).prefix & wanted
+			// Saved with the prefix as written, or none: compared, not merged,
+			// so a prefix left out of what was saved is not taken for one kept.
+			let savedPost = [for note in newItem.messages if note.message == reply.message.messageId {note}]
+			savedOnce: true & (len(savedPost) == 1)
+			if len(savedPost) == 1 {savedPrefix: true & (savedPost[0].prefix == wanted)}
 		}
 		if len(priorPosts) == 1 {
 			let original = priorPosts[0]
-			if original.issue == discussion && original.stored.body == request.body {
+			// The same text under the same prefix on the same task, while the
+			// message stands; its body is read only where it still has one.
+			let storedBody = {
+				body: *"" | string
+				if !original.stored.expunged {body: original.stored.body}
+			}.body
+			let same = original.issue == discussion && !original.stored.expunged &&
+				storedBody == request.body && original.stored.prefix == wanted
+			if same {
 				status:   "completed" & reply.status
 				replayed: original.stored.message & reply.message.messageId
 				thread:   discussion & reply.message.itemId
-				body:     original.stored.body & reply.message.body
+				body:     storedBody & reply.message.body
 				author:   original.stored.author & reply.message.author.name
 			}
-			if original.issue != discussion || original.stored.body != request.body {
+			if !same {
 				status: ("failed" | "blocked") & reply.status
 				reason: "submission-conflict" & reply.reason
 			}
 			history: oldItem.messages & newItem.messages
 		}
 		uniquePrior: true & (len(priorPosts) <= 1)
+		unchangedTask: newItem & {title: oldItem.title, status: oldItem.status, parent: oldItem.parent
+			assignee: oldItem.assignee, needs: oldItem.needs, values: oldItem.values
+		}
+		protected: #HistoryAgreement & {before: previous, after: persisted, excluded: [discussion]}
+	}
+	if entry.operation == "expunge-message" || entry.operation == "expunge-item-message" {
+		let discussion = request.id
+		let oldItem = previous[discussion]
+		let newItem = persisted[discussion]
+		let targets = [for note in oldItem.messages if note.message == request.messageId {note}]
+		if len(targets) == 0 {
+			status:  ("failed" | "blocked") & reply.status
+			reason:  "message-not-found" & reply.reason
+			history: oldItem.messages & newItem.messages
+		}
+		if len(targets) == 1 {
+			let target = targets[0]
+			let marked = {message: target.message, submission: target.submission, prefix: target.prefix, expunged: true}
+			status: "completed" & reply.status
+			// Its text gone, its mark in its place, every other message as it was.
+			history: [for note in oldItem.messages {
+				[if note.message == request.messageId {marked}, note][0]
+			}] & newItem.messages
+			mark: #ReturnedMessage & {expected: marked, found: reply.message, task: discussion}
+			let kept = [for note in newItem.messages if note.message == request.messageId {note}]
+			markOnce: true & (len(kept) == 1)
+			if len(kept) == 1 {
+				markPrefix:   true & (kept[0].prefix == target.prefix)
+				markExpunged: true & kept[0].expunged
+			}
+		}
 		unchangedTask: newItem & {title: oldItem.title, status: oldItem.status, parent: oldItem.parent
 			assignee: oldItem.assignee, needs: oldItem.needs, values: oldItem.values
 		}
@@ -269,7 +326,15 @@ histories: {for name, docs in input if !strings.HasSuffix(name, ".jsonl") if doc
 			id: *null | string
 			if request.messageId != _|_ {id: request.messageId}
 		}.id
-		let matches = [for note in notes if filterId == null || filterId == note.message {note}]
+		let filterPrefix = {
+			prefix: *null | string
+			if request.prefix != _|_ {prefix: request.prefix}
+		}.prefix
+		// By its ID, a message whatever its prefix; otherwise only the
+		// messages with the prefix asked for, none asked for meaning none.
+		let matches = [for note in notes
+			if filterId == null || filterId == note.message
+			if (filterId != null && filterPrefix == null) || filterPrefix == note.prefix {note}]
 		if entry.operation == "get-message" {
 			if len(matches) == 0 {status: ("failed" | "blocked") & reply.status}
 			if len(matches) == 1 {
@@ -368,7 +433,20 @@ histories: {for name, docs in input if !strings.HasSuffix(name, ".jsonl") if doc
 	found:    _
 	task:     string
 	id:       expected.message & found.messageId
-	body:     expected.body & found.body
-	author:   expected.author & found.author.name
 	item:     task & found.itemId
+	prefix:   expected.prefix & (#GivenPrefix & {"found": found}).prefix
+	if !expected.expunged {
+		body:   expected.body & found.body
+		author: expected.author & found.author.name
+	}
+	if expected.expunged {
+		mark: true & (found.body == _|_) & (found.author == _|_) & (found.expungedAt != _|_)
+		submission: expected.submission & found.submissionId
+	}
+}
+// The prefix a reply gives a message, exactly as written; null where none.
+#GivenPrefix: {
+	found: _
+	prefix: *null | string
+	if found.prefix != _|_ {prefix: found.prefix}
 }

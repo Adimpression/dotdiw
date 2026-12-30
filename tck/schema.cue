@@ -37,6 +37,23 @@ import (
 	transition: *[] | [...string]
 	cesc?: [...string]
 	rejects: *[] | [...string]
+	// Who makes the call: the case's own worker, or a second one. Where the
+	// tracker's store is on this machine (profile.sharedStore) the second is
+	// another process here; where the tracker is a site, another machine,
+	// with a home of its own. Events that share a race are made at the same
+	// moment, each by its own worker, and the case's races say what the
+	// tracker may answer them.
+	worker: *"first" | "second"
+	race: *"" | string
+}
+// Events made at the same moment: how many of them the tracker took, the
+// reasons it refused every other with, and the paths that hold one value
+// across every reply that completed.
+#Race: {
+	events: list.MinItems(2) & [...string]
+	completed: int & >=0
+	refusedWith: *[] | [...string]
+	same: *[] | [...#Path]
 }
 #Case: {
 	events: list.MinItems(1) & [...#Event]
@@ -49,6 +66,7 @@ import (
 		reproduces: *[] | [...string]
 		rejects: *[] | [...string]
 	}
+	races: *[] | [...#Race]
 }
 #Schedule: {
 	steps: {[string]: _}
@@ -76,6 +94,13 @@ import (
 	// False where the migration peer says it cannot recover allocations.
 	peerRecovers: *true | bool
 	adversary:   *"peer" | string
+	// True where the tracker's store is on this machine, so a second worker
+	// is another process here; false where the tracker is a site, so a
+	// second worker is another machine.
+	sharedStore: *true | bool
+	// How many UTF-8 bytes of a message's text the tracker says it takes
+	// whole; zero where it does not say.
+	messageBytes: *0 | int & >=0
 }
 profile: #Profile
 if _report.profile != _|_ {profile: _report.profile}
@@ -153,8 +178,42 @@ verified: {
 					}
 				}
 			}
+			races: {
+				for index, race in plan.races {
+					"\(index)": #CheckRace & {_race: race, _replies: observed.replies}
+				}
+			}
 		}
 	}
+}
+
+// What the tracker answered the events of one race: exactly as many took as
+// the race says, every other was refused with one of its reasons, and what
+// the takers answered agrees where the race says it must.
+#CheckRace: {
+	_race: #Race
+	_replies: _
+	let replies = _replies
+	let taken = [for name in _race.events if replies[name].status == "completed" {replies[name]}]
+	let others = [for name in _race.events if replies[name].status != "completed" {replies[name]}]
+	completed: true & (len(taken) == _race.completed)
+	refused: [for reply in others {
+		true & list.Contains(["blocked", "failed"], reply.status) & list.Contains(_race.refusedWith, reply.reason)
+	}]
+	same: [for at in _race.same if len(taken) > 0 {
+		[for reply in taken {#Agrees & {_path: at, _first: taken[0], _other: reply}}]
+	}]
+}
+
+// Two replies hold one value at a path.
+#Agrees: {
+	_path:  #Path
+	_first: _
+	_other: _
+	let a = #At & {data: _first, path: _path}
+	let b = #At & {data: _other, path: _path}
+	present: true & a.exists & b.exists
+	equal:   true & (json.Marshal(a.value) == json.Marshal(b.value))
 }
 
 #At: {

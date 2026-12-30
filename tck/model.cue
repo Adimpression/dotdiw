@@ -79,9 +79,23 @@ import "list"
 	existing:   bool
 	sameThread: bool
 	sameBody:   bool
-	accepts:    !existing || (sameThread && sameBody)
+	// The prefix is part of what was submitted, and an expunged message's
+	// submission stays taken.
+	samePrefix: *true | bool
+	expunged:   *false | bool
+	accepts:    !existing || (sameThread && sameBody && samePrefix && !expunged)
 	count:      int
 	if existing || accepts {count: 1}
+}
+// One run under one name: the same name with the same pour answers the run
+// made under it and pours nothing; with another pour it is refused.
+#NamedRun: {
+	existing: bool
+	samePour: bool
+	accepts:  !existing || samePour
+	pours:    int
+	if !existing {pours: 1}
+	if existing {pours: 0}
 }
 #MigrationOwnership: {
 	authenticated:   bool
@@ -111,7 +125,7 @@ modelDomains: {
 	trackers: ["choose-a-tracker", "ship-a-tracker", "list-trackers", "use-tracker", "check-tracker",
 		"write-tracker", "move-a-workspace", "migrate-workspace"]
 	discussion: ["add-message", "get-message", "list-messages", "write-item-message", "read-item-messages",
-		"read-new-messages", "mark-messages-read"]
+		"read-new-messages", "mark-messages-read", "expunge-message", "expunge-item-message"]
 }
 modelGate: {
 	// This binds the actual generation to the pure model too. An operation
@@ -193,6 +207,25 @@ modelGate: {
 				postCount: 1 & s.count
 				if !replay {admitted: true & s.accepts}
 				if replay {admitted: s.accepts & ([sameThread, sameBody] == [true, true])}
+			}
+		},
+	]
+	prefixes: [
+		for samePrefix in [false, true] for expunged in [false, true] {
+			let p = samePrefix
+			let e = expunged
+			let s = #Submission & {existing: true, sameThread: true, sameBody: true, samePrefix: p, expunged: e}
+			{admitted: s.accepts & ([samePrefix, expunged] == [true, false])}
+		},
+	]
+	namedRuns: [
+		for existing in [false, true] for samePour in [false, true] {
+			let x = existing
+			let same = samePour
+			let n = #NamedRun & {existing: x, samePour: same}
+			{
+				admitted: n.accepts & (!existing || samePour)
+				onlyFirstPours: n.pours & [if existing {0}, 1][0]
 			}
 		},
 	]

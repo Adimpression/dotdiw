@@ -429,7 +429,26 @@ showed you, by adding a `read` note anchored to the last message it showed.
 Messages you skipped and messages that arrive later stay unread.
 
 When posting from a script, pass a unique `--submission-id` and reuse it on
-every retry, so a retried post is recorded only once.
+every retry, so a retried post is recorded only once. The same ID with a
+different text or prefix is refused, even from two workers at once: nothing
+is taken in silence.
+
+A message can carry a prefix of its own, a word and a colon such as `diary:` or
+`log:`, for what an agent keeps without telling anyone:
+
+```bash
+dotdiw message <task> --prefix diary: - < entry.yaml    # filed under diary:, announced to nobody
+dotdiw messages <task> --all --prefix diary:             # every diary: message, in the order recorded
+dotdiw messages expunge <task> --message <message-id>    # the text gone for good; a mark stays
+```
+
+A prefixed message is never unread, sends no notice and shows in no list, its
+task's history included, unless its prefix is asked for. The prefix and the
+text come back exactly as written, a YAML document byte for byte, and none of
+it changes the task. An expunged message leaves a mark with its prefix, its
+submission ID, its time, and when and by whom it was expunged; its submission
+ID stays taken. The local tracker does both; Beads and Jira refuse them in
+this release.
 
 Messages stay on their original tracker when tasks are migrated. The older
 commands `comment` and `comments` still work.
@@ -686,7 +705,7 @@ them.
 |---|---|
 | `dotdiw formula new "<what it is for>" [--from <id>] [--at <dir>]` | Write a formula, with steps taken from work already done if `--from` is given |
 | `dotdiw formula list [--json]` · `dotdiw formula show <id>` | Show what the project holds, and what its providers serve |
-| `dotdiw formula pour <id> [--json]` | Instantiate a formula as tracked, ordered steps (`mol pour` is the older name) |
+| `dotdiw formula pour <id> [--name <name>] [--json]` | Instantiate a formula as tracked, ordered steps; `--name` makes it the one run under that name (`mol pour` is the older name) |
 | `dotdiw claim <step> ['label: value'…] [--json]` | Record what a step found, and read the run back |
 | `dotdiw choice <root> [<outcome> \| --reopen] [--basis <basis>] [--json]` | Read a choice, record its outcome, or reopen it |
 | `dotdiw pick <id> [<result> --basis <basis>] [--evidence …] [--json]` | Read a pick, or report it |
@@ -694,10 +713,11 @@ them.
 
 | Messages | |
 |---|---|
-| `dotdiw message <id> <body \| -> [--submission-id <id>] [--json]` | Post a message |
+| `dotdiw message <id> <body \| -> [--prefix <prefix>] [--submission-id <id>] [--json]` | Post a message, under a prefix of its own if given |
 | `dotdiw messages [<id>] [--tree] [--from <sender>] [--cursor <c>] [--limit <n>] [--json]` | Show unread messages |
 | `dotdiw messages read [<id>] [--tree] …` | Show unread messages, and mark that page read |
-| `dotdiw messages <id> --all` · `--message <message-id>` | Show the history, or one message |
+| `dotdiw messages <id> --all [--prefix <prefix>]` · `--message <message-id>` | Show the history, or the messages under a prefix, or one message |
+| `dotdiw messages expunge <id> --message <message-id> [--json]` | Remove a message's text for good, leaving its mark |
 
 | Setup | |
 |---|---|

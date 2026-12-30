@@ -11,7 +11,8 @@
         "id": 7,
         "body": 8,
         "submissionId": 9,
-        "json": 10
+        "json": 10,
+        "prefix": 11
       },
       "reserved": []
     },
@@ -790,7 +791,8 @@
         "id": 7,
         "cursor": 8,
         "limit": 9,
-        "json": 10
+        "json": 10,
+        "prefix": 11
       },
       "reserved": []
     },
@@ -1116,7 +1118,8 @@
         "root": 6,
         "ident": 7,
         "tracker": 8,
-        "json": 9
+        "json": 9,
+        "name": 10
       },
       "reserved": []
     },
@@ -1139,7 +1142,8 @@
         "choice": 15,
         "pickRefs": 16,
         "stepRefsByKey": 17,
-        "lastKnownAllocations": 18
+        "lastKnownAllocations": 18,
+        "reused": 19
       },
       "reserved": []
     },
@@ -1830,7 +1834,11 @@
         "itemId": 2,
         "body": 3,
         "author": 4,
-        "createdAt": 5
+        "createdAt": 5,
+        "prefix": 6,
+        "submissionId": 7,
+        "expungedAt": 8,
+        "expungedBy": 9
       },
       "reserved": []
     },
@@ -1892,7 +1900,11 @@
         "picks": 13,
         "publishesRunInventory": 14,
         "nativeRelationshipIds": 15,
-        "messages": 16
+        "messages": 16,
+        "prefixes": 17,
+        "expunges": 18,
+        "namedRuns": 19,
+        "messageBytes": 20
       },
       "reserved": []
     },
@@ -2198,6 +2210,32 @@
         "path": 5,
         "reason": 6,
         "exitCode": 7
+      },
+      "reserved": []
+    },
+    "ExpungeMessageRequest": {
+      "fields": {
+        "correlationId": 1,
+        "sourceRefs": 2,
+        "workRef": 3,
+        "taskMessageRef": 4,
+        "root": 5,
+        "tracker": 6,
+        "id": 7,
+        "messageId": 8,
+        "json": 9
+      },
+      "reserved": []
+    },
+    "ExpungeMessageResponse": {
+      "fields": {
+        "status": 1,
+        "summary": 2,
+        "resultRefs": 3,
+        "openQuestionRefs": 4,
+        "reason": 5,
+        "exitCode": 6,
+        "message": 7
       },
       "reserved": []
     }

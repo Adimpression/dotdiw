@@ -377,6 +377,7 @@ ADAPTERS = {
         "beads_reconcile_comment",
         "beads_read_item_comments",
         "beads_write_item_comment",
+        "beads_expunge_item_message",
         "beads_create",
         "beads_create_item",
         "beads_need",
@@ -457,8 +458,11 @@ ADAPTERS = {
         "local_open_needs",
         "local_inherited_needs",
         "local_comment",
+        "local_message_fields",
+        "local_hold_message_fields",
         "local_write_item_comment",
         "local_read_item_comments",
+        "local_expunge_item_message",
     },
 }
 

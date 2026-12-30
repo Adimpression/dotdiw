@@ -57,6 +57,7 @@ INTERFACE = {
     "RecordPick": "operation.record-pick",
     "WriteItemMessage": "operation.write-item-message",
     "ReadItemMessages": "operation.read-item-messages",
+    "ExpungeItemMessage": "operation.expunge-item-message",
 }
 ADAPTERS = ("beads", "local")
 
@@ -128,8 +129,10 @@ BINDINGS = (
     "ListMessages",
     "ReadNewMessages",
     "MarkMessagesRead",
+    "ExpungeMessage",
     "WriteItemMessage",
     "ReadItemMessages",
+    "ExpungeItemMessage",
 )
 
 
@@ -629,6 +632,11 @@ def MarkMessagesRead(request: Any) -> Any:
     return load_dotdiw().invoke("operation.mark-messages-read", request)
 
 
+@journey("journey.run-a-tracker-command")
+def ExpungeMessage(request: Any) -> Any:
+    return load_dotdiw().invoke("operation.expunge-message", request)
+
+
 @journey("journey.answer-through-the-tracker")
 def WriteItemMessage(request: Any) -> Any:
     return load_dotdiw().invoke_tracker("operation.write-item-message", request)
@@ -657,6 +665,21 @@ def BeadsReadItemMessages(request: Any) -> Any:
 @journey("journey.answer-through-the-tracker")
 def LocalReadItemMessages(request: Any) -> Any:
     return load_dotdiw().invoke_adapter("local", "operation.read-item-messages", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def ExpungeItemMessage(request: Any) -> Any:
+    return load_dotdiw().invoke_tracker("operation.expunge-item-message", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def BeadsExpungeItemMessage(request: Any) -> Any:
+    return load_dotdiw().invoke_adapter("beads", "operation.expunge-item-message", request)
+
+
+@journey("journey.answer-through-the-tracker")
+def LocalExpungeItemMessage(request: Any) -> Any:
+    return load_dotdiw().invoke_adapter("local", "operation.expunge-item-message", request)
 # <<< end bindings
 # fmt: on
 

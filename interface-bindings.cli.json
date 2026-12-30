@@ -72,7 +72,7 @@
       "affordance": {
         "label": "dotdiw formula pour",
         "shape": "Pour a formula from where it lives, by its id. dotdiw mol pour is the older spelling and does the same.",
-        "command": "dotdiw formula pour <formula-id|file|path> [--json]"
+        "command": "dotdiw formula pour <formula-id|file|path> [--name <name>] [--json]"
       },
       "coverage": {
         "coverageKind": "fulfills",
@@ -906,7 +906,7 @@
       "affordance": {
         "label": "dotdiw message",
         "shape": "Post a message on the addressed task.",
-        "command": "dotdiw message <id> <body> [--submission-id <id>] [--json]",
+        "command": "dotdiw message <id> <body> [--prefix <prefix>] [--submission-id <id>] [--json]",
         "inputMapping": [
           {
             "from": "<id>",
@@ -915,6 +915,10 @@
           {
             "from": "<body>",
             "to": "body"
+          },
+          {
+            "from": "--prefix",
+            "to": "prefix"
           },
           {
             "from": "--submission-id",
@@ -986,11 +990,15 @@
       "affordance": {
         "label": "dotdiw messages",
         "shape": "Page through visible messages on the addressed task.",
-        "command": "dotdiw messages <id> --all [--cursor <cursor>] [--limit <n>] [--json]",
+        "command": "dotdiw messages <id> --all [--prefix <prefix>] [--cursor <cursor>] [--limit <n>] [--json]",
         "inputMapping": [
           {
             "from": "<id>",
             "to": "id"
+          },
+          {
+            "from": "--prefix",
+            "to": "prefix"
           },
           {
             "from": "--cursor",
@@ -1118,6 +1126,44 @@
           "step.mark-messages-read"
         ],
         "explanation": "The command line projects the typed message operation."
+      }
+    },
+    {
+      "bindingId": "binding.cli-expunge-message",
+      "interfaceKind": "cli",
+      "interfaceName": "dotdiw",
+      "operationId": "operation.expunge-message",
+      "affordance": {
+        "label": "dotdiw messages expunge",
+        "shape": "Expunge a message by its id; its mark stays and its submission stays taken.",
+        "command": "dotdiw messages expunge <id> --message <messageId> [--json]",
+        "inputMapping": [
+          {
+            "from": "<id>",
+            "to": "id"
+          },
+          {
+            "from": "--message",
+            "to": "messageId"
+          },
+          {
+            "from": "--json",
+            "to": "json"
+          }
+        ]
+      },
+      "coverage": {
+        "coverageKind": "fulfills",
+        "dutyIds": [
+          "duty.put-all-four-under-one-name"
+        ],
+        "journeyIds": [
+          "journey.run-a-tracker-command"
+        ],
+        "stepIds": [
+          "step.expunge-message"
+        ],
+        "explanation": "The command line projects the typed discussion operation."
       }
     }
   ]

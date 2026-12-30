@@ -11,6 +11,7 @@ acknowledgedKinds: {
 
 _contract: "cesc:cesc.named-work-found-its-procedure"
 _neverCommits: "dotdiw never commits: commit-formula answers blocked with the command for the worker to run (postcondition: \"dotdiw did not make the commit\"), and describe-and-check answers blocked while the formula is uncommitted. The worker's commit is not a POA call."
+_keepsNames: "Every tracker keeps a pour's name, so a tracker that passes never refuses one for lacking it: the door answers name-unsupported only for an adapter written before named runs."
 _noEarlierLayout: "No operation creates the layout an earlier adoption left: undo-earlier-adoption finds nothing to put right in a repository the TCK adopts."
 
 acknowledged: {
@@ -24,6 +25,8 @@ acknowledged: {
 	"walk:lifecycle.repository/1": reason:                                         _noEarlierLayout
 	"forbidden:lifecycle.repository:unadopted->carrying-earlier-adoption": reason:  _noEarlierLayout
 	"forbidden:lifecycle.work:intended->done": reason: "Work enters the tracker only through name-the-work, so work never named has no item to close."
+	"reason:pour-procedure/name-unsupported": reason: _keepsNames
+	"reason:pour-steps/name-unsupported": reason:     _keepsNames
 
 	"trace:antitrace.coincidence-surfaces": reason:      "Accepted by design, not refused: the model records the trade (a coincidence costs a glance, silence would cost the mechanism), and matching by example titles has nothing to refuse."
 	"trace:antitrace.adoption-reached-outside": reason:  "About what adoption states it does on the worker's behalf: no reply reports writes outside the repository for a case to compare."

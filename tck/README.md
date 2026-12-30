@@ -73,6 +73,17 @@ IDL before anything runs (`tagsDeclared`). A call may claim only a step that it,
 or an operation it calls, traces, and only a transition bound to such an
 operation.
 
+Some laws hold only between workers: a submission or a pour's name that two
+workers use at the same moment is taken once. A call with `worker: "second"`
+is made by a second worker, and calls that share a `race` label are made at
+the same moment, each by a worker process of its own, released together once
+all are ready. Where the tracker names a store on this machine
+(`sharedStore`), the second worker is another process sharing it; where the
+tracker is a site, it stands for another machine, with a home of its own. A
+case's `races` say how many of the raced calls the tracker may take, the
+reasons it must refuse every other with, and the paths that must agree across
+the calls it took (`#CheckRace`).
+
 ## Run it
 
 Run these from the repository root with CUE 0.11 on the path.

@@ -1,0 +1,125 @@
+initial:
+  task: {status: open, title: Discussed}
+events:
+  - operation: add-message
+    request: {id: task, submissionId: diary-1, prefix: "diary:", body: "mood: steady\n"}
+    reply:
+      status: completed
+      summary: Recorded the message.
+      message:
+        messageId: m1
+        itemId: task
+        prefix: "diary:"
+        submissionId: diary-1
+        body: "mood: steady\n"
+        author: {name: Tester}
+        createdAt: "2026-12-30T08:00:00Z"
+    saved:
+      task:
+        status: open
+        title: Discussed
+        messages:
+          - {message: m1, submission: diary-1, prefix: "diary:", body: "mood: steady\n", author: Tester}
+  - operation: add-message
+    request: {id: task, submissionId: plain-1, body: Reviewed}
+    reply:
+      status: completed
+      summary: Recorded the message.
+      message:
+        messageId: m2
+        itemId: task
+        submissionId: plain-1
+        body: Reviewed
+        author: {name: Tester}
+        createdAt: "2026-12-30T08:00:01Z"
+    saved:
+      task:
+        status: open
+        title: Discussed
+        messages:
+          - {message: m1, submission: diary-1, prefix: "diary:", body: "mood: steady\n", author: Tester}
+          - {message: m2, submission: plain-1, body: Reviewed, author: Tester}
+  # Without its prefix, the prefixed message is shown to nobody.
+  - operation: list-messages
+    request: {id: task}
+    reply:
+      status: completed
+      summary: Read the discussion.
+      messages:
+        - {messageId: m2, itemId: task, submissionId: plain-1, body: Reviewed, author: {name: Tester}, createdAt: "2026-12-30T08:00:01Z"}
+    saved:
+      task:
+        status: open
+        title: Discussed
+        messages:
+          - {message: m1, submission: diary-1, prefix: "diary:", body: "mood: steady\n", author: Tester}
+          - {message: m2, submission: plain-1, body: Reviewed, author: Tester}
+  - operation: list-messages
+    request: {id: task, prefix: "diary:"}
+    reply:
+      status: completed
+      summary: Read the discussion.
+      messages:
+        - {messageId: m1, itemId: task, prefix: "diary:", submissionId: diary-1, body: "mood: steady\n", author: {name: Tester}, createdAt: "2026-12-30T08:00:00Z"}
+    saved:
+      task:
+        status: open
+        title: Discussed
+        messages:
+          - {message: m1, submission: diary-1, prefix: "diary:", body: "mood: steady\n", author: Tester}
+          - {message: m2, submission: plain-1, body: Reviewed, author: Tester}
+  - operation: expunge-message
+    request: {id: task, messageId: m1}
+    reply:
+      status: completed
+      summary: Expunged the message; its mark stays.
+      message:
+        messageId: m1
+        itemId: task
+        prefix: "diary:"
+        submissionId: diary-1
+        createdAt: "2026-12-30T08:00:00Z"
+        expungedAt: "2026-12-30T08:01:00Z"
+        expungedBy: {name: Tester}
+    saved:
+      task:
+        status: open
+        title: Discussed
+        messages:
+          - {message: m1, submission: diary-1, prefix: "diary:", expunged: true}
+          - {message: m2, submission: plain-1, body: Reviewed, author: Tester}
+  # A look-up shows the mark, with its prefix as written.
+  - operation: get-message
+    request: {id: task, messageId: m1}
+    reply:
+      status: completed
+      summary: Read the message.
+      message:
+        messageId: m1
+        itemId: task
+        prefix: "diary:"
+        submissionId: diary-1
+        createdAt: "2026-12-30T08:00:00Z"
+        expungedAt: "2026-12-30T08:01:00Z"
+        expungedBy: {name: Tester}
+    saved:
+      task:
+        status: open
+        title: Discussed
+        messages:
+          - {message: m1, submission: diary-1, prefix: "diary:", expunged: true}
+          - {message: m2, submission: plain-1, body: Reviewed, author: Tester}
+  # The submission stays taken.
+  - operation: add-message
+    request: {id: task, submissionId: diary-1, prefix: "diary:", body: "mood: steady\n"}
+    reply:
+      status: failed
+      summary: That submission belongs to an expunged message, and stays taken.
+      reason: submission-conflict
+    saved:
+      task:
+        status: open
+        title: Discussed
+        messages:
+          - {message: m1, submission: diary-1, prefix: "diary:", expunged: true}
+          - {message: m2, submission: plain-1, body: Reviewed, author: Tester}

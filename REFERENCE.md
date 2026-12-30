@@ -37,7 +37,8 @@ feature is for and walks through using it. This page describes dotdiw 6.2.5.
   `serve` and the `--help` of dotdiw's own commands refuses in one line until
   `dotdiw init` puts it right.
 - **Help.** `--help` (or `-h`) after `init`, `create`, `check`, `claim`,
-  `choice`, `pick`, `message`, `messages`, `messages read`, `comment`,
+  `choice`, `pick`, `message`, `messages`, `messages read`,
+  `messages expunge`, `comment`,
   `comments`, `formula pour`, `mol pour`, `tracker`, `tracker migrate` or
   `serve` prints that command's usage and purpose. After any other command it
   goes to the tracker. Under the local tracker, `dotdiw --help` prints what bare
@@ -58,7 +59,7 @@ feature is for and walks through using it. This page describes dotdiw 6.2.5.
 | [`dotdiw claim`](#dotdiw-claim) | Record what a step found, and read the run back |
 | [`dotdiw choice`](#dotdiw-choice) | Read or record a run's choice |
 | [`dotdiw pick`](#dotdiw-pick) | Read or report an inline pick |
-| [`dotdiw message`, `messages`](#dotdiw-message-and-messages) | Post and read task messages |
+| [`dotdiw message`, `messages`](#dotdiw-message-and-messages) | Post, read and expunge task messages |
 | [`dotdiw tracker`](#dotdiw-tracker) | List, choose, check, write and migrate trackers |
 | [`dotdiw serve`](#dotdiw-serve) | Serve the operations over gRPC |
 | [Tracker commands](#tracker-commands) | `list`, `ready`, `show`, `close`, `update`, `dep`, and the tracker's own |
@@ -137,8 +138,8 @@ first three formula problems.
 dotdiw formula new <title> [--at <directory>] [--from <id>]
 dotdiw formula list [--json]
 dotdiw formula show <formula>
-dotdiw formula pour <formula> [--json]
-dotdiw mol pour <formula> [--json]
+dotdiw formula pour <formula> [--name <name>] [--json]
+dotdiw mol pour <formula> [--name <name>] [--json]
 dotdiw formula provider register <name> <module> [--at <location>]
 dotdiw formula provider list
 dotdiw formula provider remove <name>
@@ -149,7 +150,7 @@ dotdiw formula provider remove <name>
 | `new` | Writes `<title as a slug>.formula.toml` in `--at`, or in the current directory, and refuses to overwrite a file. It seeds `examples` with titles this work has been given here and leaves the description and steps for you. `--from <id>` takes the steps from an item's ordered children instead; it refuses an item from a choice run or a pick run. |
 | `list` | Every formula the checkout and the registered providers hold, and where each comes from. |
 | `show` | One formula. An ID that names no formula goes to the tracker. |
-| `pour` | Instantiates a formula as a run (see [Runs](#runs)). `mol pour` is the older spelling. |
+| `pour` | Instantiates a formula as a run (see [Runs](#runs)). `--name` makes it the one run under that name (see [Named runs](#named-runs)). `mol pour` is the older spelling. |
 | `provider` | See [Formula providers](#formula-providers). |
 
 A formula is named by its ID first, then by a path exactly as given, then by a
@@ -229,18 +230,20 @@ together. See [Picks](#picks).
 ### `dotdiw message` and `messages`
 
 ```
-dotdiw message <id> <body | -> [--submission-id <id>] [--json]
-dotdiw message <id> --body <text> [--submission-id <id>] [--json]
+dotdiw message <id> <body | -> [--prefix <prefix>] [--submission-id <id>] [--json]
+dotdiw message <id> --body <text> [--prefix <prefix>] [--submission-id <id>] [--json]
 dotdiw messages [<id>] [--tree] [--from <sender>] [--cursor <cursor>] [--limit <n>] [--json]
-dotdiw messages <id> --all [--cursor <cursor>] [--limit <n>] [--json]
+dotdiw messages <id> --all [--prefix <prefix>] [--cursor <cursor>] [--limit <n>] [--json]
 dotdiw messages <id> --message <message-id> [--json]
 dotdiw messages read [<id>] [--tree] [--from <sender>] [--cursor <cursor>] [--limit <n>] [--json]
+dotdiw messages expunge <id> --message <message-id> [--json]
 ```
 
 | Option | Meaning |
 |---|---|
-| `-` as the body | Read the body from standard input. |
+| `-` as the body | Read the body from standard input, byte for byte, line endings included. |
 | `--body` | The body, given as a flag instead of a word. |
+| `--prefix` | Posting, files the message under a prefix of its own, as `diary:` or `log:`. Reading with `--all`, shows only the messages under that prefix. See [Prefixed messages](#prefixed-messages). |
 | `--submission-id` | Makes a retry safe: a post repeated with the same ID is recorded once. A random ID is used when none is given. |
 | `--tree` | The task and its descendants. |
 | `--from` (or `--author`) | Only messages whose sender's display name or native account ID is exactly this. |
@@ -249,7 +252,9 @@ dotdiw messages read [<id>] [--tree] [--from <sender>] [--cursor <cursor>] [--li
 | `--cursor`, `--limit` | Page through the answer. `--limit` is a number. |
 
 `--all` and `--message` need one task and take neither `--from` nor `--tree`.
-`--message` takes neither `--cursor` nor `--limit`. `dotdiw comment` is an
+`--message` takes neither `--cursor` nor `--limit`. On a read, `--prefix`
+needs `--all`: a prefixed message is never unread. `messages expunge` takes
+the task and the message's ID; see [Expunging](#expunging). `dotdiw comment` is an
 older spelling of `message`, and `dotdiw comments <id> [--comment <id>]` of
 reading a task's whole history; both remain for existing scripts. See
 [Messages](#messages).
@@ -643,6 +648,19 @@ How `create` decides which formulas to show:
   carries it. A pour cut short names the guard and the way out. Housekeeping
   that deletes a closed guard frees its run.
 
+### Named runs
+
+- `--name <name>` makes one run under that name. Poured again under the name
+  with the same formula and values, it gives back that run and pours nothing:
+  the text says the name holds the run, and `--json` carries `reused: true`.
+- The same name with another formula or other values is refused as a name
+  conflict, and nothing is poured. Nothing is taken in silence, also when two
+  workers pour under one name at the same moment: one run is made.
+- A name is 1 to 128 letters, digits, `.`, `_`, `~` or `-`; any other is
+  refused.
+- The local tracker keeps names. A tracker that cannot keep one refuses a
+  named pour before anything is poured; Beads and Jira do so in this release.
+
 ### Claims
 
 - `dotdiw claim` records the values on that step: under beads, on the step's
@@ -933,14 +951,50 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=reviewer dotdiw
 - Give each automated post a unique `--submission-id`, and reuse it on a retry:
   the post is recorded once. Retry an uncertain Jira post from the same
   workspace.
+- The same `--submission-id` with a different text or a different prefix is
+  refused, also when two workers post under it at the same moment. Nothing is
+  accepted in silence.
+- A message the tracker cannot take whole is refused, never shortened. The
+  local tracker takes up to 1 MiB of text.
 - `--json` on a post gives `message` and `submissionId`; on a read, `messages`
   and `reader`. A message has `messageId`, `itemId`, `author` (`name`, and
-  `verified: false`), `body` and `createdAt`. Both answers also carry `status`,
-  `summary` and `exitCode`.
+  `verified: false`), `body` and `createdAt`, and `prefix` where it has one.
+  Both answers also carry `status`, `summary` and `exitCode`.
 
 **Trackers.** On beads, posting and marking messages read need the pinned
 embedded CLI and its companion. Messages stay on the tracker they were posted
 on when tasks are migrated.
+
+### Prefixed messages
+
+- `--prefix <prefix>` files a message under a prefix of its own: a word of
+  letters, digits, `.`, `_`, `~` or `-` and a colon, as `diary:` or `log:`, at
+  most 64 characters. dotdiw never reads a prefix from the text, and a message
+  may have none.
+- A prefix is kept and given back exactly as written: `Diary:` is not
+  `diary:`.
+- A prefixed message is announced to nobody. It is not among the unread
+  messages, it sends no notice, and no list shows it, the task's history
+  included, unless its prefix is asked for:
+  `dotdiw messages <id> --all --prefix diary:` gives every message under it, in
+  the order recorded, each exactly as written. `--message` finds one by its
+  ID, whatever its prefix.
+- The text is taken as given. A YAML document under a prefix is neither parsed
+  nor reformatted.
+- Posting one, reading it or expunging it changes nothing on its task.
+
+### Expunging
+
+- `dotdiw messages expunge <id> --message <message-id>` removes a message's text
+  for good, from every look-up and every history the tracker keeps.
+- A mark stays in its place. It holds the prefix as written, the submission
+  ID, the time of the message, the time of the expunging and who did it, and
+  nothing of the text: in `--json`, `expungedAt` and `expungedBy` in place of
+  `body` and `author`. A look-up shows the mark.
+- The submission ID stays taken: a new post under it is refused. Expunging
+  the message again gives back the same mark.
+- The local tracker expunges. Beads keeps every comment in its history, so it
+  refuses, as does any tracker that does not say it can.
 
 ## Trackers
 
@@ -962,6 +1016,7 @@ on when tasks are migrated.
 | Choices | ✓ | ✓ | ✓ |
 | Picks | ✓ | ✓ | ✓ in projects with Epic and Task issue types; `pass` and `filter-out` can need fresh manual approval |
 | Messages | ✓ | ✓ | ✓ |
+| Prefixed messages, expunging, named runs | ✓ | — | — |
 
 ### local
 
