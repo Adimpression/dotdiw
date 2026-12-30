@@ -116,8 +116,10 @@ says what it keeps: `prefixes: true` when it keeps a message's prefix as a
 field of its own, out of every list but a read by that prefix; `expunges:
 true`, with `operation.expunge-item-message`, when it can make a message's text
 gone for good and keep its mark; `namedRuns: true` when it keeps a pour's
-name and gives back the run made under it; and `messageBytes`, how many UTF-8
-bytes of a message's text it takes whole. dotdiw refuses a prefixed message,
+name and gives back the run made under it; `messageBytes`, how many UTF-8
+bytes of a message's text it takes whole; and `historyKeepsDiscussion: true`
+where the tracker's own history keeps every unprefixed message, so its adapter
+refuses to expunge one and expunges prefixed messages only. dotdiw refuses a prefixed message,
 an expunging, a named pour or a longer text for a tracker that does not say
 so, before its adapter is asked.
 `extras` holds callables of one `request` by name for what the interface does
@@ -1074,6 +1076,14 @@ verified. Embedded storage records revisions for each issue's parent and depende
 including writes from a native process with event journaling disabled.
 Activated workspaces keep structured terminal routing even if the companion
 is removed.
+
+The companion keeps prefixed messages, and the marks expunging leaves of them,
+in bd's `local_metadata`, which Beads keeps dolt_ignored: no Dolt commit,
+push or pull carries them, and they stay on the clone that took them. One
+submission reserves one native ID, for a comment or a prefixed message alike,
+so a submission can never name both. A companion that answers
+`comment-probe` with less than `dotdiw-beads-comments-v4` posts comments only,
+and dotdiw then refuses prefixes and expunging.
 
 For a reopened member, prune completed run roots and released guards by ID.
 Keep the member's recorded prerequisites, including nested steps of a caller.

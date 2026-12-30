@@ -33,6 +33,7 @@ itself.
 """
 
 import ast
+import concurrent.futures
 import contextlib
 import copy
 import datetime
@@ -29739,6 +29740,37 @@ class CommentScenario(_TestBase):
         self.assertEqual(code, 0, output)
         return json.loads(output)
 
+    def refused(self, *args: str) -> str:
+        code, output = self.workspace.dotdiw(*args, "--json")
+        self.assertEqual(code, 1, output)
+        return str(json.JSONDecoder().raw_decode(output)[0]["reason"])
+
+    def test_a_named_pour_is_one_run(self):
+        Path(self.workspace.path, "ship.formula.toml").write_text(PROVED, encoding="utf-8")
+        Path(self.workspace.path, "six.formula.toml").write_text(SIX_STEPS, encoding="utf-8")
+        first = self.comments_call("formula", "pour", "mol-ship-the-package", "--name", "r-1")
+        self.assertNotIn("reused", first)
+        again = self.comments_call("formula", "pour", "mol-ship-the-package", "--name", "r-1")
+        self.assertTrue(again["reused"])
+        self.assertEqual((again["rootId"], again["stepIds"]), (first["rootId"], first["stepIds"]))
+        code, output = self.workspace.dotdiw(
+            "formula", "pour", "mol-ship-the-package", "--name", "r-1"
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("holds this run", output)
+        code, output = self.workspace.dotdiw("formula", "pour", "mol-six-steps", "--name", "r-1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("holds %s, poured from another formula" % first["rootId"], output)
+        code, output = self.workspace.dotdiw("mol", "pour", "mol-six-steps", "--name", "r 1")
+        self.assertEqual(code, 1, output)
+        self.assertIn("A pour's name is 1 to 128 letters", output)
+        runs = [
+            item
+            for item in self.comments_call("list", "--all")
+            if item["title"].startswith("mol-") or item["id"] == first["rootId"]
+        ]
+        self.assertEqual([item["id"] for item in runs], [first["rootId"]])
+
     def test_new_message_pages_acknowledge_exactly_across_scopes(self):
         root = self.comments_call("create", "Message tree")["id"]
         child = self.comments_call("create", "Child", "--parent", root)["id"]
@@ -29881,11 +29913,6 @@ class LocalTaskComments(CommentScenario, unittest.TestCase):
         self.assertEqual(json.JSONDecoder().raw_decode(output)[0]["reason"], "submission-conflict")
         self.assertEqual(self.comments_call("comments", ident)["comments"], [])
 
-    def refused(self, *args: str) -> str:
-        code, output = self.workspace.dotdiw(*args, "--json")
-        self.assertEqual(code, 1, output)
-        return str(json.JSONDecoder().raw_decode(output)[0]["reason"])
-
     def test_a_prefixed_message_is_announced_to_nobody_and_given_back_as_written(self):
         item = self.comments_call("create", "Diary")["id"]
         plain = self.comments_call("message", item, "Reviewed")["message"]
@@ -29970,32 +29997,6 @@ class LocalTaskComments(CommentScenario, unittest.TestCase):
                 with open(path, "rb") as fh:
                     self.assertNotIn(secret.encode(), fh.read(), name)
 
-    def test_a_named_pour_is_one_run(self):
-        self.workspace.write("ship.formula.toml", PROVED)
-        self.workspace.write("six.formula.toml", SIX_STEPS)
-        first = self.comments_call("formula", "pour", "mol-ship-the-package", "--name", "r-1")
-        self.assertNotIn("reused", first)
-        again = self.comments_call("formula", "pour", "mol-ship-the-package", "--name", "r-1")
-        self.assertTrue(again["reused"])
-        self.assertEqual((again["rootId"], again["stepIds"]), (first["rootId"], first["stepIds"]))
-        code, output = self.workspace.dotdiw(
-            "formula", "pour", "mol-ship-the-package", "--name", "r-1"
-        )
-        self.assertEqual(code, 0, output)
-        self.assertIn("holds this run", output)
-        code, output = self.workspace.dotdiw("formula", "pour", "mol-six-steps", "--name", "r-1")
-        self.assertEqual(code, 1, output)
-        self.assertIn("holds %s, poured from another formula" % first["rootId"], output)
-        code, output = self.workspace.dotdiw("mol", "pour", "mol-six-steps", "--name", "r 1")
-        self.assertEqual(code, 1, output)
-        self.assertIn("A pour's name is 1 to 128 letters", output)
-        runs = [
-            item
-            for item in self.comments_call("list", "--all")
-            if item["title"].startswith("mol-") or item["id"] == first["rootId"]
-        ]
-        self.assertEqual([item["id"] for item in runs], [first["rootId"]])
-
 
 @uses("bd")
 @unittest.skipUnless(have_checked_beads(), "Task comment writes need the pinned Beads companion")
@@ -30007,6 +30008,112 @@ class BeadsTaskComments(CommentScenario, unittest.TestCase):
         self.addCleanup(self.workspace.close)
         code, output = self.workspace.dotdiw("init", "--tracker", "beads")
         self.assertEqual(code, 0, output)
+
+    def head(self) -> str:
+        code, output = self.workspace.bd("vc", "status", "--json")
+        self.assertEqual(code, 0, output)
+        return str(json.loads(output)["commit"])
+
+    def race(self, *calls: tuple[str, ...]) -> list[dict[str, Any]]:
+        def answer(args: tuple[str, ...]) -> dict[str, Any]:
+            code, output = self.workspace.dotdiw(*args, "--json")
+            try:
+                reply = json.JSONDecoder().raw_decode(output)[0]
+            except ValueError:
+                reply = {"summary": output}
+            reply.setdefault("status", "completed" if code == 0 else "failed")
+            return dict(reply)
+
+        with concurrent.futures.ThreadPoolExecutor(len(calls)) as pool:
+            return list(pool.map(answer, calls))
+
+    def test_a_prefixed_message_is_kept_out_of_the_dolt_history(self):
+        task = self.comments_call("create", "Diary")["id"]
+        plain = self.comments_call("message", task, "Reviewed", "--submission-id", "p1")["message"]
+        token = os.urandom(8).hex()
+        text = "mood: %s\r\ndone:\n  - expunge a note\n" % token
+        head = self.head()
+        posted = self.comments_call(
+            "message", task, "--body", text, "--prefix", "Diary.v2:", "--submission-id", "d1"
+        )["message"]
+        self.assertEqual((posted["prefix"], posted["body"]), ("Diary.v2:", text))
+        again = ("message", task, "--body", text, "--submission-id", "d1")
+        self.assertEqual(self.comments_call(*again, "--prefix", "Diary.v2:")["message"], posted)
+        self.assertEqual(self.refused(*again, "--prefix", "diary.v2:"), "submission-conflict")
+        self.assertEqual(self.refused(*again), "submission-conflict")
+        self.assertEqual(
+            self.refused("message", task, "Reviewed", "--prefix", "log:", "--submission-id", "p1"),
+            "submission-conflict",
+        )
+        mark = self.comments_call("messages", "expunge", task, "--message", posted["messageId"])[
+            "message"
+        ]
+        # Neither the post nor the expunging made a Dolt commit: the text was
+        # never in the history, and now is in no look-up.
+        self.assertEqual(self.head(), head)
+        self.assertFalse({"body", "author"} & mark.keys())
+        self.assertEqual(
+            {k: mark[k] for k in ("messageId", "prefix", "submissionId", "createdAt")},
+            {k: posted[k] for k in ("messageId", "prefix", "submissionId", "createdAt")},
+        )
+        self.assertEqual(
+            self.comments_call("messages", task, "--all", "--prefix", "Diary.v2:")["messages"],
+            [mark],
+        )
+        self.assertEqual(
+            self.comments_call("messages", task, "--message", posted["messageId"])["message"],
+            mark,
+        )
+        self.assertEqual(self.comments_call("messages", task, "--all")["messages"], [plain])
+        code, output = self.workspace.bd("comments", task, "--json")
+        self.assertEqual(code, 0, output)
+        self.assertEqual([c["id"] for c in json.loads(output)], [plain["messageId"]])
+        self.assertNotIn(token, output)
+        self.assertEqual(
+            self.refused(
+                "message", task, "--body", text, "--prefix", "Diary.v2:", "--submission-id", "d1"
+            ),
+            "submission-conflict",
+        )
+
+    def test_an_unprefixed_message_stays_in_the_history_and_is_not_expunged(self):
+        task = self.comments_call("create", "Kept")["id"]
+        plain = self.comments_call("message", task, "Reviewed")["message"]
+        before = self.comments_call("show", task)
+        code, output = self.workspace.dotdiw(
+            "messages", "expunge", task, "--message", plain["messageId"], "--json"
+        )
+        self.assertEqual(code, 1, output)
+        refusal = json.JSONDecoder().raw_decode(output)[0]
+        self.assertEqual(refusal["reason"], "unsupported")
+        self.assertIn("keeps this message in its history", refusal["summary"])
+        self.assertEqual(self.comments_call("messages", task, "--all")["messages"], [plain])
+        self.assertEqual(
+            self.refused("messages", "expunge", task, "--message", "absent"), "message-not-found"
+        )
+        self.assertEqual(self.comments_call("show", task), before)
+
+    def test_two_workers_post_and_pour_once(self):
+        task = self.comments_call("create", "Raced")["id"]
+        same = ("message", task, "--body", "Same words", "--prefix", "log:", "--submission-id", "s")
+        first, second = self.race(same, same)
+        self.assertEqual((first["status"], second["status"]), ("completed", "completed"))
+        self.assertEqual(first["message"], second["message"])
+        answers = self.race(
+            ("message", task, "--body", "One text", "--prefix", "log:", "--submission-id", "o"),
+            ("message", task, "--body", "Two text", "--prefix", "log:", "--submission-id", "o"),
+        )
+        self.assertCountEqual(
+            [a.get("reason") or a["status"] for a in answers], ["completed", "submission-conflict"]
+        )
+        self.workspace.write("ship.formula.toml", PROVED)
+        pour = ("formula", "pour", "mol-ship-the-package", "--name", "raced")
+        first, second = self.race(pour, pour)
+        self.assertEqual((first["status"], second["status"]), ("completed", "completed"))
+        self.assertEqual((first["rootId"], first["stepIds"]), (second["rootId"], second["stepIds"]))
+        self.assertEqual(
+            sorted([bool(first.get("reused")), bool(second.get("reused"))]), [False, True]
+        )
 
     def test_native_comments_keep_their_beads_ids(self):
         task = self.comments_call("create", "Native discussion")["id"]

@@ -151,16 +151,28 @@ type workChoice struct {
 	Reopen  bool   `json:"reopen,omitempty"`
 }
 
+// gateWait is how long a command waits for a writer gate another process
+// holds. Zero refuses at once: a pick or a pour is serialized before it gets
+// here, while two messages can arrive at the same moment from two workers.
+var gateWait time.Duration
+
 func lock(path string) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		file.Close()
-		return nil, fmt.Errorf("Beads writer gate unavailable: %w", err)
+	deadline := time.Now().Add(gateWait)
+	for {
+		err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return file, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(deadline) {
+			file.Close()
+			return nil, fmt.Errorf("Beads writer gate unavailable: %w", err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	return file, nil
 }
 
 func issueMetadata(issue *beads.Issue) (map[string]json.RawMessage, map[string]json.RawMessage, error) {
@@ -2586,11 +2598,9 @@ func writeComment(dir, actor string, input io.Reader, output io.Writer) error {
 	if request.Submission == "" || strings.TrimSpace(request.Body) == "" {
 		return errors.New("comment body and submission are required")
 	}
-	digest := sha256.Sum256([]byte("dotdiw-comment\x00" + request.Submission))
 	// The native column takes a UUID-sized string. Its reserved value is
 	// deterministic across processes, retries and Beads workspace restores.
-	raw := hex.EncodeToString(digest[:16])
-	commentID := raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
+	reserved := commentID(request.Submission)
 	reply := struct {
 		Comment *types.Comment `json:"comment,omitempty"`
 		Reason  string         `json:"reason,omitempty"`
@@ -2620,8 +2630,101 @@ func writeComment(dir, actor string, input io.Reader, output io.Writer) error {
 				reply.Reason = "item-not-found"
 				return nil
 			}
-			comment, reason, err := writer.DotdiwComment(ctx, issue, commentID, actor, request.Body, request.After)
+			comment, reason, err := writer.DotdiwComment(ctx, issue, reserved, actor, request.Body, request.After)
 			reply.Comment, reply.Reason = comment, reason
+			return err
+		})
+	})
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(output).Encode(reply)
+}
+
+type messageTransaction interface {
+	DotdiwPrefixed(context.Context, *beads.Issue, string, string, string, string, string) (*embeddeddolt.DotdiwHeld, string, error)
+	DotdiwPrefixedRead(context.Context, string, string, string) ([]*embeddeddolt.DotdiwHeld, error)
+	DotdiwExpunge(context.Context, *beads.Issue, string, string) (*embeddeddolt.DotdiwHeld, string, error)
+}
+
+// commentID is the native id one submission reserves, for a plain comment
+// or a prefixed message alike: one submission names one message.
+func commentID(submission string) string {
+	digest := sha256.Sum256([]byte("dotdiw-comment\x00" + submission))
+	raw := hex.EncodeToString(digest[:16])
+	return raw[:8] + "-" + raw[8:12] + "-" + raw[12:16] + "-" + raw[16:20] + "-" + raw[20:]
+}
+
+// heldMessages posts, reads or expunges the task's prefixed messages. None of
+// it changes the task, and none of it reaches a versioned table.
+func heldMessages(dir, actor string, input io.Reader, output io.Writer) error {
+	var request struct {
+		Op         string
+		Item       string
+		Submission string
+		Prefix     string
+		Body       string
+		ID         string
+	}
+	if err := json.NewDecoder(input).Decode(&request); err != nil {
+		return err
+	}
+	writes := request.Op == "post" || request.Op == "expunge"
+	switch {
+	case request.Op == "post" && (request.Submission == "" || request.Prefix == "" || request.Body == ""):
+		return errors.New("a prefixed message needs a submission, a prefix and a body")
+	case request.Op == "expunge" && request.ID == "":
+		return errors.New("an expunging needs the message id")
+	case !writes && request.Op != "read":
+		return errors.New("the operation is post, read or expunge")
+	}
+	reply := struct {
+		Message  *embeddeddolt.DotdiwHeld   `json:"message,omitempty"`
+		Messages []*embeddeddolt.DotdiwHeld `json:"messages,omitempty"`
+		Reason   string                     `json:"reason,omitempty"`
+	}{}
+	err := withStore(dir, false, true, func(ctx context.Context, store beads.Storage, _ selectiveCloser, restricted error) error {
+		transaction := store.RunInTransaction
+		if restricted != nil {
+			reader, ok := store.(interface {
+				ReadDotdiwWork(context.Context, string, func(beads.Transaction) error) error
+			})
+			if writes || !ok {
+				reply.Reason = "permission-denied"
+				return nil
+			}
+			transaction = reader.ReadDotdiwWork
+		}
+		return transaction(ctx, "bd: dotdiw message "+request.Item, func(tx beads.Transaction) error {
+			held, ok := tx.(messageTransaction)
+			if !ok {
+				reply.Reason = "unsupported"
+				return nil
+			}
+			id, err := utils.ResolvePartialIDExact(ctx, tx, request.Item)
+			if err != nil {
+				reply.Reason = "item-not-found"
+				return nil
+			}
+			issue, err := tx.GetIssue(ctx, id)
+			if err != nil {
+				return err
+			}
+			if issue == nil {
+				reply.Reason = "item-not-found"
+				return nil
+			}
+			switch request.Op {
+			case "post":
+				reply.Message, reply.Reason, err = held.DotdiwPrefixed(ctx, issue, commentID(request.Submission), request.Submission, actor, request.Prefix, request.Body)
+			case "expunge":
+				reply.Message, reply.Reason, err = held.DotdiwExpunge(ctx, issue, request.ID, actor)
+			default:
+				reply.Messages, err = held.DotdiwPrefixedRead(ctx, issue.ID, request.ID, request.Prefix)
+				if reply.Messages == nil {
+					reply.Messages = []*embeddeddolt.DotdiwHeld{}
+				}
+			}
 			return err
 		})
 	})
@@ -2635,9 +2738,13 @@ func main() {
 	var err error
 	switch {
 	case len(os.Args) == 2 && os.Args[1] == "comment-probe":
-		fmt.Println("dotdiw-beads-comments-v3")
+		fmt.Println("dotdiw-beads-comments-v4")
 	case len(os.Args) == 4 && os.Args[1] == "comments" && os.Args[3] != "":
+		gateWait = 20 * time.Second
 		err = writeComment(os.Args[2], os.Args[3], os.Stdin, os.Stdout)
+	case len(os.Args) == 4 && os.Args[1] == "messages" && os.Args[3] != "":
+		gateWait = 20 * time.Second
+		err = heldMessages(os.Args[2], os.Args[3], os.Stdin, os.Stdout)
 	case len(os.Args) == 4 && os.Args[1] == "retire-pour":
 		var archive string
 		archive, err = retirePour(os.Args[2], os.Args[3])
@@ -2698,7 +2805,7 @@ func main() {
 			return record(ctx, store, closer, os.Args[1], os.Args[2], os.Stdin, os.Stdout)
 		})
 	default:
-		fmt.Fprintln(os.Stderr, "usage: dotdiw-beads-picks [activate|work|adopt-inventory] <beads-directory> <actor> | probe <beads-directory> | retire-pour <beads-directory> <attempt>")
+		fmt.Fprintln(os.Stderr, "usage: dotdiw-beads-picks [activate|work|adopt-inventory|comments|messages] <beads-directory> <actor> | probe <beads-directory> | retire-pour <beads-directory> <attempt> | comment-probe")
 		os.Exit(2)
 	}
 	if err != nil {

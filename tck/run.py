@@ -442,6 +442,9 @@ def main() -> int:
             sandbox.shared = profile["sharedStore"]
             limit = info.get("messageBytes")
             profile["messageBytes"] = limit if type(limit) is int and limit > 0 else 0
+            # A tracker whose own history keeps every unprefixed message says
+            # so, and refuses to expunge one.
+            profile["historyKeepsDiscussion"] = bool(info.get("historyKeepsDiscussion"))
             # Only a peer that says it cannot recover allocations is taken
             # at its word: one that does not say keeps none to recover.
             peer = evidence["replies"].get("describe-peer", {}).get("info") or {}

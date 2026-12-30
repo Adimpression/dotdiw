@@ -82,6 +82,17 @@ ADDED_ROLE = "dotdiw.added-member-role."
 REPLACED_MEMBER = "dotdiw.replaced-member."
 FLAT_STEP_COUNT = "dotdiw.flat-step-count"
 PUBLISHED_STEPS = "dotdiw.published-steps"
+# A pour's name, claimed by its guard from the create that makes it: of the
+# guards that claim one name, the one with the lowest key holds it.
+RUN_NAME = "dotdiw.run-name"
+# What names a run, as the local tracker reads it: the same name with any of
+# these other is another pour.
+RUN_NAMED_BY = ("formulaRef", "title", "description", "verifyUsing", "steps", "choice")
+# How long a pour waits for the run another pour under its name is making.
+NAME_WAIT_SECONDS = 120
+# How many keys just below a new guard are read by their keys: what a search
+# may not show yet, made a moment before.
+NAME_WINDOW = 100
 CHOICE_ADMITTED = "dotdiw.choice-admitted."
 CHOICE_CANCELLED = "dotdiw.choice-cancelled."
 REPAIR_PROPAGATED = "dotdiw.repair-propagated."
@@ -609,6 +620,22 @@ def adf(text: str) -> dict[str, Any]:
 
 DISCUSSION_PROPERTY = "dotdiw.discussion"
 CLOSE_COMMENT_PROPERTY = "dotdiw.close-reason"
+# A post's claim on its task, named for its submission there: taken by one
+# comparison Jira settles, so that two workers on two machines cannot both
+# take it. It holds a prefixed message whole, the digest of a comment's text
+# while that comment stands, and an expunged message's mark.
+MESSAGE_CLAIM = "dotdiw.message."
+# The next place a prefixed message takes on its task, taken the same way.
+MESSAGE_PLACES = "dotdiw.message-places"
+# The activity time the latest expunging left on its task, and the time of
+# work it stands for, as a comment's receipt has it.
+DISCUSSION_EXPUNGED = "dotdiw.discussion-expunged"
+# How many UTF-8 bytes of a text Jira takes whole. A comment's limit counts
+# its markup, and a text of short lines takes the most: at this size even a
+# line break between every character stays under it.
+MESSAGE_BYTES = 1024
+# How long a claim no comment followed is left to its poster.
+CLAIM_STALE_SECONDS = 60
 
 
 def comment_property(comment: Mapping[str, Any], key: str) -> Any:
@@ -699,6 +726,22 @@ def discussion_work_updated(issue: Mapping[str, Any]) -> str | None:
         and moment(comment.get("created")) == updated
         and isinstance(comment.get("id"), str)
     ]
+    if not candidates and issue.get("id"):
+        # An expunged comment is gone: the receipt its expunging left
+        # stands for it, at the activity time Jira gave the task after it.
+        receipt = (issue.get("properties") or {}).get(DISCUSSION_EXPUNGED)
+        if isinstance(receipt, dict) and receipt.get("updated") == raw:
+            signature = discussion_work_signature(issue)
+            previous = receipt.get("workUpdated")
+            stamped = moment(previous)
+            if (
+                signature is not None
+                and receipt.get("workSignature") == signature
+                and stamped
+                and stamped <= updated
+            ):
+                return str(previous)
+        return raw
     if len(candidates) != 1 or not issue.get("id"):
         return raw
     candidate = candidates[0]
@@ -2700,7 +2743,16 @@ def search(
         }
         if fields == FIELDS:
             query["properties"] = ",".join(
-                dict.fromkeys((PROPERTY, "dotdiw.revision", LINK_HISTORY, ALLOCATION, *role_keys))
+                dict.fromkeys(
+                    (
+                        PROPERTY,
+                        "dotdiw.revision",
+                        LINK_HISTORY,
+                        ALLOCATION,
+                        DISCUSSION_EXPUNGED,
+                        *role_keys,
+                    )
+                )
             )
         if token:
             query["nextPageToken"] = token
@@ -4296,6 +4348,10 @@ def jira_describe(request: Request) -> Response:
             "origin": "loaded",
             "nativeNeeds": True,
             "messages": True,
+            "prefixes": True,
+            "expunges": True,
+            "namedRuns": True,
+            "messageBytes": MESSAGE_BYTES,
             "nativeRelationshipIds": True,
             "nests": True,
             "choices": True,
@@ -5740,8 +5796,10 @@ def pour_steps(request: Request, *, stage_picks: bool, activate_picks: bool = Fa
         return pour_guarded(
             request, steps, ordered, stage_picks=True, activate_picks=activate_picks
         )
-    if request.get("choice") or any(
-        s.get("within") or s.get("calls") or s.get("whenChoice") is not None for s in steps
+    if (
+        request.get("name") is not None
+        or request.get("choice")
+        or any(s.get("within") or s.get("calls") or s.get("whenChoice") is not None for s in steps)
     ):
         return pour_guarded(request, steps, ordered)
     receipt: dict[str, Any] = {}
@@ -5925,6 +5983,127 @@ class LinkRefused(Exception):
     """A need a guarded pour asked for and did not get, in Jira's words."""
 
 
+def run_digest(request: Request) -> str:
+    """What a pour under a name is held to: its formula and its values."""
+    named = {key: request.get(key) for key in RUN_NAMED_BY}
+    text_of = json.dumps(named, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text_of.encode("utf-8")).hexdigest()[:16]
+
+
+def key_number(key: str) -> int:
+    tail = key.rsplit("-", 1)[-1]
+    return int(tail) if tail.isdecimal() else 0
+
+
+def named_holders(
+    project: str, name: str, mine: str | None = None
+) -> tuple[list[tuple[int, str, dict[str, Any]]], list[tuple[int, str, dict[str, Any]]]]:
+    """The guards that claimed the name, still claiming it, and the whole
+    roots made under it, each by its key's number: what a search finds and,
+    below a guard just made, what exact reads of the keys just before it
+    find, since a search may not show yet what was made a moment ago."""
+    rows: dict[str, dict[str, Any]] = {}
+    for row in search(
+        "project = %s AND labels in (blocked, root)" % text(project), role_keys=(RUN_NAME,)
+    ):
+        rows[row["key"]] = row
+    if mine is not None:
+        top = key_number(mine)
+        below = ["%s-%d" % (project, n) for n in range(top - 1, max(top - NAME_WINDOW, 1) - 1, -1)]
+
+        def exact(keys: list[str]) -> dict[str, dict[str, Any]]:
+            try:
+                found = call(
+                    "POST",
+                    "/rest/api/3/issue/bulkfetch",
+                    {
+                        "issueIdsOrKeys": keys,
+                        "fields": ["parent"],
+                        "properties": [RUN_NAME, PROPERTY],
+                    },
+                )
+            except JiraError as error:
+                if error.status not in (400, 403, 404, 405):
+                    raise
+                return {}
+            issues = found.get("issues") if isinstance(found, dict) else None
+            if not isinstance(issues, list):
+                raise JiraError(200, "Jira did not return the issues asked for.")
+            return {row["key"]: row for row in issues if isinstance(row.get("key"), str)}
+
+        if below:
+            seen = exact(below)
+            # An issue made a moment before this guard may not be readable
+            # yet: the keys right below it, not all there, are read again.
+            nearest = below[:5]
+            if any(key not in seen for key in nearest):
+                time.sleep(0.5)
+                seen.update(exact(nearest))
+            for key, row in seen.items():
+                rows.setdefault(key, row)
+    guards, roots = [], []
+    for key, row in rows.items():
+        if not key.startswith(project + "-"):
+            continue
+        props = row.get("properties") or {}
+        claim = props.get(RUN_NAME)
+        if isinstance(claim, dict) and claim.get("name") == name and not claim.get("lostTo"):
+            guards.append((key_number(key), key, claim))
+        own = props.get(PROPERTY)
+        if not isinstance(own, dict):
+            continue
+        held = own.get("runName")
+        if isinstance(held, dict) and held.get("name") == name and own.get("whole") is True:
+            roots.append((key_number(key), key, held))
+    return sorted(guards), sorted(roots)
+
+
+def named_run_answer(
+    project: str, name: str, asked: str, mine: str | None = None
+) -> Response | None:
+    """What a pour under a name answers where another holds the name: the run
+    made under it, or name-conflict, before anything is poured. None where
+    nothing holds it, or where the guard this pour just made holds it."""
+    until = time.monotonic() + NAME_WAIT_SECONDS
+    while True:
+        guards, roots = named_holders(project, name, mine)
+        if roots:
+            _, holder, held = roots[0]
+            root_key: str | None = holder
+        elif guards and guards[0][1] != mine:
+            _, holder, held = guards[0]
+            root_key = None
+        else:
+            return None
+        if held.get("digest") != asked:
+            return {
+                "status": "failed",
+                "reason": "name-conflict",
+                "exitCode": 1,
+                "summary": (
+                    "The name %s holds %s, poured" % (name, holder)
+                    if root_key
+                    else "The name %s is held by the pour on %s, poured" % (name, holder)
+                )
+                + " from another formula or other values. Nothing was poured.",
+            }
+        if root_key is not None and isinstance(held.get("stepIds"), list):
+            return {
+                "status": "completed",
+                "summary": "The name %s holds this run, %s. Nothing was poured." % (name, root_key),
+                "rootId": root_key,
+                "stepIds": list(held["stepIds"]),
+                "reused": True,
+                "exitCode": 0,
+            }
+        # The same pour, made by another worker: its run, once whole.
+        if time.monotonic() >= until:
+            raise JiraError(
+                0, "The pour on %s holds the name %s and has not finished." % (holder, name)
+            )
+        time.sleep(0.5)
+
+
 def pour_guarded(
     request: Request,
     steps: list[Any],
@@ -5960,6 +6139,14 @@ def pour_guarded(
     project, refused = opened(checkout)
     if refused or not project:
         return refused or dict(NO_WORKSPACE)
+    run_name = request.get("name")
+    asked = run_digest(request)
+    if run_name is not None:
+        try:
+            if held := named_run_answer(project, run_name, asked):
+                return held
+        except JiraError as e:
+            return dict(failed(e), reason="adapter-failed")
     ref = request.get("formulaRef") or request["title"]
     has_choices = bool(request.get("choice") or any(s.get("choice") for s in steps))
     guard: str | None = None
@@ -5985,9 +6172,27 @@ def pour_guarded(
         return fields
 
     try:
-        receipt = made_at_once(checkout, task("Pour of %s" % ref, ["blocked"]), {"kind": "guard"})
+        receipt = made_at_once(
+            checkout,
+            task("Pour of %s" % ref, ["blocked"]),
+            {"kind": "guard"},
+            properties={RUN_NAME: {"name": run_name, "digest": asked}} if run_name else None,
+        )
         guard = str(receipt["key"])
         guard_target = IssueTarget.from_issue(receipt, project)
+        if run_name is not None:
+            # Of the guards that claim the name, the lowest key holds it:
+            # another worker's, made a moment before, and this one gives way.
+            held = named_run_answer(project, run_name, asked, mine=guard)
+            if held is not None:
+                call(
+                    "PUT",
+                    guard_target.path("properties", RUN_NAME),
+                    {"name": run_name, "digest": asked, "lostTo": True},
+                )
+                with contextlib.suppress(JiraError):
+                    close_one(guard_target, None, ObservedParents(checkout))
+                return held
         fields = task(request["title"], ["root"], issuetype={"name": "Epic"})
         described = keep_verify_using(
             request.get("description"), list(request.get("verifyUsing") or [])
@@ -6202,6 +6407,12 @@ def pour_guarded(
             # Distinguish an ordinary run known to contain no calls from a
             # legacy wrapper that never recorded which calls it contained.
             root_own["indexedChoiceRoles"] = True
+        if run_name is not None:
+            root_own["runName"] = {
+                "name": run_name,
+                "digest": asked,
+                "stepIds": [ids[named(s)] for s in steps],
+            }
         root_own["whole"] = True
         # The root marked whole: so a guard Jira no longer holds -- deleted,
         # as old done issues are, once it closed -- holds nothing of the run.
@@ -14988,13 +15199,17 @@ def jira_comment_record(comment: Mapping[str, Any], issue: Mapping[str, Any]) ->
     }
     if account:
         attributed["id"] = account
-    return {
+    shown: Record = {
         "messageId": ident,
         "itemId": issue["key"],
         "body": plain(comment["body"]),
         "author": attributed,
         "createdAt": created.astimezone(datetime.UTC).isoformat().replace("+00:00", "Z"),
     }
+    receipt = comment_property(comment, DISCUSSION_PROPERTY)
+    if isinstance(receipt, dict) and isinstance(receipt.get("submissionId"), str):
+        shown["submissionId"] = receipt["submissionId"]
+    return shown
 
 
 def jira_comment_pages(native: str) -> list[Record]:
@@ -15040,6 +15255,159 @@ def jira_comment_pages(native: str) -> list[Record]:
             return list(results.values())
 
 
+def message_claim_name(native: str, submission: str) -> str:
+    """The claim a submission takes on its task: one name for each task and
+    submission, whatever text or prefix it is posted with."""
+    named = hashlib.sha256(json.dumps([native, submission]).encode()).hexdigest()
+    return MESSAGE_CLAIM + named[:40]
+
+
+def claim_of_message_id(ident: str) -> str | None:
+    """The claim a prefixed message's id names; None for a comment's id."""
+    return MESSAGE_CLAIM + ident[1:] if re.fullmatch(r"m[0-9a-f]{40}", ident) else None
+
+
+def message_digest(body: str, prefix: str | None) -> str:
+    """What a submission is held to: its text alone, as a comment's receipt
+    has always had it, or its prefix with its text."""
+    if prefix is None:
+        return hashlib.sha256(body.encode()).hexdigest()
+    return hashlib.sha256(json.dumps([prefix, body], ensure_ascii=False).encode()).hexdigest()
+
+
+def now_z() -> str:
+    """This moment, in UTC, to the microsecond."""
+    now = datetime.datetime.now(datetime.UTC)
+    return now.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def issue_property(native: str, name: str) -> Any:
+    """A property as Jira holds it now, read by its name; None where it holds none."""
+    try:
+        found = call("GET", of(native, "properties", name))
+    except JiraError as error:
+        if error.status == 404:
+            return None
+        raise
+    if not isinstance(found, dict) or found.get("key") != name:
+        raise JiraError(0, "Jira did not return the property asked for.")
+    return found.get("value")
+
+
+def compare_and_set(native: str, name: str, expected: Any, value: Mapping[str, Any]) -> Any:
+    """Set a task's property only where it still holds what was read -- none,
+    for a claim -- by one comparison Jira settles; what it holds after,
+    whoever set it."""
+    task = submit_property_comparison(native, name, expected, value)
+    until = time.monotonic() + 10
+    while read_property_task(task)["status"] not in ("COMPLETE", "CANCELLED", "DEAD", "FAILED"):
+        if time.monotonic() >= until:
+            raise JiraError(0, "Jira has not settled the comparison. Retry the same request.")
+        time.sleep(0.15)
+    return issue_property(native, name)
+
+
+def take_message_place(native: str) -> int:
+    """The next place on the task for a prefixed message, taken by one
+    comparison, so that no two take one place and a later post takes a
+    later place."""
+    mine = os.urandom(8).hex()
+    for _ in range(40):
+        held = issue_property(native, MESSAGE_PLACES)
+        place = held.get("next") if isinstance(held, dict) else 0 if held is None else None
+        if type(place) is not int or place < 0:
+            raise JiraError(0, "The task's message places are not as dotdiw writes them.")
+        wanted = {"next": place + 1, "by": mine}
+        if compare_and_set(native, MESSAGE_PLACES, held, wanted) == wanted:
+            return place
+    raise JiraError(0, "Other posts kept taking the task's next place. Retry the same post.")
+
+
+def jira_claimed_record(name: str, value: Any, issue: Mapping[str, Any]) -> Record:
+    """A prefixed message as its claim holds it, or an expunged message's
+    mark: its prefix, submission and time, when and by whom it was expunged,
+    and nothing of its text."""
+    if (
+        not isinstance(value, dict)
+        or not isinstance(value.get("submissionId"), str)
+        or not isinstance(value.get("createdAt"), str)
+    ):
+        raise JiraError(0, "A message's claim is not as dotdiw writes it.")
+    prefix = value.get("prefix")
+    ident = "m" + name[len(MESSAGE_CLAIM) :] if prefix is not None else value.get("messageId")
+    if not isinstance(ident, str) or not ident:
+        raise JiraError(0, "A message's mark does not name its message.")
+    shown: Record = {
+        "messageId": ident,
+        "itemId": issue["key"],
+        "createdAt": value["createdAt"],
+        "submissionId": value["submissionId"],
+    }
+    if prefix is not None:
+        shown["prefix"] = prefix
+    if value.get("expungedAt"):
+        who = value.get("expungedBy") or {}
+        shown["expungedAt"] = value["expungedAt"]
+        shown["expungedBy"] = {
+            "name": who.get("name") or who.get("id") or "Unknown Jira account",
+            "verified": bool(who.get("id")),
+            **({"id": who["id"]} if who.get("id") else {}),
+        }
+        return shown
+    author = value.get("author") or {}
+    if prefix is None or not isinstance(value.get("body"), str) or not author.get("id"):
+        raise JiraError(0, "A prefixed message's claim is not as dotdiw writes it.")
+    shown["body"] = value["body"]
+    shown["author"] = {
+        "name": author.get("name") or author["id"],
+        "id": author["id"],
+        "verified": True,
+    }
+    return shown
+
+
+def jira_claims(issue: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    for name, value in (issue.get("properties") or {}).items():
+        if name.startswith(MESSAGE_CLAIM) and isinstance(value, dict):
+            yield name, value
+
+
+def jira_comment_marks(issue: Mapping[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
+    """The marks expunged comments left, by the comment's id."""
+    return {
+        value["messageId"]: (name, value)
+        for name, value in jira_claims(issue)
+        if value.get("prefix") is None
+        and value.get("expungedAt")
+        and isinstance(value.get("messageId"), str)
+    }
+
+
+def jira_prefixed_messages(issue: Mapping[str, Any], prefix: str) -> list[Record]:
+    """The task's messages under exactly this prefix, marks among them, in
+    the places they took."""
+    held = sorted(
+        (
+            (0, place) if type(place := value.get("place")) is int else (1, 0),
+            str(value.get("createdAt")),
+            name,
+            value,
+        )
+        for name, value in jira_claims(issue)
+        if value.get("prefix") == prefix
+    )
+    return [jira_claimed_record(name, value, issue) for _, _, name, value in held]
+
+
+def message_order(shown: Record) -> tuple[datetime.datetime, int, str]:
+    ident = str(shown["messageId"])
+    return (
+        datetime.datetime.fromisoformat(shown["createdAt"]),
+        int(ident) if ident.isdecimal() else 0,
+        ident,
+    )
+
+
 @journey("journey.answer-through-the-tracker")
 def jira_read_item_comments(request: Request) -> Response:
     cfg = config()
@@ -15053,31 +15421,53 @@ def jira_read_item_comments(request: Request) -> Response:
         if issue is None:
             raise JiraError(404, "No visible task has that address.")
         native = issue["id"]
-        if ident := request.get("messageId"):
+        ident, prefix = request.get("messageId"), request.get("prefix")
+        rows: list[dict[str, Any]] = []
+        if ident and claim_of_message_id(ident):
+            pass  # a prefixed message is in no comment
+        elif ident:
             try:
                 one = call("GET", of(native, "comment", ident), query={"expand": "properties"})
             except JiraError as error:
                 if error.status != 404:
                     raise
-                rows = []
             else:
                 if not isinstance(one, dict) or one.get("id") != ident:
                     raise JiraError(0, "Jira returned a different comment.")
                 rows = [one]
-        else:
+        elif prefix is None:
             rows = jira_comment_pages(native)
         current = fetch_here(native, project)
         if current is None or current["id"] != native:
             raise JiraError(404, "The task could not be verified after the comment read.")
+        marks = jira_comment_marks(current)
+        messages = [
+            jira_comment_record(row, current)
+            for row in rows
+            if not lifecycle_comment(row) and row["id"] not in marks
+        ]
+        if ident and (name := claim_of_message_id(ident)):
+            value = (current.get("properties") or {}).get(name)
+            if isinstance(value, dict) and value.get("prefix") is not None:
+                messages = [jira_claimed_record(name, value, current)]
+        elif ident:
+            if ident in marks:
+                messages = [jira_claimed_record(*marks[ident], current)]
+        elif prefix is not None:
+            messages = jira_prefixed_messages(current, prefix)
+        elif marks:
+            # A mark stands in the place of the comment it was.
+            messages = sorted(
+                messages + [jira_claimed_record(n, v, current) for n, v in marks.values()],
+                key=message_order,
+            )
         return {
             "status": "completed",
             "summary": "Read the Jira discussion.",
             "exitCode": 0,
             "allocationIdentity": native,
             "threadId": hashlib.sha256(json.dumps([cfg[0], native]).encode()).hexdigest(),
-            "messages": [
-                jira_comment_record(row, current) for row in rows if not lifecycle_comment(row)
-            ],
+            "messages": messages,
         }
     except JiraError as error:
         return jira_comment_failure(error)
@@ -15123,6 +15513,60 @@ def jira_find_submission(native: str, submission: str, account: str, digest: str
     ):
         raise JiraError(409, "That submission does not identify one comment with this body.")
     return matches[0] if matches else None
+
+
+def jira_claim_matches(held: Any, digest: str, prefix: str | None) -> None:
+    """Refuse a post whose submission's claim holds another text or prefix,
+    or the mark of an expunged message, whose submission stays taken."""
+    if held is None:
+        return
+    if not isinstance(held, dict):
+        raise JiraError(0, "A message's claim is not as dotdiw writes it.")
+    if held.get("expungedAt"):
+        raise JiraError(409, "That submission belongs to an expunged message, and stays taken.")
+    if held.get("digest") != digest or held.get("prefix") != prefix:
+        raise JiraError(409, "That submission belongs to a different message.")
+
+
+def jira_comment_claim(
+    issue: Mapping[str, Any], name: str, submission: str, digest: str, account: str
+) -> Record | None:
+    """Take the submission's claim on the task before its comment is posted,
+    so that of two posts under one submission, on any two machines, one
+    posts. None where this post took it and posts the comment; the comment
+    another post under the submission made, where that post took it. A claim
+    no comment followed for a while is taken over, by one comparison too."""
+    native = issue["id"]
+    mine = {"submissionId": submission, "digest": digest, "account": account}
+    mine["claimant"] = os.urandom(8).hex()
+    held = (issue.get("properties") or {}).get(name)
+    until = time.monotonic() + 15
+    while True:
+        if held is None:
+            held = compare_and_set(native, name, None, dict(mine, createdAt=now_z()))
+            if held is None:
+                raise JiraError(0, "Jira did not keep the comment's claim.")
+        jira_claim_matches(held, digest, None)
+        if held.get("claimant") == mine["claimant"]:
+            return None
+        poster = held.get("account") if isinstance(held.get("account"), str) else account
+        found = jira_find_submission(native, submission, poster, digest)
+        if found is not None:
+            return found
+        try:
+            taken = datetime.datetime.fromisoformat(str(held.get("createdAt")))
+        except ValueError:
+            taken = None
+        now = datetime.datetime.now(datetime.UTC)
+        if taken is None or (now - taken).total_seconds() > CLAIM_STALE_SECONDS:
+            held = compare_and_set(native, name, held, dict(mine, createdAt=now_z()))
+            continue
+        if time.monotonic() >= until:
+            raise JiraError(
+                0, "Another post holds this submission and has not finished. Retry the same post."
+            )
+        time.sleep(0.25)
+        held = issue_property(native, name)
 
 
 def jira_write_read_marker(
@@ -15208,22 +15652,66 @@ def jira_write_item_comment(request: Request) -> Response:
     if refused or not project or workspace_file is None:
         return refused or dict(NO_WORKSPACE)
     submission, body = request["submissionId"], request["body"]
-    digest = hashlib.sha256(body.encode()).hexdigest()
+    prefix = request.get("prefix")
+    digest = message_digest(body, prefix)
     recovering = False
     try:
         issue = fetch_here(request["id"], project)
         if issue is None:
             raise JiraError(404, "No visible task has that address.")
         native = issue["id"]
-        account = myself().get("accountId")
+        me = myself()
+        account = me.get("accountId")
         if not isinstance(account, str) or not account:
             raise JiraError(401, "Jira did not identify the posting account.")
         if request.get("afterMessageId"):
             return jira_write_read_marker(issue, project, account, request, digest)
+        claim = message_claim_name(native, submission)
+        jira_claim_matches((issue.get("properties") or {}).get(claim), digest, prefix)
         path = os.path.join(os.path.dirname(workspace_file), "jira-comment-submissions.sqlite")
         key = hashlib.sha256(json.dumps([cfg[0], account, submission]).encode()).hexdigest()
         new, known = jira_comment_reservation(path, key, native, digest)
         recovering = not new
+        poster = account
+        if prefix is not None:
+            # Kept whole in its claim, no comment: nobody is told of it, and
+            # no read but one by its prefix finds it.
+            try:
+                held = (issue.get("properties") or {}).get(claim)
+                if held is None:
+                    place = take_message_place(native)
+                    recovering = True
+                    held = compare_and_set(
+                        native,
+                        claim,
+                        None,
+                        {
+                            "submissionId": submission,
+                            "prefix": prefix,
+                            "digest": digest,
+                            "body": body,
+                            "author": {"name": me.get("displayName") or account, "id": account},
+                            "createdAt": now_z(),
+                            "place": place,
+                        },
+                    )
+                if held is None:
+                    raise JiraError(0, "Jira did not keep the prefixed message.")
+                jira_claim_matches(held, digest, prefix)
+            except JiraError as error:
+                if new and not recovering and error.status != 409:
+                    with contextlib.closing(sqlite3.connect(path)) as journal, journal:
+                        journal.execute(
+                            "DELETE FROM comment_submissions WHERE submission = ?", (key,)
+                        )
+                raise
+            return {
+                "status": "completed",
+                "exitCode": 0,
+                "summary": "Kept the prefixed message on %s." % issue["key"],
+                "submissionId": submission,
+                "message": jira_claimed_record(claim, held, issue),
+            }
         # A saved native ID is authoritative even if Jira search or an edit
         # changes the current body. An uncertain acknowledgement uses the
         # property that was submitted in the very same native POST.
@@ -15234,29 +15722,44 @@ def jira_write_item_comment(request: Request) -> Response:
         else:
             try:
                 saved = jira_find_submission(native, submission, account, digest)
-                if saved is None and new:
-                    current = fetch_here(native, project)
-                    if current is None or current["id"] != native:
+                current: dict[str, Any] | None = issue
+                if saved is None:
+                    current = fetch_here(native, project) or {}
+                    if current.get("id") != native:
                         raise JiraError(404, "The task could not be verified before posting.")
+                    saved = jira_comment_claim(current, claim, submission, digest, account)
+                    if saved is not None:
+                        # Another post under this submission made it, on
+                        # this machine or another, for the same text.
+                        poster = (saved.get("author") or {}).get("accountId") or account
+                if saved is None and current is not None:
                     property_value = {"submissionId": submission, "digest": digest}
                     if signature := discussion_work_signature(current):
                         property_value.update(
                             workSignature=signature, workUpdated=discussion_work_updated(current)
                         )
                     recovering = True
-                    saved = call(
-                        "POST",
-                        of(native, "comment"),
-                        {
-                            "body": discussion_markup(body),
-                            "properties": [
-                                {
-                                    "key": DISCUSSION_PROPERTY,
-                                    "value": property_value,
-                                }
-                            ],
-                        },
-                    )
+                    try:
+                        saved = call(
+                            "POST",
+                            of(native, "comment"),
+                            {
+                                "body": discussion_markup(body),
+                                "properties": [
+                                    {
+                                        "key": DISCUSSION_PROPERTY,
+                                        "value": property_value,
+                                    }
+                                ],
+                            },
+                        )
+                    except JiraError as error:
+                        if error.status in (400, 401, 403, 404, 413, 422):
+                            # Refused, so nothing was posted: the claim is
+                            # given back for a post that can be taken.
+                            with contextlib.suppress(JiraError):
+                                call("DELETE", of(native, "properties", claim))
+                        raise
             except JiraError as error:
                 if not new:
                     raise
@@ -15271,7 +15774,7 @@ def jira_write_item_comment(request: Request) -> Response:
         if not isinstance(saved, dict) or not saved.get("id"):
             raise JiraError(0, "Jira has not confirmed the submitted comment.")
         recovering = True
-        if (saved.get("author") or {}).get("accountId") != account:
+        if (saved.get("author") or {}).get("accountId") != poster:
             raise JiraError(0, "The acknowledged comment did not identify the posting account.")
         with contextlib.closing(sqlite3.connect(path)) as journal, journal:
             journal.execute(
@@ -15322,6 +15825,142 @@ def jira_write_item_comment(request: Request) -> Response:
             "summary": str(error),
             "submissionId": submission,
         }
+
+
+@journey("journey.answer-through-the-tracker")
+def jira_expunge_item_message(request: Request) -> Response:
+    """expunge-item-message: a message's text gone for good, its mark in its
+    claim. A prefixed message's claim is made its mark; a comment's claim is
+    made its mark first and the comment deleted after, so that a stop
+    between leaves the mark, which every read shows in the comment's place,
+    and expunging again deletes it. Nothing on the task changes: a deletion's
+    activity time is undone as a comment's is."""
+    cfg = config()
+    if cfg is None:
+        return dict(NOT_CONFIGURED)
+    project, refused = opened(request.get("root"))
+    if refused or not project:
+        return refused or dict(NO_WORKSPACE)
+    ident = request["messageId"]
+    written = False
+
+    def missing() -> Response:
+        return {
+            "status": "failed",
+            "reason": "message-not-found",
+            "exitCode": 1,
+            "summary": "The task holds no message %s." % ident,
+        }
+
+    try:
+        issue = fetch_here(request["id"], project)
+        if issue is None:
+            raise JiraError(404, "No visible task has that address.")
+        native = issue["id"]
+        props = issue.get("properties") or {}
+        me = acting_as()
+        if me is None:
+            raise JiraError(401, "Jira did not identify the expunging account.")
+        by = {"name": me["name"], "id": me["id"]}
+        if name := claim_of_message_id(ident):
+            held = props.get(name)
+            if not isinstance(held, dict) or held.get("prefix") is None:
+                return missing()
+            if not held.get("expungedAt"):
+                mark = {
+                    k: held[k]
+                    for k in ("submissionId", "prefix", "createdAt", "place")
+                    if k in held
+                }
+                mark.update(expungedAt=now_z(), expungedBy=by)
+                written = True
+                held = compare_and_set(native, name, held, mark)
+                if not isinstance(held, dict) or not held.get("expungedAt"):
+                    raise JiraError(0, "Jira did not keep the message's mark.")
+            shown = jira_claimed_record(name, held, issue)
+        else:
+            try:
+                comment = call("GET", of(native, "comment", ident), query={"expand": "properties"})
+            except JiraError as error:
+                if error.status != 404:
+                    raise
+                comment = None
+            if comment is not None and (
+                not isinstance(comment, dict) or comment.get("id") != ident
+            ):
+                raise JiraError(0, "Jira returned a different comment.")
+            marks = jira_comment_marks(issue)
+            if ident in marks:
+                name, held = marks[ident]
+            elif comment is None or lifecycle_comment(comment):
+                return missing()
+            else:
+                receipt = comment_property(comment, DISCUSSION_PROPERTY)
+                submission = receipt.get("submissionId") if isinstance(receipt, dict) else None
+                if not isinstance(submission, str) or not submission:
+                    return {
+                        "status": "failed",
+                        "reason": "permission-denied",
+                        "exitCode": 1,
+                        "summary": "Comment %s was not posted through dotdiw, under a "
+                        "submission, so dotdiw keeps no mark for it." % ident,
+                    }
+                name = message_claim_name(native, submission)
+                mark = {
+                    "submissionId": submission,
+                    "messageId": ident,
+                    "createdAt": jira_comment_record(comment, issue)["createdAt"],
+                    "expungedAt": now_z(),
+                    "expungedBy": by,
+                }
+                written = True
+                held = compare_and_set(native, name, props.get(name), mark)
+                if not (
+                    isinstance(held, dict)
+                    and held.get("expungedAt")
+                    and held.get("messageId") == ident
+                ):
+                    raise JiraError(0, "Jira did not keep the message's mark.")
+            if comment is not None:
+                written = True
+                before = fetch_here(native, project) or issue
+                signature = discussion_work_signature(before)
+                work = discussion_work_updated(before)
+                try:
+                    call("DELETE", of(native, "comment", ident))
+                except JiraError as error:
+                    if error.status != 404:
+                        raise
+                after = fetch_here(native, project)
+                if (
+                    after is not None
+                    and signature is not None
+                    and discussion_work_signature(after) == signature
+                    and work
+                ):
+                    call(
+                        "PUT",
+                        of(native, "properties", DISCUSSION_EXPUNGED),
+                        {
+                            "updated": (after.get("fields") or {}).get("updated"),
+                            "workUpdated": work,
+                            "workSignature": signature,
+                        },
+                    )
+            shown = jira_claimed_record(name, held, issue)
+        return {
+            "status": "completed",
+            "exitCode": 0,
+            "summary": "Expunged message %s on %s; its mark stays." % (ident, issue["key"]),
+            "message": shown,
+        }
+    except JiraError as error:
+        reason = (
+            "outcome-unknown"
+            if written and error.status not in (401, 403)
+            else jira_comment_failure(error)["reason"]
+        )
+        return {"status": "failed", "reason": reason, "exitCode": 1, "summary": str(error)}
 
 
 @journey("journey.answer-through-the-tracker")
@@ -17775,6 +18414,10 @@ TRACKER: dict[str, Any] = {
         "origin": "loaded",
         "nativeNeeds": True,
         "messages": True,
+        "prefixes": True,
+        "expunges": True,
+        "namedRuns": True,
+        "messageBytes": MESSAGE_BYTES,
         "nativeRelationshipIds": True,
         "nests": True,
         "choices": True,
@@ -17799,6 +18442,7 @@ TRACKER: dict[str, Any] = {
         "operation.record-values": jira_record_values,
         "operation.write-item-message": jira_write_item_comment,
         "operation.read-item-messages": jira_read_item_comments,
+        "operation.expunge-item-message": jira_expunge_item_message,
         "operation.record-choice": jira_record_choice,
         "operation.record-pick": jira_record_pick,
     },
