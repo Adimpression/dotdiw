@@ -105,6 +105,7 @@ class StubJira:
         self.link_ids = {}  # (prerequisite, waiter) -> the Jira link ID
         self.comments = {}  # key -> [text]
         self.comment_at = {}  # key -> [the moment each comment was written]
+        self.deleted_comments = set()  # the ids of comments deleted, gone from every read
         self.comment_records = {}  # immutable issue ID -> native comments by position
         self.ticks = 0  # the moments the stub writes, one apart
         self.changelog = {}  # key -> native field and relationship changes, oldest first
@@ -131,12 +132,15 @@ class StubJira:
         # yet, or with the fields a search still shows of it -- its
         # properties among them under _properties.
         self.lagging = {}
+        # Jira's bulk property sets, each a task this stub settles at once.
+        self.settled_tasks = {}
+        self.property_lock = threading.Lock()
 
     def discussion(self, key):
         native = self.issues[key].get("_nativeId", key)
         saved = self.comment_records.get(native, {})
         times = self.comment_at.get(key, [])
-        return [
+        rows = [
             saved.get(n)
             or {
                 "id": f"legacy-{native}-{n}",
@@ -154,6 +158,7 @@ class StubJira:
             }
             for n, text in enumerate(self.comments.get(key, []))
         ]
+        return [row for row in rows if row["id"] not in self.deleted_comments]
 
     def issue(self, key, wanted="", props="", stale=None):
         fields = self.issues.get(key)
@@ -320,11 +325,39 @@ class StubJira:
                 return 400, {"errorMessages": ["Invalid parent lookup"]}
             return 200, {
                 "issues": [
-                    self.issue(key, wanted="parent")
+                    self.issue(key, wanted="parent", props=",".join(body.get("properties") or []))
                     for key in keys
                     if key in self.issues and key not in self.unread and key not in self.gone
                 ],
             }
+        if rest[:2] == ["issue", "properties"] and len(rest) == 3 and method == "PUT":
+            # A comparison set, as Jira runs one, settled before it is answered.
+            name, comparison = rest[2], (body or {}).get("filter") or {}
+            with self.property_lock:
+                updated = []
+                for key, issue in self.issues.items():
+                    props = self.properties.get(key, {})
+                    if (
+                        int(issue["_nativeId"]) not in comparison.get("entityIds", [])
+                        or (name in props) != comparison.get("hasProperty", name in props)
+                        or (
+                            "currentValue" in comparison
+                            and props[name] != comparison["currentValue"]
+                        )
+                    ):
+                        continue
+                    self.properties.setdefault(key, {})[name] = body["value"]
+                    updated.append(int(issue["_nativeId"]))
+                ident = str(len(self.settled_tasks) + 1)
+                self.settled_tasks[ident] = {
+                    "id": ident,
+                    "status": "COMPLETE",
+                    "result": {"updatedIssues": updated},
+                }
+            return 303, {"location": "/rest/api/3/task/" + ident}
+        if rest[:1] == ["task"] and len(rest) == 2 and method == "GET":
+            job = self.settled_tasks.get(rest[1])
+            return (200, dict(job)) if job else (404, {})
         if rest == ["expression", "evaluate"] and method == "POST":
             by_id = {int(row["_nativeId"]): key for key, row in self.issues.items()}
             if (
@@ -689,6 +722,22 @@ class StubJira:
                     "total": len(rows),
                     "comments": rows[start : start + limit],
                 }
+            if method == "DELETE" and len(rest) == 4:
+                rows = self.discussion(key)
+                if not any(row["id"] == rest[3] for row in rows):
+                    return 404, {"errorMessages": ["No visible comment"]}
+                # Gone for good: no read finds it, and nothing here keeps its text.
+                self.deleted_comments.add(rest[3])
+                native = self.issues[key].get("_nativeId", key)
+                for n, row in enumerate(rows):
+                    if row["id"] == rest[3]:
+                        self.comments[key][n] = ""
+                        saved = self.comment_records.get(native, {})
+                        if n in saved:
+                            saved[n] = dict(
+                                saved[n], body={"type": "doc", "version": 1, "content": []}
+                            )
+                return 204, None
             if method != "POST" or len(rest) != 3:
                 return 405, {}
             doc = (body or {}).get("body") or {}
@@ -6135,7 +6184,7 @@ class ThePromiseFormula(unittest.TestCase):
 
 class TheTable(unittest.TestCase):
     def test_it_says_which_interface_it_was_written_for(self):
-        self.assertEqual(load_adapter().TRACKER["info"]["interface"], 4)
+        self.assertEqual(load_adapter().TRACKER["info"]["interface"], 5)
 
     def test_steps_that_share_an_id_pour_nothing(self):
         """Refused before Jira is asked: a pour answers one id per step."""
@@ -31698,6 +31747,253 @@ class JiraTaskComments(CommentScenario, unittest.TestCase):
             "comment", task, "A saved comment", "--submission-id", "unknown"
         )["comment"]
         self.assertEqual(self.comments_call("comments", task)["comments"], [replay])
+
+
+class JiraMessagesAcrossMachines(unittest.TestCase):
+    """Two homes on one site: two machines, each with its own checkout, its
+    own journal of submissions and its own store, one Jira project."""
+
+    def setUp(self):
+        self.site = Site(StubPropertyTasks(auto_settle=True))
+        self.addCleanup(self.site.close)
+        self.stub = self.site.stub
+        self.here, self.there = Home(self.site), Home(self.site)
+        for home in (self.here, self.there):
+            self.addCleanup(home.close)
+            code, output = home.dotdiw("init", "--tracker", "jira", "--prefix", "CHK")
+            self.assertEqual(code, 0, output)
+
+    def call(self, home, *args):
+        code, output = home.dotdiw(*args, "--json")
+        self.assertEqual(code, 0, output)
+        return json.loads(output)
+
+    def refused(self, home, *args):
+        code, output = home.dotdiw(*args, "--json")
+        self.assertEqual(code, 1, output)
+        return json.JSONDecoder().raw_decode(output)[0]["reason"]
+
+    def race(self, *runs):
+        """Each home's command at once, in a process of its own: their
+        answers, each with its exit code as its status where it has none."""
+        with ThreadPoolExecutor(len(runs)) as pool:
+            done = list(pool.map(lambda run: run[0].dotdiw(*run[1:], "--json"), runs))
+        answers = []
+        for code, output in done:
+            try:
+                answer = json.JSONDecoder().raw_decode(output)[0]
+            except json.JSONDecodeError:
+                answer = {"summary": output}
+            answer.setdefault("status", "completed" if code == 0 else "failed")
+            answers.append(answer)
+        return answers
+
+    def comments(self, key):
+        return [row for row in self.stub.discussion(key)]
+
+    def test_a_prefixed_message_is_kept_whole_and_announced_to_nobody(self):
+        task = self.call(self.here, "create", "Diary")["id"]
+        before = self.call(self.here, "show", task)["etag"]
+        plain = self.call(self.here, "message", task, "Reviewed")["message"]
+        text = "mood: steady\r\ndone:\n  - keep a diary\n"
+        posted = self.call(
+            self.here,
+            "message",
+            task,
+            "--body",
+            text,
+            "--prefix",
+            "Diary.v2:",
+            "--submission-id",
+            "d1",
+        )["message"]
+        self.assertEqual((posted["prefix"], posted["body"]), ("Diary.v2:", text))
+        self.assertNotIn("prefix", plain)
+        # No comment holds it: nobody is told, and no list shows it.
+        self.assertEqual([row["id"] for row in self.comments(task)], [plain["messageId"]])
+        for home in (self.here, self.there):
+            self.assertEqual(self.call(home, "messages", task, "--all")["messages"], [plain])
+            self.assertEqual(
+                self.call(home, "messages", task, "--all", "--prefix", "Diary.v2:")["messages"],
+                [posted],
+            )
+            self.assertEqual(
+                self.call(home, "messages", task, "--all", "--prefix", "diary.v2:")["messages"], []
+            )
+            self.assertEqual(
+                self.call(home, "messages", task, "--message", posted["messageId"])["message"],
+                posted,
+            )
+        self.assertEqual(self.call(self.there, "messages")["messages"], [plain])
+        # The same submission is that message, from either machine, and nothing else.
+        again = ("message", task, "--body", text, "--submission-id", "d1")
+        self.assertEqual(self.call(self.there, *again, "--prefix", "Diary.v2:")["message"], posted)
+        self.assertEqual(
+            self.refused(self.there, *again, "--prefix", "Diary:"), "submission-conflict"
+        )
+        self.assertEqual(self.refused(self.there, *again), "submission-conflict")
+        # Later posts come back after it, in the order they took their places.
+        later = [
+            self.call(home, "message", task, "entry %d" % n, "--prefix", "Diary.v2:")["message"]
+            for n, home in enumerate((self.there, self.here, self.there))
+        ]
+        self.assertEqual(
+            self.call(self.here, "messages", task, "--all", "--prefix", "Diary.v2:")["messages"],
+            [posted, *later],
+        )
+        # A text over what Jira takes whole is refused, never cut.
+        self.assertEqual(
+            self.refused(self.here, "message", task, "x" * 1025, "--prefix", "log:"),
+            "invalid-message",
+        )
+        self.assertEqual(self.call(self.there, "show", task)["etag"], before)
+
+    def test_two_machines_post_one_submission_once(self):
+        task = self.call(self.here, "create", "Raced")["id"]
+        same = ("message", task, "Same words", "--submission-id", "same-1")
+        first, second = self.race((self.here, *same), (self.there, *same))
+        self.assertEqual((first["status"], second["status"]), ("completed", "completed"))
+        self.assertEqual(first["message"], second["message"])
+        other = [
+            (home, "message", task, "Words of %d" % n, "--submission-id", "other-1")
+            for n, home in enumerate((self.here, self.there))
+        ]
+        answers = self.race(*other)
+        self.assertEqual(
+            sorted(a["status"] if a["status"] == "completed" else a["reason"] for a in answers),
+            ["completed", "submission-conflict"],
+        )
+        prefixes = [
+            (home, "message", task, "by: both\n", "--prefix", prefix, "--submission-id", "p-1")
+            for home, prefix in ((self.here, "log:"), (self.there, "diary:"))
+        ]
+        answers = self.race(*prefixes)
+        self.assertEqual(
+            sorted(a["status"] if a["status"] == "completed" else a["reason"] for a in answers),
+            ["completed", "submission-conflict"],
+        )
+        bodies = [
+            row["body"] for row in self.call(self.here, "messages", task, "--all")["messages"]
+        ]
+        self.assertEqual(bodies[0], "Same words")
+        self.assertIn(bodies[1:], [["Words of 0"], ["Words of 1"]])
+        self.assertEqual(len(self.comments(task)), 2)
+
+    def test_an_expunged_message_leaves_its_mark_and_its_submission_taken(self):
+        task = self.call(self.here, "create", "Expunged")["id"]
+        before = self.call(self.here, "show", task)["etag"]
+        secret = "secret-" + os.urandom(8).hex()
+        posted = self.call(
+            self.here, "message", task, secret, "--prefix", "Diary:", "--submission-id", "e1"
+        )["message"]
+        kept = self.call(self.here, "message", task, "kept", "--prefix", "Diary:")["message"]
+        shown = self.call(
+            self.there, "messages", "expunge", task, "--message", posted["messageId"]
+        )["message"]
+        self.assertEqual(
+            {k: shown[k] for k in ("messageId", "prefix", "submissionId", "createdAt")},
+            {k: posted[k] for k in ("messageId", "prefix", "submissionId", "createdAt")},
+        )
+        self.assertTrue(shown["expungedAt"] and shown["expungedBy"]["name"])
+        self.assertFalse({"body", "author"} & shown.keys())
+        self.assertEqual(
+            self.call(self.here, "messages", task, "--all", "--prefix", "Diary:")["messages"],
+            [shown, kept],
+        )
+        self.assertEqual(
+            self.call(self.here, "messages", task, "--message", posted["messageId"])["message"],
+            shown,
+        )
+        self.assertEqual(
+            self.call(self.here, "messages", "expunge", task, "--message", posted["messageId"])[
+                "message"
+            ],
+            shown,
+        )
+        self.assertEqual(
+            self.refused(
+                self.here, "message", task, secret, "--prefix", "Diary:", "--submission-id", "e1"
+            ),
+            "submission-conflict",
+        )
+        # A comment: gone from Jira, its mark in its place, no longer unread.
+        plain = self.call(self.here, "message", task, secret, "--submission-id", "p1")["message"]
+        self.assertEqual(len(self.call(self.there, "messages", task)["messages"]), 1)
+        mark = self.call(self.there, "messages", "expunge", task, "--message", plain["messageId"])[
+            "message"
+        ]
+        self.assertEqual(
+            (mark["messageId"], mark["submissionId"], mark["createdAt"]),
+            (plain["messageId"], "p1", plain["createdAt"]),
+        )
+        self.assertNotIn("prefix", mark)
+        self.assertEqual(self.comments(task), [])
+        self.assertEqual(self.call(self.here, "messages", task, "--all")["messages"], [mark])
+        self.assertEqual(self.call(self.there, "messages", task)["messages"], [])
+        self.assertEqual(
+            self.refused(self.there, "message", task, secret, "--submission-id", "p1"),
+            "submission-conflict",
+        )
+        self.assertEqual(
+            self.refused(self.here, "messages", "expunge", task, "--message", "absent"),
+            "message-not-found",
+        )
+        self.assertEqual(self.call(self.there, "show", task)["etag"], before)
+        self.assertNotIn(secret, json.dumps([self.stub.properties, self.stub.comments]))
+
+    def test_two_machines_pour_one_run_under_one_name(self):
+        for home in (self.here, self.there):
+            for name, steps in (("ship", ("build", "test")), ("other", ("one", "two", "three"))):
+                Path(home.path, name + ".formula.toml").write_text(
+                    'formula="%s"\n' % name
+                    + "".join('[[steps]]\nid="%s"\ntitle="%s"\n' % (s, s.title()) for s in steps),
+                    encoding="utf-8",
+                )
+        pour = ("formula", "pour", "ship", "--name", "r-1")
+        first, second = self.race((self.here, *pour), (self.there, *pour))
+        self.assertEqual((first["status"], second["status"]), ("completed", "completed"))
+        self.assertEqual((first["rootId"], first["stepIds"]), (second["rootId"], second["stepIds"]))
+        self.assertEqual(
+            sorted([bool(first.get("reused")), bool(second.get("reused"))]), [False, True]
+        )
+        again = self.call(self.there, *pour)
+        self.assertEqual((again["rootId"], again["reused"]), (first["rootId"], True))
+        answers = self.race(
+            (self.here, "formula", "pour", "ship", "--name", "r-2"),
+            (self.there, "formula", "pour", "other", "--name", "r-2"),
+        )
+        self.assertEqual(sorted(a["status"] for a in answers), ["completed", "failed"])
+        refused = next(a for a in answers if a["status"] == "failed")
+        self.assertIn("from another formula or other values", refused["summary"])
+        self.assertNotIn("rootId", refused)
+        roots = [
+            key for key, issue in self.stub.issues.items() if "root" in (issue.get("labels") or [])
+        ]
+        self.assertEqual(len(roots), 2, roots)
+
+    def test_a_name_held_where_a_search_does_not_show_it_yet(self):
+        for home in (self.here, self.there):
+            Path(home.path, "ship.formula.toml").write_text(
+                'formula="ship"\n[[steps]]\nid="build"\ntitle="Build"\n', encoding="utf-8"
+            )
+        first = self.call(self.here, "formula", "pour", "ship", "--name", "r-1")
+        # A search no longer shows any of it: only reads by key find it.
+        for key in list(self.stub.issues):
+            self.stub.lagging[key] = None
+        again = self.call(self.there, "formula", "pour", "ship", "--name", "r-1")
+        self.assertEqual(
+            (again["rootId"], again["stepIds"], again["reused"]),
+            (first["rootId"], first["stepIds"], True),
+        )
+        guards = [
+            key
+            for key, props in self.stub.properties.items()
+            if (props.get("dotdiw.run-name") or {}).get("name") == "r-1"
+        ]
+        self.assertEqual(len(guards), 2)
+        lost = [key for key in guards if self.stub.properties[key]["dotdiw.run-name"].get("lostTo")]
+        self.assertEqual(len(lost), 1)
+        self.assertEqual(self.stub.issues[lost[0]]["_status"], "Done")
 
 
 if __name__ == "__main__":

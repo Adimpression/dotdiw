@@ -146,11 +146,12 @@ if profile.messages {
 			{name: "retaken", call: "add-message", request: {id: task, submissionId: "expunged-1", prefix: _cased, body: _diary}
 				status: #Refused, reasons: ["submission-conflict"]
 				rejects: ["antitrace.expunged-submission-taken-again", "lifecycle.task-message:expunged->posted"]},
-			// An unprefixed message expunged is no longer unread, and its mark
-			// stands in the task's history.
 			{name: "plain", call: "add-message", request: {id: task, submissionId: "plain-1", body: "Reviewed"}},
 			{name: "unread-before", call: "read-new-messages", request: {id: task}
 				assert: [{path: ["messages"], test: "count", value: 1}]},
+		], [if !profile.historyKeepsDiscussion for e in [
+			// An unprefixed message expunged is no longer unread, and its mark
+			// stands in the task's history.
 			{name: "native-expunge", call: "expunge-item-message", request: {id: task, messageId: plain}
 				steps: ["step.expunge-item-message"], transition: ["transition.task-message-posted-to-expunged"]
 				assert: [
@@ -165,6 +166,29 @@ if profile.messages {
 				{path: ["messages", 0, "body"], test: "absent"},
 				{path: ["messages", 0, "messageId"], from: plain},
 			]},
+		] {e}], [if profile.historyKeepsDiscussion for e in [
+			// Where the tracker's own history keeps every unprefixed message,
+			// expunging one is refused, and nothing changes: it is still
+			// unread, and whole in the task's history. A prefixed message,
+			// kept out of that history, is still expunged natively.
+			{name: "plain-kept", call: "expunge-item-message", request: {id: task, messageId: plain}
+				status: #Refused, reasons: ["unsupported"]},
+			{name: "unread-after", call: "read-new-messages", request: {id: task}
+				assert: [{path: ["messages"], test: "count", value: 1}]},
+			{name: "history", call: "list-messages", request: {id: task}, assert: [
+				{path: ["messages"], test: "count", value: 1},
+				{path: ["messages", 0, "body"], value: "Reviewed"},
+				{path: ["messages", 0, "messageId"], from: plain},
+			]},
+			{name: "native-post", call: "add-message", request: {id: task, submissionId: "native-1", prefix: _cased, body: _diaryNext}},
+			{name: "native-expunge", call: "expunge-item-message", request: {id: task, messageId: {"$": ["native-post", "message", "messageId"]}}
+				steps: ["step.expunge-item-message"], transition: ["transition.task-message-posted-to-expunged"]
+				assert: [
+					{path: ["message", "body"], test: "absent"},
+					{path: ["message", "prefix"], value: _cased},
+					{path: ["message", "submissionId"], value: "native-1"},
+				]},
+		] {e}], [
 			{name: "missing", call: "expunge-message", request: {id: task, messageId: "absent"}
 				status: #Refused, reasons: ["message-not-found"]},
 			{name: "native-missing", call: "expunge-item-message", request: {id: task, messageId: "absent"}

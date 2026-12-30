@@ -658,8 +658,11 @@ How `create` decides which formulas to show:
   workers pour under one name at the same moment: one run is made.
 - A name is 1 to 128 letters, digits, `.`, `_`, `~` or `-`; any other is
   refused.
-- The local tracker keeps names. A tracker that cannot keep one refuses a
-  named pour before anything is poured; Beads and Jira do so in this release.
+- Every tracker keeps names: the local tracker in its store, Beads in bd's
+  key-value store, under the lock its pours take, and Jira on the issue that
+  guards a pour, where the earliest pour under a name holds it and a later one
+  waits up to two minutes for it to finish. A tracker that cannot keep one
+  refuses a named pour before anything is poured.
 
 ### Claims
 
@@ -949,13 +952,14 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=reviewer dotdiw
 **Posting.**
 
 - Give each automated post a unique `--submission-id`, and reuse it on a retry:
-  the post is recorded once. Retry an uncertain Jira post from the same
-  workspace.
+  the post is recorded once. Jira holds a submission ID per task, across
+  machines; the local tracker and Beads hold one per store.
 - The same `--submission-id` with a different text or a different prefix is
   refused, also when two workers post under it at the same moment. Nothing is
   accepted in silence.
 - A message the tracker cannot take whole is refused, never shortened. The
-  local tracker takes up to 1 MiB of text.
+  local tracker takes up to 1 MiB of text, Beads 65,535 bytes, and Jira 1 KiB,
+  because its comment limit counts the markup a text is sent in.
 - `--json` on a post gives `message` and `submissionId`; on a read, `messages`
   and `reader`. A message has `messageId`, `itemId`, `author` (`name`, and
   `verified: false`), `body` and `createdAt`, and `prefix` where it has one.
@@ -993,8 +997,11 @@ on when tasks are migrated.
   `body` and `author`. A look-up shows the mark.
 - The submission ID stays taken: a new post under it is refused. Expunging
   the message again gives back the same mark.
-- The local tracker expunges. Beads keeps every comment in its history, so it
-  refuses, as does any tracker that does not say it can.
+- The local tracker and Jira expunge any message. Beads expunges a prefixed
+  message, which it keeps in its clone-local metadata, out of the Dolt
+  history. An unprefixed message is a comment in that history, which dotdiw
+  never rewrites, so Beads refuses to expunge one, and nothing changes. A
+  tracker that does not say it can expunge refuses too.
 
 ## Trackers
 
@@ -1016,7 +1023,7 @@ on when tasks are migrated.
 | Choices | ✓ | ✓ | ✓ |
 | Picks | ✓ | ✓ | ✓ in projects with Epic and Task issue types; `pass` and `filter-out` can need fresh manual approval |
 | Messages | ✓ | ✓ | ✓ |
-| Prefixed messages, expunging, named runs | ✓ | — | — |
+| Prefixed messages, expunging, named runs | ✓ | ✓; an unprefixed message cannot be expunged | ✓ |
 
 ### local
 
@@ -1048,6 +1055,13 @@ recovering a legacy inventory.
   runs. bd records its role beside the key as `maintainer`, the answer it
   would otherwise ask for. `CLAUDE_SESSION_ID`, when set, goes to bd as the
   session it records.
+- **Prefixed messages** need the companion that says
+  `dotdiw-beads-comments-v4`. They are kept in bd's `local_metadata`, which
+  Beads never commits, so `bd dolt push` and `pull` do not carry them: they
+  stay on the clone that took them, and expunging one leaves nothing of its
+  text in any look-up or Dolt history. Its bytes can stay in Dolt's storage
+  files until Dolt next collects garbage. Unprefixed messages are bd
+  comments, committed as bd commits every comment.
 - **Metrics.** The first run that reaches bd turns bd's anonymous usage
   metrics off, `metrics.disabled: true` in `~/.config/bd/config.yaml`, for the
   whole machine, and says so. It is the one thing dotdiw changes outside
@@ -1081,6 +1095,11 @@ dotdiw init --tracker jira --prefix PROJ   # this checkout's work goes to projec
   step closed right after its pour still leaves its root open, and a need added
   a moment ago still keeps its issue out of `ready`. A child the search still
   shows as open that Jira will not show by its key holds its parent's close.
+- **Messages from two machines.** A submission ID, a prefixed message and its
+  mark are issue properties set by Jira's compare-and-set, so two workers on
+  two machines posting under one ID are given one message, or refused. A
+  prefixed message is never a comment, and expunging an unprefixed one
+  deletes the comment.
 - The adapter is tested against a stub of the API in `test_jira.py`, not
   against a live site.
 

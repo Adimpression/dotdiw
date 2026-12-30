@@ -439,6 +439,7 @@ class TrackerInfo(TypedDict, total=False):
     expunges: bool | None
     namedRuns: bool | None
     messageBytes: int | None
+    historyKeepsDiscussion: bool | None
 
 
 class TrackerActor(TypedDict, total=False):
@@ -2391,7 +2392,7 @@ PROG = "dotdiw"
 # Its own, not the version of the tool it wraps. `--version` used to forward to
 # bd, whose answer then had bd's name rewritten to this one -- so the tool
 # reported another tool's version as its own.
-VERSION = "6.3.0"
+VERSION = "6.4.0"
 
 TOP_N = 3
 
@@ -21049,6 +21050,11 @@ BD_CONFIG = "~/.config/bd/config.yaml"
 BEADS_STORE = ".beads"
 INIT_FLAGS = ("--stealth", "--skip-hooks", "--skip-agents")
 
+# A prefixed message's text is one local_metadata value, a Dolt TEXT of at
+# most 65,535 bytes; a plain comment's column takes more, and the smaller
+# says how much of any message is taken whole.
+BEADS_MESSAGE_BYTES = 65535
+
 # The two answers every operation here can give before bd runs.
 BEADS_NOT_INSTALLED = (
     "not-installed",
@@ -21828,13 +21834,17 @@ def beads_actor(root: str | None) -> TrackerActor | None:
     return {"name": name, "verified": False} if name else None
 
 
-def beads_comment_writer(*, anchored: bool = False) -> str | None:
+def beads_comment_writer(*, anchored: bool = False, held: bool = False) -> str | None:
+    """The companion that writes this kind of message: v4 also keeps prefixed
+    messages and expunges them, which nothing older does."""
     binary = beads_pick_companion()
     if binary:
         try:
             probe = beads_pick_invoke(["dotdiw-beads-picks", "comment-probe"], binary, None)
-            protocols = {"dotdiw-beads-comments-v3"}
-            if not anchored:
+            protocols = {"dotdiw-beads-comments-v4"}
+            if not held:
+                protocols.add("dotdiw-beads-comments-v3")
+            if not (anchored or held):
                 protocols.update(("dotdiw-beads-comments-v1", "dotdiw-beads-comments-v2"))
             if probe.returncode == 0 and probe.stdout.strip() in protocols:
                 return binary
@@ -21864,6 +21874,57 @@ def beads_comment(row: Mapping[str, Any], issue: str) -> TaskMessage:
     }
 
 
+def beads_held_record(row: Mapping[str, Any]) -> TaskMessage:
+    """A prefixed message as the companion keeps it, or the mark an expunging
+    left of it: the mark keeps everything but the text and its author."""
+    if not all(
+        isinstance(row.get(key), str) and row[key]
+        for key in ("id", "issue", "submission", "prefix", "createdAt")
+    ):
+        raise ValueError("The tracker did not identify a complete prefixed message.")
+    record: TaskMessage = {
+        "messageId": row["id"],
+        "itemId": row["issue"],
+        "createdAt": row["createdAt"],
+        "submissionId": row["submission"],
+        "prefix": row["prefix"],
+    }
+    if row.get("expungedAt"):
+        record["expungedAt"] = row["expungedAt"]
+        record["expungedBy"] = {"name": row.get("expungedBy") or "beads", "verified": False}
+    elif isinstance(row.get("body"), str) and isinstance(row.get("author"), str):
+        record["body"] = row["body"]
+        record["author"] = {"name": row["author"], "verified": False}
+    else:
+        raise ValueError("The tracker did not return the prefixed message's text.")
+    return record
+
+
+def beads_held_messages(
+    binary: str, root: str | None, store: str, actor: str, payload: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Ask the companion to post, read or expunge a prefixed message. Its
+    answer is its reply; anything it did not confirm raises OSError."""
+    result = beads_pick_invoke(
+        ["dotdiw-beads-picks", "messages", store, actor], binary, root, json.dumps(payload)
+    )
+    if result.returncode != 0:
+        raise OSError(result.stderr.strip() or "The companion did not confirm the message.")
+    reply = json.loads(result.stdout)
+    if not isinstance(reply, dict):
+        raise ValueError("The companion did not answer with a message.")
+    return reply
+
+
+BEADS_HELD_REFUSALS = {
+    "item-not-found": "Could not resolve the task. Use its full ID.",
+    "permission-denied": "The workspace is read-only or frozen.",
+    "submission-conflict": "That submission names another message, or an expunged one, "
+    "and stays taken.",
+    "message-not-found": "The task has no message with that ID.",
+}
+
+
 @journey("journey.answer-through-the-tracker")
 def beads_read_item_comments(request: ReadItemMessagesRequest) -> ReadItemMessagesResponse:
     response = ReadItemMessagesResponse
@@ -21891,14 +21952,43 @@ def beads_read_item_comments(request: ReadItemMessagesRequest) -> ReadItemMessag
         row = shown[0]
         issue = row["id"]
         identity = beads_row_identity(row)
-        code, out, error = beads_quiet(["comments", "--json", "--", issue], root)
-        if code:
-            return failed_as(response, "adapter-failed", error.strip() or out.strip())
-        native = beads_rows(out)
-        if native is None:
-            return failed_as(
-                response, "adapter-failed", "The tracker did not return a comment list."
-            )
+        prefix, wanted = request.get("prefix"), request.get("messageId")
+        comments: list[TaskMessage] = []
+        if prefix is None:
+            code, out, error = beads_quiet(["comments", "--json", "--", issue], root)
+            if code:
+                return failed_as(response, "adapter-failed", error.strip() or out.strip())
+            native = beads_rows(out)
+            if native is None:
+                return failed_as(
+                    response, "adapter-failed", "The tracker did not return a comment list."
+                )
+            comments = [
+                beads_comment(comment, issue)
+                for comment in native
+                if not wanted or comment["id"] == wanted
+            ]
+        if prefix is not None or (wanted and not comments):
+            # Prefixed messages are kept apart from the discussion: only
+            # their prefix, or their own ID, reads them.
+            binary = beads_comment_writer(held=True)
+            if binary:
+                # A read records no one: the companion's actor is a placeholder.
+                asked = {"op": "read", "item": issue, "id": wanted or "", "prefix": prefix or ""}
+                reply = beads_held_messages(binary, root, store, "dotdiw", asked)
+                if refusal := reply.get("reason"):
+                    return failed_as(response, refusal, BEADS_HELD_REFUSALS.get(refusal, refusal))
+                comments = [
+                    beads_held_record(held)
+                    for held in reply.get("messages") or []
+                    if prefix is None or held.get("prefix") == prefix
+                ]
+            elif prefix is not None:
+                return failed_as(
+                    response,
+                    "unsupported",
+                    "Reading prefixed messages requires the matching checked writer.",
+                )
         observed = (beads_shown([issue], root) or {}).get(issue)
         if not identity or not observed or beads_row_identity(observed) != identity:
             return failed_as(
@@ -21906,11 +21996,6 @@ def beads_read_item_comments(request: ReadItemMessagesRequest) -> ReadItemMessag
                 "changed-since-read",
                 "The tracker could not verify the task after reading its comments.",
             )
-        comments = [
-            beads_comment(comment, issue)
-            for comment in native
-            if not request.get("messageId") or comment["id"] == request["messageId"]
-        ]
         return {
             "status": "completed",
             "summary": "Read the discussion.",
@@ -21919,7 +22004,7 @@ def beads_read_item_comments(request: ReadItemMessagesRequest) -> ReadItemMessag
             "threadId": digest_of([os.path.realpath(store), issue, identity]),
             "allocationIdentity": identity,
         }
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         return failed_as(response, "adapter-failed", str(error))
 
 
@@ -21927,14 +22012,39 @@ def beads_read_item_comments(request: ReadItemMessagesRequest) -> ReadItemMessag
 def beads_expunge_item_message(
     request: ExpungeItemMessageRequest,
 ) -> ExpungeItemMessageResponse:
-    """operation.expunge-item-message: refused. Beads keeps every comment in
-    its Dolt history, which dotdiw cannot rewrite, so a text posted there
-    cannot be made gone for good; nothing is expunged, and nothing changes."""
-    return failed_as(
-        ExpungeItemMessageResponse,
-        "unsupported",
-        "This tracker keeps every message in its history, so none can be expunged there.",
-    )
+    """operation.expunge-item-message: a prefixed message's text is deleted
+    and its record stays as the mark. Both live in local_metadata, which Beads
+    keeps dolt_ignored, so no Dolt commit, push or history ever held the text.
+    A plain comment is in the Dolt history, which dotdiw never rewrites: it is
+    refused, and nothing changes."""
+    response = ExpungeItemMessageResponse
+    root = request.get("root")
+    store = beads_env(root)
+    if not store:
+        return failed_as(response, *BEADS_NO_WORKSPACE)
+    if not beads_find():
+        return failed_as(response, *BEADS_NOT_INSTALLED)
+    if not (binary := beads_comment_writer(held=True)):
+        return failed_as(response, "unsupported", "Expunging requires the matching checked writer.")
+    actor = beads_actor(root) or {"name": "beads", "verified": False}
+    asked = {"op": "expunge", "item": request["id"], "id": request["messageId"]}
+    try:
+        reply = beads_held_messages(binary, root, store, actor["name"], asked)
+        if reason := reply.get("reason"):
+            refusals = dict(
+                BEADS_HELD_REFUSALS,
+                unsupported="The tracker keeps this message in its history, which dotdiw "
+                "never rewrites, so it cannot be expunged. Nothing changed.",
+            )
+            return failed_as(response, reason, refusals.get(reason, reason))
+        return {
+            "status": "completed",
+            "summary": "Expunged the message's text. Its mark stays.",
+            "exitCode": 0,
+            "message": beads_held_record(reply["message"]),
+        }
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        return failed_as(response, "outcome-unknown", str(error))
 
 
 @journey("journey.answer-through-the-tracker")
@@ -21947,6 +22057,8 @@ def beads_write_item_comment(request: WriteItemMessageRequest) -> WriteItemMessa
         return failed_as(response, *BEADS_NO_WORKSPACE)
     if not beads_find():
         return failed_as(response, *BEADS_NOT_INSTALLED)
+    if request.get("prefix") is not None:
+        return beads_write_held(request, store)
     anchor = request.get("afterMessageId")
     if not (binary := beads_comment_writer(anchored=bool(anchor))):
         return beads_reconcile_comment(request) or failed_as(
@@ -22006,10 +22118,87 @@ def beads_write_item_comment(request: WriteItemMessageRequest) -> WriteItemMessa
     return refused
 
 
+def beads_write_held(request: WriteItemMessageRequest, store: str) -> WriteItemMessageResponse:
+    """A prefixed message, kept apart from the discussion in local_metadata:
+    no comment, no Dolt commit, and nothing on the task changes. Its
+    submission reserves the ID a plain comment would take, so one submission
+    names one message, prefixed or not."""
+    response = WriteItemMessageResponse
+    root = request.get("root")
+    submission = request["submissionId"]
+    if not (binary := beads_comment_writer(held=True)):
+        return failed_as(
+            response,
+            "unsupported",
+            "Keeping a prefixed message requires the matching checked writer.",
+        )
+    actor = beads_actor(root) or {"name": "beads", "verified": False}
+    if request.get("readBy") and request["readBy"] != actor["name"]:
+        return failed_as(response, "changed-since-read", "The tracker reader changed.")
+    asked = {
+        "op": "post",
+        "item": request["id"],
+        "submission": submission,
+        "prefix": request["prefix"],
+        "body": request["body"],
+    }
+    try:
+        reply = beads_held_messages(binary, root, store, actor["name"], asked)
+        if reason := reply.get("reason"):
+            refusals = dict(
+                BEADS_HELD_REFUSALS,
+                unsupported="This store cannot keep a prefixed message out of its "
+                "history, so none is kept there. Nothing was posted.",
+            )
+            return failed_as(response, reason, refusals.get(reason, reason))
+        return {
+            "status": "completed",
+            "summary": "Kept the prefixed message.",
+            "exitCode": 0,
+            "message": beads_held_record(reply["message"]),
+            "submissionId": submission,
+        }
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        detail = str(error)
+    try:
+        seen = (
+            beads_held_messages(
+                binary,
+                root,
+                store,
+                actor["name"],
+                {"op": "read", "item": request["id"], "id": beads_comment_id(submission)},
+            ).get("messages")
+            or []
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        seen = []
+    if (
+        len(seen) == 1
+        and seen[0].get("body") == request["body"]
+        and seen[0].get("prefix") == request["prefix"]
+    ):
+        return {
+            "status": "completed",
+            "summary": "Confirmed the original message.",
+            "exitCode": 0,
+            "message": beads_held_record(seen[0]),
+            "submissionId": submission,
+        }
+    refused = failed_as(response, "outcome-unknown", detail)
+    refused["submissionId"] = submission
+    return refused
+
+
+def beads_comment_id(submission: str) -> str:
+    """The native ID one submission reserves, as the companion derives it."""
+    digest = hashlib.sha256(("dotdiw-comment\x00" + submission).encode()).hexdigest()
+    return str(uuid.UUID(hex=digest[:32]))
+
+
 def beads_reconcile_comment(request: WriteItemMessageRequest) -> WriteItemMessageResponse | None:
     submission = request["submissionId"]
-    digest = hashlib.sha256(("dotdiw-comment\x00" + submission).encode()).hexdigest()
-    ident = str(uuid.UUID(hex=digest[:32]))
+    ident = beads_comment_id(submission)
     observed = (
         beads_read_item_comments(
             {
@@ -22089,6 +22278,11 @@ def beads_describe(request: DescribeTrackerRequest) -> DescribeTrackerResponse:
             "choices": checked and TRACKERS["beads"]["info"].get("choices", False),
             "picks": checked,
             "messages": checked and beads_comment_writer() is not None,
+            "prefixes": (held := checked and beads_comment_writer(held=True) is not None),
+            "expunges": held,
+            "historyKeepsDiscussion": True,
+            "messageBytes": BEADS_MESSAGE_BYTES,
+            "namedRuns": checked,
             "recoverableAllocations": checked,
             "publishesRunInventory": checked,
             "checkTarget": "scratch",
@@ -22631,22 +22825,100 @@ def beads_pour(request: PourStepsRequest) -> PourStepsResponse:
                 return failed_as(
                     PourStepsResponse, "adapter-failed", "Another caller is settling the pour."
                 )
-            return beads_pour_guarded(
+            return beads_named_pour(
                 request,
-                steps,
-                ordered,
                 root,
-                installed=installed,
-                activate_picks=picks,
-                guarded=picks
-                or bool(request.get("choice"))
-                or any(
-                    s.get("within") or s.get("calls") or s.get("whenChoice") is not None
-                    for s in steps
+                lambda: beads_pour_guarded(
+                    request,
+                    steps,
+                    ordered,
+                    root,
+                    installed=installed,
+                    activate_picks=picks,
+                    guarded=picks
+                    or bool(request.get("choice"))
+                    or any(
+                        s.get("within") or s.get("calls") or s.get("whenChoice") is not None
+                        for s in steps
+                    ),
                 ),
             )
     except OSError as error:
         return failed_as(PourStepsResponse, "adapter-failed", str(error))
+
+
+def beads_named_pour(
+    request: PourStepsRequest, root: str | None, pour: Callable[[], PourStepsResponse]
+) -> PourStepsResponse:
+    """One run under one name. The name's record is in bd's key-value store,
+    read and written under the store's pour lock, so a second pour waits for
+    the first and then reads its record: the same formula and values are given
+    that run, and others are refused. The record is claimed before the pour
+    and completed after it, so a pour that stopped short is poured again."""
+    name = request.get("name")
+    if name is None:
+        return pour()
+    asked = digest_of({key: request.get(key) for key in LOCAL_RUN_NAMED_BY})
+    key = "dotdiw.run-name." + hashlib.sha256(name.encode("utf-8")).hexdigest()[:32]
+
+    def recorded() -> dict[str, Any] | None:
+        code, out, error = beads_quiet(["kv", "get", "--json", "--", key], root)
+        answer = json.loads(out or "{}")
+        if not answer.get("found"):
+            if code and "found" not in answer:
+                raise OSError(error.strip() or "The tracker could not read the run's name.")
+            return None
+        value = json.loads(answer["value"])
+        if not isinstance(value, dict):
+            raise ValueError("The run's name holds no record.")
+        return value
+
+    def record(value: Mapping[str, Any]) -> None:
+        code, out, error = beads_quiet(["kv", "set", "--", key, json.dumps(value)], root)
+        if code:
+            raise OSError(error.strip() or out.strip() or "The tracker kept no name.")
+
+    try:
+        held = recorded()
+        if held is not None and (held.get("name") != name or held.get("digest") != asked):
+            return failed_as(
+                PourStepsResponse,
+                "name-conflict",
+                "The name %s holds %s, poured from another formula or other values. "
+                "Nothing was poured." % (name, held.get("rootId") or "a pour"),
+            )
+        if held is not None and held.get("rootId") and held.get("stepIds") is not None:
+            return {
+                "status": "completed",
+                "summary": "The name %s holds this run, %s. Nothing was poured."
+                % (name, held["rootId"]),
+                "rootId": held["rootId"],
+                "stepIds": held["stepIds"],
+                "reused": True,
+                "exitCode": 0,
+            }
+        if held is None:
+            record({"name": name, "digest": asked})
+    except (OSError, ValueError, KeyError) as error:
+        return failed_as(PourStepsResponse, "adapter-failed", "%s Nothing was poured." % error)
+    answer = pour()
+    if answer.get("status") == "completed" and answer.get("rootId"):
+        try:
+            record(
+                {
+                    "name": name,
+                    "digest": asked,
+                    "rootId": answer["rootId"],
+                    "stepIds": answer.get("stepIds") or [],
+                }
+            )
+        except OSError as error:
+            answer["summary"] = "%s The name %s was not recorded: %s" % (
+                answer.get("summary", ""),
+                name,
+                error,
+            )
+    return answer
 
 
 def save_submission(path: str, submission: Mapping[str, Any]) -> None:
@@ -29786,6 +30058,11 @@ BEADS = {
         "version": VERSION,
         "interface": TRACKER_INTERFACE,
         "messages": True,
+        "prefixes": True,
+        "expunges": True,
+        "historyKeepsDiscussion": True,
+        "messageBytes": BEADS_MESSAGE_BYTES,
+        "namedRuns": True,
         "origin": "shipped",
         "nativeNeeds": True,
         "nests": True,

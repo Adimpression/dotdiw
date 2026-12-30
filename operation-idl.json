@@ -4384,6 +4384,18 @@
         },
         {
           "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::kv get --json",
+          "callPurpose": "Read the run a pour's name holds, under the lock pours take.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::kv set",
+          "callPurpose": "Keep a pour's name with the digest of what it poured, and then the run it made.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
           "operationRef": "product.beads::dotdiw-beads-picks work",
           "callPurpose": "Allocate each issue against the original run, caller and prerequisites, reconcile interrupted allocation, and publish the verified inventory and ordinary guard release.",
           "failurePropagation": "propagate"
@@ -7646,6 +7658,12 @@
           "failurePropagation": "propagate"
         },
         {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks messages",
+          "callPurpose": "Keep a prefixed message apart from the discussion and out of the Dolt history.",
+          "failurePropagation": "propagate"
+        },
+        {
           "dependencyId": "dependency.git",
           "operationRef": "product.git::config --local --get dotdiw.workspace",
           "callPurpose": "Resolve the checkout's local tracker store.",
@@ -7741,6 +7759,18 @@
           "dependencyId": "dependency.beads",
           "operationRef": "product.beads::comments",
           "callPurpose": "Read native discussion entries.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks comment-probe",
+          "callPurpose": "Detect the embedded writer that keeps prefixed messages.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks messages",
+          "callPurpose": "Read the task's prefixed messages, kept apart from its discussion.",
           "failurePropagation": "propagate"
         }
       ]
@@ -7840,6 +7870,18 @@
           "operationRef": "product.git::config user.name",
           "callPurpose": "Name who expunged the message. Use the system user if the checkout has no name.",
           "failurePropagation": "translate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks comment-probe",
+          "callPurpose": "Detect the embedded writer that expunges prefixed messages.",
+          "failurePropagation": "propagate"
+        },
+        {
+          "dependencyId": "dependency.beads",
+          "operationRef": "product.beads::dotdiw-beads-picks messages",
+          "callPurpose": "Expunge a prefixed message's text and keep its mark, or refuse a comment the Dolt history keeps.",
+          "failurePropagation": "propagate"
         }
       ]
     }
@@ -23702,7 +23744,7 @@
             "scalar": "boolean"
           },
           "required": false,
-          "summary": "True when the adapter expunges a message's text from every look-up and history it keeps, and keeps its mark and its submission."
+          "summary": "True when the adapter expunges a message's text from every look-up and history it keeps, and keeps its mark and its submission; where historyKeepsDiscussion is true, a prefixed message's only."
         },
         {
           "name": "namedRuns",
@@ -23721,6 +23763,15 @@
           },
           "required": false,
           "summary": "How many UTF-8 bytes of a message's text the adapter takes whole; a longer text is refused."
+        },
+        {
+          "name": "historyKeepsDiscussion",
+          "valueType": {
+            "kind": "scalar",
+            "scalar": "boolean"
+          },
+          "required": false,
+          "summary": "True where the tracker's own history keeps every unprefixed message for good, so the adapter refuses to expunge one and nothing changes; a prefixed message is kept out of that history, and is expunged."
         }
       ]
     },

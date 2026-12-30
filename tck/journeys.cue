@@ -559,8 +559,13 @@ _templates: "step.expunge-item-message": {
 	let item = {"$": [_id + "-item", "item", "id"]}
 	events: [
 		{name: _id + "-item", call: "create-item", request: {title: "Expunged note item"}},
+		// Where the tracker's own history keeps every unprefixed message, the
+		// note expunged is a prefixed one, which that history never held.
 		{name: _id + "-note", call: "write-item-message", transition: ["transition.task-message-none-to-posted"]
-			request: {id: item, submissionId: "journey-expunged-note", body: "Expunged note"}},
+			request: {
+				id: item, submissionId: "journey-expunged-note", body: "Expunged note"
+				if profile.historyKeepsDiscussion {prefix: "journey:"}
+			}},
 		{name: _id, call: "expunge-item-message", steps: ["step.expunge-item-message"]
 			transition: ["transition.task-message-posted-to-expunged"]
 			request: {id: item, messageId: {"$": [_id + "-note", "message", "messageId"]}}

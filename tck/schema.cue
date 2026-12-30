@@ -101,6 +101,9 @@ import (
 	// How many UTF-8 bytes of a message's text the tracker says it takes
 	// whole; zero where it does not say.
 	messageBytes: *0 | int & >=0
+	// True where the tracker's own history keeps every unprefixed message,
+	// so it refuses to expunge one; a prefixed message it still expunges.
+	historyKeepsDiscussion: *false | bool
 }
 profile: #Profile
 if _report.profile != _|_ {profile: _report.profile}

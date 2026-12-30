@@ -447,8 +447,9 @@ task's history included, unless its prefix is asked for. The prefix and the
 text come back exactly as written, a YAML document byte for byte, and none of
 it changes the task. An expunged message leaves a mark with its prefix, its
 submission ID, its time, and when and by whom it was expunged; its submission
-ID stays taken. The local tracker does both; Beads and Jira refuse them in
-this release.
+ID stays taken. Every tracker does both. Beads keeps prefixed messages out of
+its Dolt history, on the clone that took them, and refuses to expunge an
+unprefixed message, which that history keeps.
 
 Messages stay on their original tracker when tasks are migrated. The older
 commands `comment` and `comments` still work.

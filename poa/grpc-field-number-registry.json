@@ -1904,7 +1904,8 @@
         "prefixes": 17,
         "expunges": 18,
         "namedRuns": 19,
-        "messageBytes": 20
+        "messageBytes": 20,
+        "historyKeepsDiscussion": 21
       },
       "reserved": []
     },
